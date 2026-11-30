@@ -28,8 +28,6 @@ extension LibraryWindowController {
         }
         if selectedScope == .trash, !isTrashURL(note.url) {
             selectedScope = .folder(note.url.deletingLastPathComponent())
-            lastTreeScope = selectedScope
-            lastListScope = selectedScope
         }
         if prepareDocumentTab(for: note) { return }
         isLoadingInitialNote = false

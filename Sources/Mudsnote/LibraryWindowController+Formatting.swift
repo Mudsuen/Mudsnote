@@ -52,8 +52,18 @@ extension LibraryWindowController {
         guard !editorTextView.hasMarkedText(), let storage = editorTextView.textStorage else { return }
 
         let currentLineRange = visibleLineRangeForSelection()
-        let currentText = (storage.string as NSString).substring(with: currentLineRange)
+        let currentText = storage.mutableString.substring(with: currentLineRange)
         guard MarkdownRichTextCodec.shouldInterpretMarkdown(in: currentText) else { return }
+        let trimmed = currentText.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("1. "),
+           case .ordered = MarkdownRichTextCodec.storedParagraphKind(at: currentLineRange, in: storage),
+           !trimmed.contains("**"),
+           !trimmed.contains("~~"),
+           !trimmed.contains("`"),
+           !trimmed.contains("]("),
+           !trimmed.contains("<u>") {
+            return
+        }
 
         let selection = editorTextView.selectedRange()
         let selectionStartOffset = max(selection.location - currentLineRange.location, 0)
@@ -62,6 +72,7 @@ extension LibraryWindowController {
            storage.attribute(MarkdownRichTextCodec.literalMarkdownKey, at: currentLineRange.location, effectiveRange: nil) as? Bool == true { return }
         let markdown = MarkdownRichTextCodec.serialize(storage.attributedSubstring(from: currentLineRange), theme: theme)
         let rendered = MarkdownRichTextCodec.renderLine(markdown, theme: theme, baseURL: selectedURL)
+        guard !rendered.isEqual(to: storage.attributedSubstring(from: currentLineRange)) else { return }
         let clampedStart = min(selectionStartOffset, rendered.length)
         let clampedEnd = min(selectionEndOffset, rendered.length)
 
@@ -166,15 +177,15 @@ extension LibraryWindowController {
     }
 
     func visibleLineRangeForSelection() -> NSRange {
-        let string = editorTextView.string as NSString
+        let string = editorTextView.textStorage?.mutableString ?? (editorTextView.string as NSString)
         let selection = editorTextView.selectedRange()
         let paragraphRange = string.paragraphRange(for: NSRange(location: min(selection.location, string.length), length: 0))
-        let hasTrailingNewline = string.substring(with: paragraphRange).hasSuffix("\n")
+        let hasTrailingNewline = paragraphRange.length > 0 && string.character(at: NSMaxRange(paragraphRange) - 1) == 10
         return NSRange(location: paragraphRange.location, length: max(paragraphRange.length - (hasTrailingNewline ? 1 : 0), 0))
     }
 
     func selectedLineRanges() -> [NSRange] {
-        let string = editorTextView.string as NSString
+        let string = editorTextView.textStorage?.mutableString ?? (editorTextView.string as NSString)
         let selection = editorTextView.selectedRange()
         let fullRange = string.lineRange(for: selection)
         var ranges: [NSRange] = []
@@ -182,7 +193,7 @@ extension LibraryWindowController {
 
         while location < NSMaxRange(fullRange) {
             let paragraphRange = string.paragraphRange(for: NSRange(location: location, length: 0))
-            let hasTrailingNewline = string.substring(with: paragraphRange).hasSuffix("\n")
+            let hasTrailingNewline = paragraphRange.length > 0 && string.character(at: NSMaxRange(paragraphRange) - 1) == 10
             ranges.append(NSRange(
                 location: paragraphRange.location,
                 length: max(paragraphRange.length - (hasTrailingNewline ? 1 : 0), 0)
@@ -202,7 +213,7 @@ extension LibraryWindowController {
         let lineRange = visibleLineRangeForSelection()
         let kind = MarkdownRichTextCodec.paragraphKind(at: lineRange, in: storage)
         let contentRange = MarkdownRichTextCodec.visibleContentRange(for: lineRange, in: storage, kind: kind)
-        let content = (storage.string as NSString)
+        let content = storage.mutableString
             .substring(with: contentRange)
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -315,11 +326,12 @@ extension LibraryWindowController {
         guard let storage = editorTextView.textStorage, storage.length > 0 else { return false }
 
         let safeIndex = min(max(index, 0), max(storage.length - 1, 0))
-        let string = storage.string as NSString
+        let string = storage.mutableString
         let paragraphRange = string.paragraphRange(for: NSRange(location: safeIndex, length: 0))
+        let hasTrailingNewline = paragraphRange.length > 0 && string.character(at: NSMaxRange(paragraphRange) - 1) == 10
         let visibleRange = NSRange(
             location: paragraphRange.location,
-            length: max(paragraphRange.length - (string.substring(with: paragraphRange).hasSuffix("\n") ? 1 : 0), 0)
+            length: max(paragraphRange.length - (hasTrailingNewline ? 1 : 0), 0)
         )
         let kind = MarkdownRichTextCodec.paragraphKind(at: visibleRange, in: storage)
 
@@ -358,7 +370,7 @@ extension LibraryWindowController {
                 location: min(selected.location, storage.length),
                 length: min(selected.length, max(storage.length - min(selected.location, storage.length), 0))
             )
-            return (storage.string as NSString).paragraphRange(for: clamped)
+            return storage.mutableString.paragraphRange(for: clamped)
         }
         let undoSnapshot = libraryFormattingUndoSnapshot(in: undoRange)
         if let paragraphKind = command.paragraphKind {
@@ -676,19 +688,8 @@ extension LibraryWindowController {
     }
 
     func isItalicActive(font: NSFont, obliqueness: Any?) -> Bool {
-        if NSFontManager.shared.traits(of: font).contains(.italicFontMask) {
-            return true
-        }
-        if let number = obliqueness as? NSNumber {
-            return abs(number.doubleValue) > 0.001
-        }
-        if let value = obliqueness as? CGFloat {
-            return abs(value) > 0.001
-        }
-        if let value = obliqueness as? Double {
-            return abs(value) > 0.001
-        }
-        return false
+        NSFontManager.shared.traits(of: font).contains(.italicFontMask)
+            || MarkdownRichTextCodec.isObliqued(obliqueness)
     }
 
     func sameParagraphCategory(_ lhs: MarkdownParagraphKind, _ rhs: MarkdownParagraphKind) -> Bool {

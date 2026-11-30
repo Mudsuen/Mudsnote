@@ -1,6 +1,4 @@
 import SwiftUI
-import ImageIO
-import UIKit
 
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
@@ -239,8 +237,10 @@ struct SmartFolderNotesView: View {
     }
 
     var body: some View {
+        let matchingFiles = files
+        let matchingMemos = memos
         List {
-            if files.isEmpty, memos.isEmpty {
+            if matchingFiles.isEmpty, matchingMemos.isEmpty {
                 EmptyReaderStateView(
                     title: String(localized: "No Notes"),
                     message: String(localized: "No notes currently match this Smart Folder.")
@@ -249,16 +249,16 @@ struct SmartFolderNotesView: View {
                 .listRowBackground(MudsnoteColors.canvas)
                 .listRowSeparator(.hidden)
             }
-            if !files.isEmpty {
+            if !matchingFiles.isEmpty {
                 Section("Notes") {
-                    ForEach(files) { file in
+                    ForEach(matchingFiles) { file in
                         NoteFileButton(file: file)
                     }
                 }
             }
-            if !memos.isEmpty {
+            if !matchingMemos.isEmpty {
                 Section("Quick Notes") {
-                    ForEach(memos) { memo in
+                    ForEach(matchingMemos) { memo in
                         MemoCardView(memo: memo)
                             .contentShape(Rectangle())
                             .onTapGesture { appModel.selectedMemo = memo }
@@ -300,6 +300,8 @@ struct TagsBrowserView: View {
     }
 
     var body: some View {
+        let matchingFiles = files
+        let matchingMemos = memos
         List {
             Section {
                 FlowLayout(spacing: 10, rowSpacing: 10) {
@@ -351,7 +353,7 @@ struct TagsBrowserView: View {
                 Text("Tap once to include a tag. Tap again to exclude it.")
             }
 
-            if files.isEmpty, memos.isEmpty {
+            if matchingFiles.isEmpty, matchingMemos.isEmpty {
                 EmptyReaderStateView(
                     title: String(localized: "No Notes"),
                     message: String(localized: "No notes match these tags.")
@@ -361,17 +363,17 @@ struct TagsBrowserView: View {
                 .listRowSeparator(.hidden)
             }
 
-            if !files.isEmpty {
+            if !matchingFiles.isEmpty {
                 Section("Notes") {
-                    ForEach(files) { file in
+                    ForEach(matchingFiles) { file in
                         NoteFileButton(file: file)
                     }
                 }
             }
 
-            if !memos.isEmpty {
+            if !matchingMemos.isEmpty {
                 Section("Quick Notes") {
-                    ForEach(memos) { memo in
+                    ForEach(matchingMemos) { memo in
                         MemoCardView(memo: memo)
                             .contentShape(Rectangle())
                             .onTapGesture { appModel.selectedMemo = memo }
@@ -441,17 +443,10 @@ struct TagsBrowserView: View {
             Text("The tag will be removed from every active note and quick note. This cannot be undone.")
         }
         .onChange(of: appModel.tagSummaries.map(\.name)) { _, tags in
-            let activeKeys = Set(tags.map(tagKey))
-            filter.included = filter.included.filter { activeKeys.contains(tagKey($0)) }
-            filter.excluded = filter.excluded.filter { activeKeys.contains(tagKey($0)) }
+            let activeKeys = Set(tags.map(MarkdownTagSyntax.key))
+            filter.included = filter.included.filter { activeKeys.contains(MarkdownTagSyntax.key($0)) }
+            filter.excluded = filter.excluded.filter { activeKeys.contains(MarkdownTagSyntax.key($0)) }
         }
-    }
-
-    private func tagKey(_ tag: String) -> String {
-        tag.folding(
-            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-            locale: .current
-        )
     }
 
     private var tagLayoutIdentity: String {
@@ -515,8 +510,10 @@ struct TagNotesListView: View {
     }
 
     var body: some View {
+        let matchingFiles = files
+        let matchingMemos = memos
         List {
-            if files.isEmpty, memos.isEmpty {
+            if matchingFiles.isEmpty, matchingMemos.isEmpty {
                 EmptyReaderStateView(
                     title: String(localized: "No Notes"),
                     message: String(
@@ -529,16 +526,16 @@ struct TagNotesListView: View {
                     .listRowBackground(MudsnoteColors.canvas)
                     .listRowSeparator(.hidden)
             }
-            if !files.isEmpty {
+            if !matchingFiles.isEmpty {
                 Section("Notes") {
-                    ForEach(files) { file in
+                    ForEach(matchingFiles) { file in
                         NoteFileButton(file: file)
                     }
                 }
             }
-            if !memos.isEmpty {
+            if !matchingMemos.isEmpty {
                 Section("Quick Notes") {
-                ForEach(memos) { memo in
+                ForEach(matchingMemos) { memo in
                     MemoCardView(memo: memo)
                         .contentShape(Rectangle())
                         .onTapGesture {

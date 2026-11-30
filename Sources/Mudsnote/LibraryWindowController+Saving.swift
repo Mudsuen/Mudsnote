@@ -382,26 +382,34 @@ extension LibraryWindowController {
         if announcesChange {
             NSAccessibility.post(element: statusLabel, notification: .valueChanged)
         }
-        layoutEditorStatusLabel()
     }
 
     func layoutEditorStatusLabel() {
+        let viewportHeight = editorTextView.enclosingScrollView?.contentView.bounds.height ?? 0
+        guard !noteLinksView.isHidden, !noteLinksView.isPinned, noteLinksView.superview === editorTextView else {
+            let documentHeight = max(viewportHeight, editorTextView.frame.height)
+            editorTextView.minimumScrollableContentHeight = viewportHeight
+            editorTextView.minSize = NSSize(width: 0, height: viewportHeight)
+            if abs(editorTextView.frame.height - documentHeight) > 0.5 {
+                var frame = editorTextView.frame
+                frame.size.height = documentHeight
+                editorTextView.frame = frame
+            }
+            return
+        }
         guard let layoutManager = editorTextView.layoutManager,
               let textContainer = editorTextView.textContainer else { return }
         layoutManager.ensureLayout(for: textContainer)
         let usedRect = layoutManager.usedRect(for: textContainer)
         let contentBottom = editorTextView.textContainerInset.height + usedRect.maxY
-        let viewportHeight = editorTextView.enclosingScrollView?.contentView.bounds.height ?? 0
         let relationsTop = contentBottom + LibraryNotesLayout.editorBottomInset
         var documentHeight = max(viewportHeight, relationsTop)
-        if !noteLinksView.isHidden, !noteLinksView.isPinned, noteLinksView.superview === editorTextView {
-            noteLinksView.setFrameSize(NSSize(width: max(0, editorTextView.bounds.width - 20), height: noteLinksView.frame.height))
-            noteLinksView.layoutSubtreeIfNeeded()
-            let linksHeight = noteLinksView.fittingSize.height
-            noteLinksView.frame = NSRect(x: 0, y: relationsTop,
-                width: max(0, editorTextView.bounds.width - 20), height: linksHeight)
-            documentHeight = max(viewportHeight, noteLinksView.frame.maxY + 16)
-        }
+        noteLinksView.setFrameSize(NSSize(width: max(0, editorTextView.bounds.width - 20), height: noteLinksView.frame.height))
+        noteLinksView.layoutSubtreeIfNeeded()
+        let linksHeight = noteLinksView.fittingSize.height
+        noteLinksView.frame = NSRect(x: 0, y: relationsTop,
+            width: max(0, editorTextView.bounds.width - 20), height: linksHeight)
+        documentHeight = max(viewportHeight, noteLinksView.frame.maxY + 16)
         editorTextView.minimumScrollableContentHeight = documentHeight
         editorTextView.minSize = NSSize(width: 0, height: documentHeight)
         if abs(editorTextView.frame.height - documentHeight) > 0.5 {
@@ -409,7 +417,6 @@ extension LibraryWindowController {
             frame.size.height = documentHeight
             editorTextView.frame = frame
         }
-
     }
 
     @discardableResult
@@ -604,7 +611,7 @@ extension LibraryWindowController {
 
         let refreshedPaths = isNewNote
             ? Set<String>()
-            : Set([previousURL, savedURL].compactMap { $0?.path })
+            : Set([previousURL, savedURL].compactMap { $0?.standardizedFileURL.path })
         let replacements = previousURL.map { [$0.standardizedFileURL.path: savedURL.standardizedFileURL.path] } ?? [:]
         rebuildNoteListRowsForDisplayOptions(
             mutationAnimation: isNewNote ? .insertion : nil,
@@ -612,7 +619,7 @@ extension LibraryWindowController {
             selectionPathReplacements: replacements
         )
         if isNewNote,
-           let row = rowIndex(for: savedURL.path) {
+           let row = rowIndex(for: savedURL.standardizedFileURL.path) {
             suppressSelectionChanges = true
             tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             suppressSelectionChanges = false

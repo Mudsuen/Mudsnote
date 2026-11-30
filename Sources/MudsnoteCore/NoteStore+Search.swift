@@ -427,7 +427,23 @@ extension NoteStore {
     }
 
     private func recentSearchResults(limit: Int) -> [NoteSearchResult] {
-        listRecentFiles(limit: limit).map { note in
+        searchIndexLock.lock()
+        let snapshot = searchIndexSnapshot
+        searchIndexLock.unlock()
+
+        let entriesByPath: [String: NoteSearchIndexEntry]
+        if let snapshot {
+            entriesByPath = snapshot.entries.reduce(into: [:]) {
+                $0[$1.url.standardizedFileURL.path] = $1
+            }
+        } else {
+            entriesByPath = [:]
+        }
+
+        return listRecentFiles(limit: limit).map { note in
+            if let entry = entriesByPath[note.url.standardizedFileURL.path] {
+                return entry.result
+            }
             let loaded = try? loadNote(at: note.url)
             return NoteSearchResult(
                 url: note.url,
@@ -630,40 +646,6 @@ extension NoteStore {
         )
     }
 
-    func indexedReadView(
-        roots: [URL]? = nil,
-        cancellationCheck: @Sendable () -> Bool
-    ) -> (entries: [NoteSearchIndexEntry], rootsKey: [String], revision: UInt64)? {
-        guard indexedEntries(
-            roots: roots,
-            cancellationCheck: cancellationCheck
-        ) != nil, !cancellationCheck() else {
-            return nil
-        }
-        let searchRoots = canonicalSearchRoots(roots ?? knownSearchRoots())
-        let rootsKey = searchRoots.map {
-            $0.standardizedFileURL.path
-        }
-        searchIndexLock.lock()
-        defer { searchIndexLock.unlock() }
-        guard !searchIndexRequiresFullRefresh,
-              dirtySearchIndexPaths.isEmpty,
-              let snapshot = searchIndexSnapshot,
-              snapshot.rootsKey == rootsKey else {
-            return nil
-        }
-        return (snapshot.entries, rootsKey, searchIndexRevision)
-    }
-
-    func isCurrentIndexedReadView(rootsKey: [String], revision: UInt64) -> Bool {
-        searchIndexLock.lock()
-        defer { searchIndexLock.unlock() }
-        return searchIndexRevision == revision
-            && !searchIndexRequiresFullRefresh
-            && dirtySearchIndexPaths.isEmpty
-            && searchIndexSnapshot?.rootsKey == rootsKey
-    }
-
     private func cancellableIndexedEntries(
         roots: [URL]? = nil,
         validatesMemorySnapshot: Bool = false,
@@ -794,18 +776,17 @@ extension NoteStore {
             var seenPaths = Set<String>()
 
             for root in searchRoots {
-                guard let markdownURLs = markdownFiles(
+                guard let discovered = markdownFilesWithSignatures(
                     in: root,
                     cancellationCheck: cancellationCheck
                 ) else {
                     return nil
                 }
-                for fileURL in markdownURLs {
+                for (fileURL, signature) in discovered {
                     guard !cancellationCheck() else { return nil }
                     let standardizedURL = fileURL.standardizedFileURL
                     let path = standardizedURL.path
-                    guard seenPaths.insert(path).inserted,
-                          let signature = fileSignature(for: standardizedURL) else {
+                    guard seenPaths.insert(path).inserted else {
                         continue
                     }
                     signatures[path] = signature
@@ -826,7 +807,8 @@ extension NoteStore {
                     consuming: [],
                     fullRefresh: false,
                     stateRevision: stateRevision,
-                    writesDiskCache: false
+                    writesDiskCache: false,
+                    incrementalChanges: ([], [])
                 ) {
                     return reusableSnapshot.entries
                 }
@@ -839,6 +821,7 @@ extension NoteStore {
             let reusableSignatures = reusableSnapshot?.fileSignatures ?? [:]
             var entries: [NoteSearchIndexEntry] = []
             entries.reserveCapacity(fileURLs.count)
+            var upserts: [NoteSearchIndexEntry] = []
             for fileURL in fileURLs {
                 guard !cancellationCheck() else { return nil }
                 let path = fileURL.path
@@ -856,6 +839,7 @@ extension NoteStore {
                     cancellationCheck: cancellationCheck
                 ) {
                     entries.append(entry)
+                    upserts.append(entry)
                 }
                 guard !cancellationCheck() else { return nil }
             }
@@ -868,11 +852,20 @@ extension NoteStore {
                 fileSignatures: signatures,
                 entries: entries
             )
+            let incrementalChanges: (upserts: [NoteSearchIndexEntry], deletes: [String])?
+            if !requiresFullRefresh, reusableSnapshot != nil {
+                let entryPaths = Set(entries.map { $0.url.standardizedFileURL.path })
+                let deletes = reusableEntriesByPath.keys.filter { !entryPaths.contains($0) }
+                incrementalChanges = (upserts, deletes)
+            } else {
+                incrementalChanges = nil
+            }
             if publishSearchIndexSnapshot(
                 snapshot,
                 consuming: dirtyPaths,
                 fullRefresh: requiresFullRefresh,
-                stateRevision: stateRevision
+                stateRevision: stateRevision,
+                incrementalChanges: incrementalChanges
             ) {
                 return entries
             }
@@ -993,6 +986,7 @@ extension NoteStore {
     ) -> Bool {
         searchIndexLock.lock()
         let stateIsCurrent = searchIndexRevision == stateRevision
+        let previousSnapshot = stateIsCurrent ? searchIndexSnapshot : nil
         if stateIsCurrent {
             searchIndexSnapshot = snapshot
             lastDiskLoadedSearchIndexSnapshot = nil
@@ -1004,8 +998,39 @@ extension NoteStore {
         searchIndexLock.unlock()
 
         if stateIsCurrent {
+            var preserveCachedLinkIndex = false
+            if let incrementalChanges,
+               incrementalChanges.deletes.isEmpty,
+               let previousSnapshot,
+               previousSnapshot.rootsKey == snapshot.rootsKey {
+                if incrementalChanges.upserts.isEmpty {
+                    preserveCachedLinkIndex = true
+                } else {
+                    let upsertedPaths = Set(incrementalChanges.upserts.map { $0.url.standardizedFileURL.path })
+                    var previousByPath: [String: NoteSearchIndexEntry] = [:]
+                    previousByPath.reserveCapacity(upsertedPaths.count)
+                    for entry in previousSnapshot.entries {
+                        let path = entry.url.standardizedFileURL.path
+                        if upsertedPaths.contains(path) {
+                            previousByPath[path] = entry
+                        }
+                    }
+                    preserveCachedLinkIndex = incrementalChanges.upserts.allSatisfy { updated in
+                        let path = updated.url.standardizedFileURL.path
+                        guard let previous = previousByPath[path] else { return false }
+                        return previous.title == updated.title
+                            && previous.linkTargets == updated.linkTargets
+                    }
+                }
+            }
+
             noteLinkIndexLock.lock()
-            cachedNoteLinkIndex = nil
+            if preserveCachedLinkIndex, cachedNoteLinkIndex?.rootsKey == snapshot.rootsKey {
+                cachedNoteLinkIndexRevision = stateRevision
+            } else {
+                cachedNoteLinkIndex = nil
+                cachedNoteLinkIndexRevision = 0
+            }
             noteLinkIndexLock.unlock()
         }
 
@@ -1024,7 +1049,7 @@ extension NoteStore {
                     rootsKey: snapshot.rootsKey,
                     upserts: upsertRecords,
                     deletes: incrementalChanges.deletes,
-                    schemaVersion: NoteSearchIndexDiskCache.currentSchemaVersion
+                    schemaVersion: Self.searchIndexSchemaVersion
                 )
                 if !updated {
                     writeSearchIndexSnapshotToDisk(snapshot)
@@ -1078,7 +1103,7 @@ extension NoteStore {
 
         guard let records = searchIndexSQLite.loadAll(
             expectedRootsKey: rootsKey,
-            expectedSchemaVersion: NoteSearchIndexDiskCache.currentSchemaVersion
+            expectedSchemaVersion: Self.searchIndexSchemaVersion
         ) else {
             return nil
         }
@@ -1142,7 +1167,7 @@ extension NoteStore {
         let wrote = searchIndexSQLite.replaceAll(
             rootsKey: snapshot.rootsKey,
             records: records,
-            schemaVersion: NoteSearchIndexDiskCache.currentSchemaVersion
+            schemaVersion: Self.searchIndexSchemaVersion
         )
         if wrote {
             let legacyJSON = appSupportDirectory
@@ -1176,7 +1201,7 @@ extension NoteStore {
         return size
     }
 
-    private func fileSignature(for fileURL: URL) -> NoteSearchFileSignature? {
+    func fileSignature(for fileURL: URL) -> NoteSearchFileSignature? {
         searchIndexSignatureReadCountForTesting += 1
         guard let attrs = try? fileManager.attributesOfItem(atPath: fileURL.path),
               let modifiedAt = attrs[.modificationDate] as? Date else {
@@ -1242,10 +1267,11 @@ extension NoteStore {
         for fileURL: URL,
         signature: NoteSearchFileSignature
     ) -> NoteSearchIndexEntry {
-        NoteSearchIndexEntry(
+        let title = displayTitle(for: fileURL, loadedTitle: "")
+        return NoteSearchIndexEntry(
             url: fileURL,
-            title: displayTitle(for: fileURL, loadedTitle: ""),
-            titleLower: NoteSearchQuery.normalized(displayTitle(for: fileURL, loadedTitle: "")),
+            title: title,
+            titleLower: NoteSearchQuery.normalized(title),
             body: "",
             bodyLower: "",
             snippet: "",

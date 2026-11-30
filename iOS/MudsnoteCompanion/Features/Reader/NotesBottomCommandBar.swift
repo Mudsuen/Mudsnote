@@ -1,5 +1,4 @@
 import SwiftUI
-import ImageIO
 import UIKit
 
 struct NotesBottomCommandBar: ToolbarContent {

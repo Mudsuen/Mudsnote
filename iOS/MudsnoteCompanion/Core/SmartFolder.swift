@@ -327,10 +327,7 @@ struct SmartFolderDefinition: Codable, Equatable, Identifiable {
     }
 
     static func tagKey(_ tag: String) -> String {
-        tag.folding(
-            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-            locale: .current
-        )
+        MarkdownTagSyntax.key(tag)
     }
 }
 

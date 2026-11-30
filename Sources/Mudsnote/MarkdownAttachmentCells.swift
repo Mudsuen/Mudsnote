@@ -106,10 +106,18 @@ final class FileAttachmentPreviewCell: NSTextAttachmentCell {
     private let subtitle: String
     private let icon: NSImage
 
-    init(fileURL: URL, label: String) {
+    private static let titleFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    private static let subtitleFont = NSFont.systemFont(ofSize: 10, weight: .medium)
+    private static let truncatingParagraphStyle: NSParagraphStyle = {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingMiddle
+        return paragraph.copy() as? NSParagraphStyle ?? paragraph
+    }()
+
+    init(fileURL: URL, label: String, metadata: String? = nil) {
         let fallbackTitle = fileURL.lastPathComponent.isEmpty ? "Attachment" : fileURL.lastPathComponent
         self.displayTitle = label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallbackTitle : label
-        self.subtitle = MarkdownRichTextCodec.attachmentMetadataText(for: fileURL)
+        self.subtitle = metadata ?? MarkdownRichTextCodec.attachmentMetadataText(for: fileURL)
         self.icon = NSWorkspace.shared.icon(forFile: fileURL.path)
         self.icon.size = NSSize(width: 22, height: 22)
         super.init(textCell: "")
@@ -153,17 +161,15 @@ final class FileAttachmentPreviewCell: NSTextAttachmentCell {
             width: rect.width - 48,
             height: 13
         )
-        drawClipped(displayTitle, in: titleRect, font: .systemFont(ofSize: 12, weight: .semibold), color: panelPrimaryTextColor())
-        drawClipped(subtitle, in: subtitleRect, font: .systemFont(ofSize: 10, weight: .medium), color: panelTertiaryTextColor())
+        drawClipped(displayTitle, in: titleRect, font: Self.titleFont, color: panelPrimaryTextColor())
+        drawClipped(subtitle, in: subtitleRect, font: Self.subtitleFont, color: panelTertiaryTextColor())
     }
 
     private func drawClipped(_ text: String, in rect: NSRect, font: NSFont, color: NSColor) {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingMiddle
         (text as NSString).draw(in: rect, withAttributes: [
             .font: font,
             .foregroundColor: color,
-            .paragraphStyle: paragraph
+            .paragraphStyle: Self.truncatingParagraphStyle
         ])
     }
 }
@@ -273,6 +279,7 @@ final class AsyncImageAttachmentCell: NSTextAttachmentCell {
     let naturalSize: NSSize
     private var decodeTask: Task<Void, Never>?
     private(set) var hasDecodedImage = false
+    private var didFailDecode = false
 
     init(imageURL: URL, naturalSize: NSSize) {
         self.imageURL = imageURL
@@ -303,13 +310,14 @@ final class AsyncImageAttachmentCell: NSTextAttachmentCell {
         decodeTask?.cancel()
         decodeTask = nil
         hasDecodedImage = false
+        didFailDecode = false
         image = nil
         controlView?.needsDisplay = true
         beginDecodingIfNeeded(in: controlView, forceReload: true)
     }
 
     func beginDecodingIfNeeded(in controlView: NSView?, forceReload: Bool = false) {
-        guard decodeTask == nil, !hasDecodedImage else { return }
+        guard decodeTask == nil, !hasDecodedImage, !didFailDecode else { return }
         let imageURL = imageURL
         let naturalSize = naturalSize
         weak let textView = controlView as? NSTextView
@@ -317,7 +325,10 @@ final class AsyncImageAttachmentCell: NSTextAttachmentCell {
             let thumbnail = await MarkdownImageDecodeService.shared.thumbnail(at: imageURL, forceReload: forceReload)
             guard !Task.isCancelled, let self else { return }
             self.decodeTask = nil
-            guard let thumbnail else { return }
+            guard let thumbnail else {
+                self.didFailDecode = true
+                return
+            }
             self.image = NSImage(cgImage: thumbnail, size: naturalSize)
             self.hasDecodedImage = true
             textView?.needsDisplay = true

@@ -2,10 +2,7 @@ import SwiftUI
 import AVFoundation
 import AVKit
 import PencilKit
-import PhotosUI
 import UIKit
-import UniformTypeIdentifiers
-import VisionKit
 
 struct VideoAttachmentPlayer: View {
     var url: URL

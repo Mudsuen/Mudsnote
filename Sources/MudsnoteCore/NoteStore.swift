@@ -2,14 +2,16 @@ import Foundation
 import MudsnoteSharedCore
 
 /// `NoteStore` is the single public facade for all on-disk state that Mudsnote
-/// persists: settings, drafts, notes, recent files, and search. Behavior is
-/// split across focused extensions (Settings, Migration, Drafts, Notes, Search)
-/// so that each responsibility lives in its own file.
+/// persists: settings, migration, drafts, notes, tags, links, recent files, and search.
+/// Behavior is split across focused extensions (Settings, Migration, Drafts, Notes,
+/// Search, Tags, Links, LinkRelocation, LaunchCache, FloatingNote) so each responsibility
+/// lives in its own file.
 public final class NoteStore: @unchecked Sendable {
     public static let minimumPanelOpacity = 0.62
     public static let maximumPanelOpacity = 0.96
     public static let defaultPanelOpacity = 0.78
     public static let attachmentDirectoryName = "Attachments"
+    static let searchIndexSchemaVersion = 12
     static let maximumSearchIndexedFileSize: UInt64 = 8 * 1_024 * 1_024
     static let maximumSearchIndexDiskCacheSize: UInt64 = 64 * 1_024 * 1_024
 
@@ -23,10 +25,12 @@ public final class NoteStore: @unchecked Sendable {
     let searchIndexBuildLock = NSLock()
     let noteLinkIndexLock = NSLock()
     var cachedNoteLinkIndex: NoteLinkIndex?
+    var cachedNoteLinkIndexRevision: UInt64 = 0
     let settingsCacheLock = NSLock()
     var cachedPinnedSnapshot: PinnedNotePathsCacheSnapshot?
     var hasPerformedPinnedNoteMigration = false
     var cachedFolderIconNames: [String: String]?
+    var cachedLibraryImageDisplayWidths: [String: Double]?
     var searchIndexSnapshot: NoteSearchIndexSnapshot?
     var lastDiskLoadedSearchIndexSnapshot: NoteSearchIndexSnapshot?
     var dirtySearchIndexPaths = Set<String>()
@@ -122,21 +126,22 @@ struct PinnedNotePathsCacheSnapshot {
     let localPaths: [String]
     let fileStamps: [String: PinnedNoteFileStamp]
     let resolvedPaths: [String]
+    let resolvedPathSet: Set<String>
 }
 
-struct NoteSearchIndexSnapshot: Codable {
+struct NoteSearchIndexSnapshot {
     let rootsKey: [String]
     let fileSignatures: [String: NoteSearchFileSignature]
     let entries: [NoteSearchIndexEntry]
 }
 
-struct NoteSearchFileSignature: Equatable, Codable {
+struct NoteSearchFileSignature: Equatable {
     let modifiedAt: Date
     let createdAt: Date
     let fileSize: UInt64
 }
 
-struct NoteSearchIndexEntry: Codable {
+struct NoteSearchIndexEntry {
     let url: URL
     let title: String
     let titleLower: String
@@ -164,13 +169,6 @@ struct NoteSearchIndexEntry: Codable {
             thumbnailURL: thumbnailURL
         )
     }
-}
-
-struct NoteSearchIndexDiskCache: Codable {
-    static let currentSchemaVersion = 11
-
-    let schemaVersion: Int
-    let snapshot: NoteSearchIndexSnapshot
 }
 
 enum NoteStoreDefaultsKey {

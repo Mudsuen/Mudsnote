@@ -49,6 +49,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
     private let tableView = NSTableView()
     private var results: [NoteSearchResult] = []
     private lazy var searchController = DebouncedNoteSearchController(noteStore: noteStore, limit: 60)
+    private var cachedParsedQuery: (raw: String, query: NoteSearchQuery)?
     private var isSearchPending = true
     private(set) var isWindowClosed = false
     private var currentPanelOpacity: Double
@@ -265,7 +266,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
 
     @objc
     private func searchOptionsChanged(_ sender: Any?) {
-        searchController.cancel()
+        searchController.cancelInFlight()
         scheduleSearch(delay: .zero)
     }
 
@@ -357,7 +358,15 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
             cell.identifier = identifier
         }
 
-        let query = NoteSearchQuery(searchField.stringValue)
+        let rawQuery = searchField.stringValue
+        let query: NoteSearchQuery
+        if let cached = cachedParsedQuery, cached.raw == rawQuery {
+            query = cached.query
+        } else {
+            let parsed = NoteSearchQuery(rawQuery)
+            cachedParsedQuery = (rawQuery, parsed)
+            query = parsed
+        }
         cell.titleLabel.attributedStringValue = highlightedSearchText(
             result.title,
             font: cell.titleLabel.font ?? .systemFont(ofSize: 13, weight: .semibold),

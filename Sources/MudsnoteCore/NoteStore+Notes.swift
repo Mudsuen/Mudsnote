@@ -45,12 +45,6 @@ extension NoteStore {
         return Int.max
     }
 
-    public func isInboxNote(at url: URL) -> Bool {
-        let standardizedURL = url.standardizedFileURL
-        return standardizedURL.lastPathComponent.localizedCaseInsensitiveCompare("Inbox.md") == .orderedSame
-            || standardizedURL.deletingLastPathComponent() == preferredInboxDirectory
-    }
-
     public func listRecentFiles(limit: Int = 8) -> [NoteFile] {
         let recentPaths = (defaults.array(forKey: NoteStoreDefaultsKey.recentFiles) as? [String]) ?? []
         let recentMetadata = storedRecentMetadata()
@@ -100,8 +94,13 @@ extension NoteStore {
 
     func loadedNote(from text: String, at url: URL) -> (title: String, body: String, tags: [String]) {
         let parsed = parseStoredDocument(text)
-        let trimmedBody = parsed.body.trimmingCharacters(in: .newlines)
-        let lines = parsed.body.components(separatedBy: .newlines)
+        let extracted = loadedTitleAndBody(from: parsed.body, at: url)
+        return (extracted.title, extracted.body, parsed.tags)
+    }
+
+    private func loadedTitleAndBody(from parsedBody: String, at url: URL) -> (title: String, body: String) {
+        let trimmedBody = parsedBody.trimmingCharacters(in: .newlines)
+        let lines = parsedBody.components(separatedBy: .newlines)
 
         if let firstLine = lines.first, firstLine.hasPrefix("# ") {
             let title = String(firstLine.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -110,15 +109,15 @@ extension NoteStore {
                 bodyLines.removeFirst()
             }
             let body = bodyLines.joined(separator: "\n").trimmingCharacters(in: .newlines)
-            return (title, body, parsed.tags)
+            return (title, body)
         }
 
         guard !trimmedBody.isEmpty else {
-            return ("", "", parsed.tags)
+            return ("", "")
         }
 
         let fallbackTitle = url.deletingPathExtension().lastPathComponent
-        return (fallbackTitle, trimmedBody, parsed.tags)
+        return (fallbackTitle, trimmedBody)
     }
 
     func displayTitle(for url: URL, loadedTitle: String) -> String {
@@ -148,20 +147,29 @@ extension NoteStore {
     public func updateNote(at url: URL, title: String, body: String, tags: [String] = [], in directory: URL? = nil) throws -> URL {
         noteMutationLock.lock()
         defer { noteMutationLock.unlock() }
-        return try updateManagedNote(at: url, title: title, body: body, tags: tags, in: directory, sourceIsCoordinated: false)
+        return try updateManagedNote(at: url, title: title, body: body, tags: tags, in: directory, sourceIsCoordinated: false).url
     }
 
-    private func updateManagedNote(at url: URL, title: String, body: String, tags: [String], in directory: URL?, sourceIsCoordinated: Bool) throws -> URL {
+    private func updateManagedNote(
+        at url: URL,
+        title: String,
+        body: String,
+        tags: [String],
+        in directory: URL?,
+        sourceIsCoordinated: Bool,
+        preloadedContents: String? = nil
+    ) throws -> (url: URL, content: String) {
         let sourceURL = url.standardizedFileURL
         let currentDirectory = sourceURL.deletingLastPathComponent()
         let targetDirectory = (directory ?? currentDirectory).standardizedFileURL
         try fileManager.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
 
-        let existingText = try String(contentsOf: sourceURL, encoding: .utf8)
-        let previousTitle = loadedNote(from: existingText, at: sourceURL).title
-        let sameTitle = previousTitle == title.trimmingCharacters(in: .whitespacesAndNewlines)
-            || (title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && !parseStoredDocument(existingText).body.hasPrefix("# "))
+        let existingText = try preloadedContents ?? String(contentsOf: sourceURL, encoding: .utf8)
+        let parsedExisting = parseStoredDocument(existingText)
+        let previousTitle = loadedTitleAndBody(from: parsedExisting.body, at: sourceURL).title
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sameTitle = previousTitle == trimmedTitle
+            || (trimmedTitle.isEmpty && !parsedExisting.body.hasPrefix("# "))
         let desiredURL = sameTitle && targetDirectory == currentDirectory
             ? sourceURL : uniqueUpdatedFileURL(for: title, currentURL: sourceURL, in: targetDirectory)
         let relocation = try relocatingAttachmentsIfNeeded(
@@ -175,8 +183,9 @@ extension NoteStore {
                 removeRelocatedAttachments(relocation.copiedURLs, inside: relocation.cleanupRoot)
             }
         }
+        let savedContent: String
         if desiredURL == sourceURL {
-            try writeNote(
+            savedContent = try writeNote(
                 to: sourceURL,
                 title: title,
                 body: relocation.markdown,
@@ -185,19 +194,22 @@ extension NoteStore {
             )
         } else {
             let content = storedNoteContent(
-                    title: title,
-                    body: relocation.markdown,
-                    tags: tags,
-                    preservingFrontMatterFrom: existingText
+                title: title,
+                body: relocation.markdown,
+                tags: tags,
+                preservingFrontMatterFrom: existingText
             )
+            var finalContent = content
             try withRelocatedNoteLinks(
                 from: sourceURL, to: desiredURL,
                 sourceContents: content, expectedSourceContents: existingText,
                 copiedAttachmentURLs: relocation.destinationURLs
             ) { rewritten in
-                try commitUpdatedNote(from: sourceURL, to: desiredURL, content: rewritten ?? content,
+                finalContent = rewritten ?? content
+                try commitUpdatedNote(from: sourceURL, to: desiredURL, content: finalContent,
                                       expectedContents: existingText, sourceIsCoordinated: sourceIsCoordinated)
             }
+            savedContent = finalContent
         }
         didCommitRelocation = true
 
@@ -207,15 +219,25 @@ extension NoteStore {
             replaceLibraryPinnedNotePath(sourceURL, with: desiredURL)
         }
         markSearchIndexDirty(at: [sourceURL, desiredURL])
-        return desiredURL
+        return (desiredURL, savedContent)
     }
 
     public func updateNoteInPlace(at url: URL, title: String, body: String, tags: [String] = []) throws -> URL {
+        try updateNoteInPlace(at: url, title: title, body: body, tags: tags, preloadedContents: nil).url
+    }
+
+    private func updateNoteInPlace(
+        at url: URL,
+        title: String,
+        body: String,
+        tags: [String],
+        preloadedContents: String?
+    ) throws -> (url: URL, content: String) {
         noteMutationLock.lock()
         defer { noteMutationLock.unlock() }
         let standardizedURL = url.standardizedFileURL
-        let existingText = try String(contentsOf: standardizedURL, encoding: .utf8)
-        try writeNote(
+        let existingText = try preloadedContents ?? String(contentsOf: standardizedURL, encoding: .utf8)
+        let savedContent = try writeNote(
             to: standardizedURL,
             title: title,
             body: body,
@@ -224,7 +246,7 @@ extension NoteStore {
         )
         rememberRecentFile(standardizedURL)
         markSearchIndexDirty(at: [standardizedURL])
-        return standardizedURL
+        return (standardizedURL, savedContent)
     }
 
     public func updateNote(
@@ -260,27 +282,29 @@ extension NoteStore {
                     )
                 }
 
-                let savedURL: URL
+                let saved: (url: URL, content: String)
                 if updatesInPlace {
-                    savedURL = try updateNoteInPlace(
+                    saved = try updateNoteInPlace(
                         at: coordinatedURL,
                         title: title,
                         body: body,
-                        tags: tags
+                        tags: tags,
+                        preloadedContents: currentContents
                     )
                 } else {
-                    savedURL = try updateManagedNote(
+                    saved = try updateManagedNote(
                         at: coordinatedURL,
                         title: title,
                         body: body,
                         tags: tags,
                         in: directory,
-                        sourceIsCoordinated: true
+                        sourceIsCoordinated: true,
+                        preloadedContents: currentContents
                     )
                 }
                 return NoteUpdateResult(
-                    url: savedURL,
-                    sourceContents: try String(contentsOf: savedURL, encoding: .utf8)
+                    url: saved.url,
+                    sourceContents: saved.content
                 )
             }
         }
@@ -669,6 +693,8 @@ extension NoteStore {
         markSearchIndexDirty(at: [standardizedURL])
     }
 
+    private static let searchableMarkdownExtensions: Set<String> = ["md", "markdown", "txt"]
+
     func markdownFiles(in root: URL) -> [URL] {
         markdownFiles(in: root, cancellationCheck: { false }) ?? []
     }
@@ -679,6 +705,7 @@ extension NoteStore {
     ) -> [URL]? {
         guard fileManager.fileExists(atPath: root.path) else { return [] }
         let resourceKeys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey]
+        let resourceKeySet = Set(resourceKeys)
 
         let enumerator = fileManager.enumerator(
             at: root,
@@ -689,7 +716,7 @@ extension NoteStore {
         var results: [URL] = []
         while let url = enumerator?.nextObject() as? URL {
             guard !cancellationCheck() else { return nil }
-            guard let values = try? url.resourceValues(forKeys: Set(resourceKeys)) else {
+            guard let values = try? url.resourceValues(forKeys: resourceKeySet) else {
                 continue
             }
             if values.isDirectory == true {
@@ -701,8 +728,61 @@ extension NoteStore {
             guard values.isRegularFile == true else { continue }
 
             let ext = url.pathExtension.lowercased()
-            if ["md", "markdown", "txt"].contains(ext) {
+            if Self.searchableMarkdownExtensions.contains(ext) {
                 results.append(url)
+            }
+        }
+
+        return results
+    }
+
+    func markdownFilesWithSignatures(
+        in root: URL,
+        cancellationCheck: @Sendable () -> Bool
+    ) -> [(url: URL, signature: NoteSearchFileSignature)]? {
+        guard fileManager.fileExists(atPath: root.path) else { return [] }
+        let resourceKeys: [URLResourceKey] = [
+            .isDirectoryKey,
+            .isRegularFileKey,
+            .contentModificationDateKey,
+            .creationDateKey,
+            .fileSizeKey
+        ]
+        let resourceKeySet = Set(resourceKeys)
+
+        let enumerator = fileManager.enumerator(
+            at: root,
+            includingPropertiesForKeys: resourceKeys,
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        )
+
+        var results: [(url: URL, signature: NoteSearchFileSignature)] = []
+        while let url = enumerator?.nextObject() as? URL {
+            guard !cancellationCheck() else { return nil }
+            guard let values = try? url.resourceValues(forKeys: resourceKeySet) else {
+                continue
+            }
+            if values.isDirectory == true {
+                if url.lastPathComponent.caseInsensitiveCompare(Self.attachmentDirectoryName) == .orderedSame {
+                    enumerator?.skipDescendants()
+                }
+                continue
+            }
+            guard values.isRegularFile == true else { continue }
+
+            let ext = url.pathExtension.lowercased()
+            guard Self.searchableMarkdownExtensions.contains(ext) else { continue }
+
+            if let modifiedAt = values.contentModificationDate {
+                searchIndexSignatureReadCountForTesting += 1
+                let signature = NoteSearchFileSignature(
+                    modifiedAt: modifiedAt,
+                    createdAt: values.creationDate ?? modifiedAt,
+                    fileSize: UInt64(max(0, values.fileSize ?? 0))
+                )
+                results.append((url, signature))
+            } else if let signature = fileSignature(for: url) {
+                results.append((url, signature))
             }
         }
 
@@ -729,20 +809,22 @@ extension NoteStore {
         )
     }
 
+    @discardableResult
     private func writeNote(
         to url: URL,
         title: String,
         body: String,
         tags: [String] = [],
         preservingFrontMatterFrom existingText: String? = nil
-    ) throws {
-        try storedNoteContent(
+    ) throws -> String {
+        let content = storedNoteContent(
             title: title,
             body: body,
             tags: tags,
             preservingFrontMatterFrom: existingText
         )
-            .write(to: url, atomically: true, encoding: .utf8)
+        try content.write(to: url, atomically: true, encoding: .utf8)
+        return content
     }
 
     public func matchesStoredNoteContent(
@@ -1034,10 +1116,7 @@ extension NoteStore {
                     }
                     destinationsBySourcePath[sourceURL.path] = destinationURL
                 }
-                let base = destinationDirectory.pathComponents, target = destinationURL.pathComponents
-                var common = 0
-                while common < min(base.count, target.count), base[common] == target[common] { common += 1 }
-                let relative = (Array(repeating: "..", count: base.count - common) + target.dropFirst(common)).joined(separator: "/")
+                let relative = relativeNoteLinkPath(from: destinationDirectory, to: destinationURL)
                 let suffix = reference.destination.firstIndex(where: { $0 == "?" || $0 == "#" })
                     .map { String(reference.destination[$0...]) } ?? ""
                 result.replaceCharacters(in: reference.destinationRange, with: markdownEncodedPath(relative) + suffix)
@@ -1063,7 +1142,18 @@ extension NoteStore {
         return (candidate, true)
     }
 
-    private func markdownEncodedPath(_ path: String) -> String {
+    func relativeNoteLinkPath(from directory: URL, to target: URL) -> String {
+        let base = directory.standardizedFileURL.pathComponents
+        let targetComponents = target.standardizedFileURL.pathComponents
+        var common = 0
+        while common < min(base.count, targetComponents.count), base[common] == targetComponents[common] {
+            common += 1
+        }
+        return (Array(repeating: "..", count: base.count - common) + targetComponents.dropFirst(common))
+            .joined(separator: "/")
+    }
+
+    func markdownEncodedPath(_ path: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~/")
         return path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path

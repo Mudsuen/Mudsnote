@@ -10,6 +10,35 @@ import MudsnoteCore
     var drawsHoverBackground = true
     private var hoverTrackingArea: NSTrackingArea?
     private(set) var isPointerHovered = false
+    private struct TopicTitleKey: Equatable {
+        let title: String
+        let fontSize: CGFloat
+        let lineHeight: CGFloat
+        let isMap: Bool
+        let dark: Bool
+    }
+    private var lastTopicTitleKey: TopicTitleKey?
+
+    func configureTopicTitle(fontSize: CGFloat, lineHeight: CGFloat, isMap: Bool, textColor: NSColor, dark: Bool) {
+        let key = TopicTitleKey(title: title, fontSize: fontSize, lineHeight: lineHeight, isMap: isMap, dark: dark)
+        guard key != lastTopicTitleKey else { return }
+        lastTopicTitleKey = key
+        alignment = .left
+        let resolvedFont = OverviewTypography.font(fontSize, map: isMap)
+        font = resolvedFont
+        cell?.wraps = true
+        cell?.usesSingleLineMode = false
+        lineBreakMode = .byWordWrapping
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = lineHeight
+        paragraph.maximumLineHeight = lineHeight
+        paragraph.lineBreakMode = .byWordWrapping
+        attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [.font: resolvedFont, .paragraphStyle: paragraph, .foregroundColor: textColor]
+        )
+        setAccessibilityLabel(title.isEmpty ? "未命名主题" : title)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -17,8 +46,7 @@ import MudsnoteCore
         let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
         addTrackingArea(area)
         hoverTrackingArea = area
-        isPointerHovered = LibraryPointerTracking.containsPointer(in: self)
-        needsDisplay = true
+        setPointerHovered(LibraryPointerTracking.containsPointer(in: self))
     }
     override func mouseEntered(with event: NSEvent) { setPointerHovered(LibraryPointerTracking.contains(self, event: event)) }
     override func mouseExited(with event: NSEvent) { isPointerHovered = false; needsDisplay = true }
@@ -74,22 +102,29 @@ import MudsnoteCore
     let cardID: UUID
     let heading = OverviewTextLabel(wrappingLabelWithString: "")
     let preview = NSTextField(wrappingLabelWithString: "")
-    let association = NSTextField(labelWithString: "未归属")
     let expand: OverviewActionButton
     let more: OverviewActionButton
-    let bullet = NSImageView()
-    let underline = NSView()
     var editor: NSView?
-    var isCompact = false { didSet { needsLayout = true; needsDisplay = true } }
+    var isCompact = false { didSet { if oldValue != isCompact { needsLayout = true; needsDisplay = true } } }
     var isOutline = false
     var mapDepth = 2
     var colors = OverviewColors(dark: true, mapStyle: .ink)
-    var nodeActive = false
     var selectNode: (() -> Void)?
     var beginDrag: ((NSEvent, NSEvent) -> Void)?
     var keyHandler: ((NSEvent) -> Bool)?
     private var hoverTrackingArea: NSTrackingArea?
     private(set) var isPointerHovered = false
+    private struct LayoutSignature: Equatable {
+        let width: CGFloat
+        let height: CGFloat
+        let heading: String
+        let preview: String
+        let isCompact: Bool
+        let isOutline: Bool
+        let mapDepth: Int
+        let dark: Bool
+    }
+    private var lastLayoutSignature: LayoutSignature?
     override var wantsUpdateLayer: Bool { true }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -97,11 +132,10 @@ import MudsnoteCore
         let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self, userInfo: nil)
         addTrackingArea(area)
         hoverTrackingArea = area
-        isPointerHovered = LibraryPointerTracking.containsPointer(in: self)
-        needsDisplay = true
+        setPointerHovered(LibraryPointerTracking.containsPointer(in: self))
     }
     override func mouseEntered(with event: NSEvent) { setPointerHovered(LibraryPointerTracking.contains(self, event: event)) }
-    override func mouseExited(with event: NSEvent) { isPointerHovered = false; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { setPointerHovered(false) }
     func setPointerHovered(_ hovered: Bool) {
         guard isPointerHovered != hovered else { return }
         isPointerHovered = hovered
@@ -127,16 +161,7 @@ import MudsnoteCore
         preview.textColor = .secondaryLabelColor
         preview.maximumNumberOfLines = 4
         preview.lineBreakMode = .byTruncatingTail
-        association.font = .systemFont(ofSize: 11)
-        association.textColor = .tertiaryLabelColor
-        association.lineBreakMode = .byTruncatingTail
-        [heading, preview, expand, more, association].forEach(addSubview)
-        bullet.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 5, weight: .regular))
-        bullet.contentTintColor = .secondaryLabelColor
-        bullet.setAccessibilityElement(false)
-        underline.wantsLayer = true
-        [bullet, underline].forEach(addSubview)
+        [heading, preview, expand, more].forEach(addSubview)
         focusRingType = .exterior
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -146,7 +171,7 @@ import MudsnoteCore
     required init?(coder: NSCoder) { fatalError() }
     override func updateLayer() {
         layer?.backgroundColor = (isOutline ? NSColor.clear : isPointerHovered && !isCompact ? LibraryNotesPalette.hoverBackground : isCompact && editor == nil ? NSColor.clear
-            : isOutline ? colors.outlineBackground : colors.mapBackground).cgColor
+            : colors.mapBackground).cgColor
         layer?.borderWidth = !isOutline && (editor != nil || !isCompact) ? 1 : 0
         layer?.borderColor = colors.mapLine.cgColor
         layer?.cornerRadius = isOutline || (isCompact && editor == nil) ? 0 : 8
@@ -156,22 +181,36 @@ import MudsnoteCore
         } else if !isCompact {
             more.isHidden = isOutline || !isPointerHovered
             expand.isHidden = true
-        } else if isCompact {
+        } else {
             more.isHidden = true
             expand.isHidden = true
-        } else { more.isHidden = false; expand.isHidden = false }
+        }
     }
     override func layout() {
         super.layout()
         if let editor {
-            heading.isHidden = true; preview.isHidden = true; association.isHidden = true
-            bullet.isHidden = true; underline.isHidden = true
+            lastLayoutSignature = nil
+            heading.isHidden = true
+            preview.isHidden = true
             editor.frame = bounds.insetBy(dx: 4, dy: 6)
             expand.frame = NSRect(x: bounds.width - 30, y: bounds.height - 28, width: 24, height: 22)
             more.frame = NSRect(x: bounds.width - 58, y: bounds.height - 28, width: 24, height: 22)
             return
         }
-        if isCompact && editor == nil {
+        let signature = LayoutSignature(
+            width: bounds.width,
+            height: bounds.height,
+            heading: heading.stringValue,
+            preview: preview.stringValue,
+            isCompact: isCompact,
+            isOutline: isOutline,
+            mapDepth: mapDepth,
+            dark: colors.dark
+        )
+        guard signature != lastLayoutSignature else { return }
+        lastLayoutSignature = signature
+
+        if isCompact {
             let inset: CGFloat = isOutline ? OverviewTopicHost.outlineTextInset : mapDepth == 1 ? 16 : 32
             let top: CGFloat = isOutline ? 3 : mapDepth == 1 ? 12 : 11
             heading.frame = NSRect(x: inset, y: top, width: max(0, bounds.width - (isOutline ? inset : inset * 2)), height: max(1, bounds.height - top * 2))
@@ -187,10 +226,8 @@ import MudsnoteCore
             paragraph.maximumLineHeight = paragraph.minimumLineHeight
             paragraph.lineBreakMode = .byWordWrapping
             heading.attributedStringValue = NSAttributedString(string: heading.stringValue, attributes: [.font: heading.font!, .foregroundColor: heading.textColor!, .paragraphStyle: paragraph])
-            bullet.isHidden = true
-            underline.isHidden = true
+            heading.isHidden = false
             preview.isHidden = true
-            association.isHidden = true
             return
         }
         if isOutline {
@@ -208,30 +245,26 @@ import MudsnoteCore
             preview.attributedStringValue = NSAttributedString(string: preview.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
                 attributes: [.font: preview.font!, .foregroundColor: colors.detail, .paragraphStyle: bodyStyle])
             preview.frame = NSRect(x: textInset, y: titleHeight + 9, width: bounds.width - textInset, height: max(0, bounds.height - titleHeight - 14))
-            association.isHidden = true; bullet.isHidden = true; underline.isHidden = true
             return
         }
-        bullet.isHidden = true; underline.isHidden = true
         let headingHeight = min(66, OverviewTypography.textHeight(heading.stringValue, width: max(1, bounds.width - 60), size: 16, lineHeight: 22, weight: .semibold))
         heading.isHidden = false; heading.maximumNumberOfLines = 3
         heading.font = .systemFont(ofSize: 16, weight: .semibold)
-        heading.textColor = isOutline ? colors.text : colors.mapText
+        heading.textColor = colors.mapText
         let paragraph = NSMutableParagraphStyle(); paragraph.minimumLineHeight = 22; paragraph.maximumLineHeight = 22
         heading.attributedStringValue = NSAttributedString(string: heading.stringValue,
             attributes: [.font: heading.font!, .foregroundColor: heading.textColor!, .paragraphStyle: paragraph])
         heading.frame = NSRect(x: 16, y: 14, width: bounds.width - 60, height: headingHeight)
         preview.isHidden = false; preview.font = .systemFont(ofSize: 13)
-        preview.textColor = isOutline ? colors.detail : colors.mapText.withAlphaComponent(0.8)
+        preview.textColor = colors.mapText.withAlphaComponent(0.8)
         preview.maximumNumberOfLines = 5
         let bodyParagraph = NSMutableParagraphStyle(); bodyParagraph.minimumLineHeight = 20; bodyParagraph.maximumLineHeight = 20
         bodyParagraph.lineBreakMode = .byWordWrapping
         preview.attributedStringValue = NSAttributedString(string: preview.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
             attributes: [.font: preview.font!, .foregroundColor: preview.textColor!, .paragraphStyle: bodyParagraph])
         preview.frame = NSRect(x: 16, y: 20 + headingHeight, width: bounds.width - 32, height: max(0, bounds.height - headingHeight - 32))
-        expand.frame = NSRect(x: 12, y: bounds.height - 36, width: editor == nil ? 28 : 52, height: 26)
+        expand.frame = NSRect(x: 12, y: bounds.height - 36, width: 28, height: 26)
         more.frame = NSRect(x: bounds.width - 28, y: 8, width: 22, height: 22)
-        association.isHidden = true
-        editor?.frame = NSRect(x: 4, y: 10, width: bounds.width - 8, height: bounds.height - 52)
     }
     override func mouseDown(with event: NSEvent) {
         guard editor == nil else { super.mouseDown(with: event); return }
@@ -287,13 +320,56 @@ import MudsnoteCore
 }
 
 @MainActor final class OverviewCanvas: NSView {
+    private struct CachedLine {
+        let bounds: NSRect
+        let path: NSBezierPath
+        let accent: Bool
+    }
+
     override var isFlipped: Bool { true }
-    var lines: [([NSPoint], Bool)] = []
-    var isOutline = false
+    var lines: [([NSPoint], Bool)] = [] { didSet { rebuildCachedLines() } }
+    var isOutline = false { didSet { if oldValue != isOutline { rebuildCachedLines() } } }
     var strokeColor = NSColor.gray
     var blankClick: (() -> Void)?
     var blankMenu: ((NSPoint, NSEvent) -> Void)?
     var panTo: ((NSPoint) -> Void)?
+    private var cachedLines: [CachedLine] = []
+
+    private func rebuildCachedLines() {
+        cachedLines.removeAll(keepingCapacity: true)
+        cachedLines.reserveCapacity(lines.count)
+        for (points, accent) in lines {
+            guard let first = points.first else { continue }
+            var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
+            for p in points.dropFirst() {
+                if p.x < minX { minX = p.x }
+                if p.x > maxX { maxX = p.x }
+                if p.y < minY { minY = p.y }
+                if p.y > maxY { maxY = p.y }
+            }
+            let boundsRect = NSRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
+            let path = NSBezierPath()
+            path.move(to: first)
+            if !isOutline && points.count > 2 {
+                for i in 1..<(points.count - 1) {
+                    let previous = points[i - 1], current = points[i], next = points[i + 1]
+                    let a = hypot(current.x - previous.x, current.y - previous.y), b = hypot(next.x - current.x, next.y - current.y)
+                    let radius = min(12, min(a, b) / 2)
+                    guard a > 0, b > 0 else { path.line(to: current); continue }
+                    let enter = NSPoint(x: current.x + (previous.x - current.x) * radius / a, y: current.y + (previous.y - current.y) * radius / a)
+                    let leave = NSPoint(x: current.x + (next.x - current.x) * radius / b, y: current.y + (next.y - current.y) * radius / b)
+                    path.line(to: enter); path.curve(to: leave, controlPoint1: current, controlPoint2: current)
+                }
+                path.line(to: points.last!)
+            } else {
+                for point in points.dropFirst() { path.line(to: point) }
+            }
+            path.lineWidth = isOutline ? 1 : (accent ? 2 : 1)
+            if !accent { path.setLineDash([4, 3], count: 2, phase: 0) }
+            path.lineJoinStyle = .round
+            cachedLines.append(CachedLine(bounds: boundsRect, path: path, accent: accent))
+        }
+    }
     private lazy var dropIndicatorLayer: CAShapeLayer = {
         let shape = CAShapeLayer()
         shape.fillColor = nil
@@ -340,37 +416,15 @@ import MudsnoteCore
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         let expandedDirty = dirtyRect.insetBy(dx: -4, dy: -4)
-        for (points, accent) in lines {
-            guard let first = points.first else { continue }
-            var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
-            for p in points.dropFirst() {
-                if p.x < minX { minX = p.x }
-                if p.x > maxX { maxX = p.x }
-                if p.y < minY { minY = p.y }
-                if p.y > maxY { maxY = p.y }
+        let accentColor = strokeColor
+        let secondaryColor = strokeColor.withAlphaComponent(strokeColor.alphaComponent * 0.9)
+        var lastAccent: Bool?
+        for entry in cachedLines where expandedDirty.intersects(entry.bounds) {
+            if lastAccent != entry.accent {
+                (entry.accent ? accentColor : secondaryColor).setStroke()
+                lastAccent = entry.accent
             }
-            let boundsRect = NSRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY))
-            guard expandedDirty.intersects(boundsRect) else { continue }
-
-            strokeColor.withAlphaComponent(strokeColor.alphaComponent * (accent ? 1 : 0.9)).setStroke()
-            let path = NSBezierPath()
-            path.move(to: first)
-            if !isOutline && points.count > 2 {
-                for i in 1..<(points.count - 1) {
-                    let previous = points[i - 1], current = points[i], next = points[i + 1]
-                    let a = hypot(current.x - previous.x, current.y - previous.y), b = hypot(next.x - current.x, next.y - current.y)
-                    let radius = min(12, min(a, b) / 2)
-                    guard a > 0, b > 0 else { path.line(to: current); continue }
-                    let enter = NSPoint(x: current.x + (previous.x - current.x) * radius / a, y: current.y + (previous.y - current.y) * radius / a)
-                    let leave = NSPoint(x: current.x + (next.x - current.x) * radius / b, y: current.y + (next.y - current.y) * radius / b)
-                    path.line(to: enter); path.curve(to: leave, controlPoint1: current, controlPoint2: current)
-                }
-                path.line(to: points.last!)
-            } else { for point in points.dropFirst() { path.line(to: point) } }
-            path.lineWidth = isOutline ? 1 : 2
-            if !accent { path.setLineDash([4, 3], count: 2, phase: 0); path.lineWidth = 1 }
-            path.lineJoinStyle = .round
-            path.stroke()
+            entry.path.stroke()
         }
     }
 }
@@ -555,9 +609,8 @@ import MudsnoteCore
             cards.removeValue(forKey: id)?.removeFromSuperview()
             previewTasks.removeValue(forKey: id)?.cancel(); previews[id] = nil; previewVersions[id] = nil
         }
-        let titlesByArea = Dictionary(state.areas.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
         let notesByPath = Dictionary(notes.map { ($0.url.standardizedFileURL.path, $0) }, uniquingKeysWith: { first, _ in first })
-        let areaIDs = Set(titlesByArea.keys)
+        let areaIDs = Set(state.areas.map(\.id))
         for id in Array(areas.keys) where !areaIDs.contains(id) { areas.removeValue(forKey: id)?.removeFromSuperview() }
         for area in state.areas {
             let node = OverviewNodeID.area(area.id)
@@ -590,11 +643,17 @@ import MudsnoteCore
             let note = notesByPath[card.url.standardizedFileURL.path]
             if let note, previewVersions[card.id] != note.modifiedAt { invalidatePreview(card.id); previewVersions[card.id] = note.modifiedAt }
             view.isCompact = !expandedCardIDs.contains(card.id)
-            view.association.stringValue = card.areaID.flatMap { titlesByArea[$0] } ?? "未归属"
-            view.association.isHidden = card.areaID == nil
-            view.heading.stringValue = note?.title ?? card.url.deletingPathExtension().lastPathComponent
-            view.setAccessibilityLabel(view.heading.stringValue)
-            view.preview.stringValue = previews[card.id] ?? note?.snippet ?? ""
+            let nextHeading = note?.title ?? card.url.deletingPathExtension().lastPathComponent
+            if view.heading.stringValue != nextHeading {
+                view.heading.stringValue = nextHeading
+                view.setAccessibilityLabel(nextHeading)
+                view.needsLayout = true
+            }
+            let nextPreview = previews[card.id] ?? note?.snippet ?? ""
+            if view.preview.stringValue != nextPreview {
+                view.preview.stringValue = nextPreview
+                view.needsLayout = true
+            }
             if expandedCardIDs.contains(card.id) { loadCardPreview(card) }
         }
         let validNodes = Set(state.areas.map { OverviewNodeID.area($0.id) } + state.cards.map { .card($0.id) } + [.unassigned])

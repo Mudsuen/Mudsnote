@@ -44,10 +44,6 @@ public struct NoteUpdateResult: Equatable, Sendable {
         self.sourceContents = sourceContents
         self.conflictedOriginalURL = conflictedOriginalURL
     }
-
-    public var preservedConflict: Bool {
-        conflictedOriginalURL != nil
-    }
 }
 
 public struct NoteFile: Equatable, Sendable {
@@ -259,18 +255,25 @@ public struct MarkdownEditorDocument: Equatable, Sendable {
     }
 
     public static func containsAttachmentReference(in body: String) -> Bool {
-        let loweredBody = body.lowercased()
-        return loweredBody.contains("](attachments/")
-            || loweredBody.contains("](./attachments/")
-            || loweredBody.contains("](../attachments/")
-            || loweredBody.contains("](/attachments/")
-            || loweredBody.contains("![") && loweredBody.contains("(attachments/")
+        guard body.range(of: "attachments/", options: .caseInsensitive) != nil else {
+            return false
+        }
+        return body.range(of: "](attachments/", options: .caseInsensitive) != nil
+            || body.range(of: "](./attachments/", options: .caseInsensitive) != nil
+            || body.range(of: "](../attachments/", options: .caseInsensitive) != nil
+            || body.range(of: "](/attachments/", options: .caseInsensitive) != nil
+            || (body.contains("![") && body.range(of: "(attachments/", options: .caseInsensitive) != nil)
     }
 
     public static func firstPreviewLine(in body: String) -> String? {
-        body.components(separatedBy: .newlines)
-            .compactMap(previewText(fromMarkdownLine:))
-            .first(where: { !$0.isEmpty })
+        var found: String?
+        body.enumerateLines { line, stop in
+            if let preview = previewText(fromMarkdownLine: line), !preview.isEmpty {
+                found = preview
+                stop = true
+            }
+        }
+        return found
     }
 
     public static func previewText(fromMarkdownLine line: String) -> String? {
@@ -327,15 +330,18 @@ public struct MarkdownEditorDocument: Equatable, Sendable {
     private static let headingTitleRegex = try! NSRegularExpression(pattern: #"^#{1,6}\s+(.+)$"#)
 
     public static func firstLocalImageURL(in body: String, relativeTo noteURL: URL) -> URL? {
+        guard body.contains("](") else { return nil }
         let nsBody = body as NSString
         let range = NSRange(location: 0, length: nsBody.length)
         let noteDirectory = noteURL.deletingLastPathComponent()
+        var resolvedURL: URL?
 
-        for match in Self.localImageLinkRegex.matches(in: body, range: range) where match.numberOfRanges > 1 {
+        Self.localImageLinkRegex.enumerateMatches(in: body, range: range) { match, _, stop in
+            guard let match, match.numberOfRanges > 1 else { return }
             var rawPath = nsBody.substring(with: match.range(at: 1))
                 .trimmingCharacters(in: CharacterSet(charactersIn: "\"'<>"))
             guard !rawPath.isEmpty,
-                  !rawPath.localizedCaseInsensitiveContains("://") else { continue }
+                  !rawPath.localizedCaseInsensitiveContains("://") else { return }
 
             if let fragmentIndex = rawPath.firstIndex(of: "#") {
                 rawPath = String(rawPath[..<fragmentIndex])
@@ -346,15 +352,17 @@ public struct MarkdownEditorDocument: Equatable, Sendable {
 
             let decodedPath = rawPath.removingPercentEncoding ?? rawPath
             let extensionName = (decodedPath as NSString).pathExtension.lowercased()
-            guard Self.localImageExtensions.contains(extensionName) else { continue }
+            guard Self.localImageExtensions.contains(extensionName) else { return }
 
             if decodedPath.hasPrefix("/") {
-                return URL(fileURLWithPath: decodedPath).standardizedFileURL
+                resolvedURL = URL(fileURLWithPath: decodedPath).standardizedFileURL
+            } else {
+                resolvedURL = noteDirectory.appendingPathComponent(decodedPath).standardizedFileURL
             }
-            return noteDirectory.appendingPathComponent(decodedPath).standardizedFileURL
+            stop.pointee = true
         }
 
-        return nil
+        return resolvedURL
     }
 
     public static func normalizedTags(_ tags: [String]) -> [String] {

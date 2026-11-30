@@ -385,12 +385,17 @@ func caretRectInWindow(for textView: NSTextView, at location: Int? = nil) -> NSR
     }
 
     let selectedRange = textView.selectedRange()
-    layoutManager.ensureLayout(for: textContainer)
+    let length = textView.textStorage?.length ?? textView.string.utf16.count
     let characterLocation = min(
         max(location ?? selectedRange.location, 0),
-        textView.string.utf16.count
+        length
     )
-    let glyphIndex = characterLocation >= textView.string.utf16.count
+    if length > 0 {
+        layoutManager.ensureLayout(
+            forCharacterRange: NSRange(location: 0, length: min(characterLocation + 1, length))
+        )
+    }
+    let glyphIndex = characterLocation >= length
         ? layoutManager.numberOfGlyphs
         : layoutManager.glyphIndexForCharacter(at: characterLocation)
     var rect = layoutManager.boundingRect(forGlyphRange: NSRange(location: glyphIndex, length: 0), in: textContainer)

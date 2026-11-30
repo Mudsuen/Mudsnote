@@ -8,7 +8,7 @@ enum MarkdownPasteAttachmentPayload: Equatable {
 }
 
 enum MarkdownAttachmentStorage {
-    private static let imageExtensions: Set<String> = [
+    static let imageExtensions: Set<String> = [
         "apng", "avif", "gif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp"
     ]
 
@@ -148,9 +148,15 @@ enum MarkdownAttachmentStorage {
             .joined(separator: "/")
     }
 
-    private static func escapedMarkdownLabel(_ label: String) -> String {
+    static func escapedMarkdownLabel(_ label: String) -> String {
         label
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "]", with: "\\]")
+    }
+
+    static func escapedMarkdownURL(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: " ", with: "%20")
+            .replacingOccurrences(of: ")", with: "%29")
     }
 }

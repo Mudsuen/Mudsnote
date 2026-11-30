@@ -61,7 +61,15 @@ struct OverviewTree {
     }
 
     func descendants(of node: OverviewNodeID) -> [OverviewNodeID] {
-        children[node, default: []].flatMap { [$0] + descendants(of: $0) }
+        var result: [OverviewNodeID] = []
+        var stack = Array((children[node] ?? []).reversed())
+        while let current = stack.popLast() {
+            result.append(current)
+            if let childNodes = children[current], !childNodes.isEmpty {
+                stack.append(contentsOf: childNodes.reversed())
+            }
+        }
+        return result
     }
 }
 
@@ -110,17 +118,24 @@ struct OverviewLayout {
         var worldOffset = CGPoint.zero
         let areasByID = index.areas
         let cardsByID = index.cards
-        let floating = Dictionary(uniqueKeysWithValues: tree.descendants(of: root).compactMap { node -> (OverviewNodeID, NoteOverview.MapPosition)? in
-            let position: NoteOverview.MapPosition?
-            switch node {
-            case .area(let id): position = areasByID[id]?.mapPosition
-            case .card(let id): position = cardsByID[id]?.mapPosition
-            default: position = nil
+        let floating: [OverviewNodeID: NoteOverview.MapPosition]
+        if presentation == .mindMap {
+            var resolved: [OverviewNodeID: NoteOverview.MapPosition] = [:]
+            for node in tree.descendants(of: root) {
+                let position: NoteOverview.MapPosition?
+                switch node {
+                case .area(let id): position = areasByID[id]?.mapPosition
+                case .card(let id): position = cardsByID[id]?.mapPosition
+                default: position = nil
+                }
+                guard let position, position.scope == root.dragString,
+                      position.x.isFinite, position.y.isFinite, abs(position.x) < 1e12, abs(position.y) < 1e12 else { continue }
+                resolved[node] = position
             }
-            guard let position, position.scope == root.dragString,
-                  position.x.isFinite, position.y.isFinite, abs(position.x) < 1e12, abs(position.y) < 1e12 else { return nil }
-            return (node, position)
-        })
+            floating = resolved
+        } else {
+            floating = [:]
+        }
         func label(_ node: OverviewNodeID) -> String {
             switch node {
             case .root: return OverviewContentIndex.displayTitle(state.title, fallback: "我的生活")
@@ -282,12 +297,14 @@ struct OverviewLayout {
                           top: offset - center, depth: 1, side: side)
                 }
             }
-            for node in tree.descendants(of: root) {
-                guard let position = floating[node], !tree.ancestors(of: node).contains(where: { $0 != root && collapsed.contains($0) }) else { continue }
-                let depth = (tree.ancestors(of: node).firstIndex(of: root) ?? 0) + 1
-                let m = measure(node, depth: depth)
-                let side: CGFloat = position.x >= rootSize.width / 2 ? 1 : -1
-                place(node, x: position.x, top: position.y - m.anchor + anchorOffset(node, depth: depth), depth: depth, side: side)
+            if !floating.isEmpty {
+                for node in tree.descendants(of: root) {
+                    guard let position = floating[node], !tree.ancestors(of: node).contains(where: { $0 != root && collapsed.contains($0) }) else { continue }
+                    let depth = (tree.ancestors(of: node).firstIndex(of: root) ?? 0) + 1
+                    let m = measure(node, depth: depth)
+                    let side: CGFloat = position.x >= rootSize.width / 2 ? 1 : -1
+                    place(node, x: position.x, top: position.y - m.anchor + anchorOffset(node, depth: depth), depth: depth, side: side)
+                }
             }
             let shift = CGPoint(x: width, y: height)
             worldOffset = shift

@@ -1,6 +1,4 @@
 import SwiftUI
-import ImageIO
-import UIKit
 
 struct NotesSectionHeader: View {
     var title: String
@@ -206,7 +204,9 @@ struct NoteTagPickerView: View {
                 }
 
                 Section("Recommended") {
+                    let existingKeys = existingTagKeys
                     ForEach(rankedTags) { tag in
+                        let isAlreadyAdded = existingKeys.contains(MarkdownTagSyntax.key(tag.name))
                         Button {
                             submit(tag.name)
                         } label: {
@@ -215,7 +215,7 @@ struct NoteTagPickerView: View {
                                 Spacer()
                                 Text("\(tag.count)")
                                     .foregroundStyle(MudsnoteColors.muted)
-                                if existingTagKeys.contains(MarkdownTagSyntax.key(tag.name)) {
+                                if isAlreadyAdded {
                                     Image(systemName: "checkmark")
                                         .foregroundStyle(MudsnoteColors.primary)
                                 }
@@ -223,10 +223,7 @@ struct NoteTagPickerView: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(
-                            isAdding
-                                || existingTagKeys.contains(MarkdownTagSyntax.key(tag.name))
-                        )
+                        .disabled(isAdding || isAlreadyAdded)
                         .accessibilityIdentifier("tag-suggestion-\(tag.name)")
                     }
                 }
@@ -283,22 +280,28 @@ enum TagFilterState: Equatable {
 }
 
 struct TagSelectionFilter: Equatable {
-    var included = Set<String>()
-    var excluded = Set<String>()
+    var included = Set<String>() {
+        didSet { includedKeys = Set(included.map(MarkdownTagSyntax.key)) }
+    }
+    var excluded = Set<String>() {
+        didSet { excludedKeys = Set(excluded.map(MarkdownTagSyntax.key)) }
+    }
+    private(set) var includedKeys = Set<String>()
+    private(set) var excludedKeys = Set<String>()
     var matchMode = TagMatchMode.any
 
     var isEmpty: Bool { included.isEmpty && excluded.isEmpty }
 
     mutating func cycle(_ tag: String) {
-        let key = Self.key(tag)
+        let key = MarkdownTagSyntax.key(tag)
         switch state(for: tag) {
         case .inactive:
             included.insert(tag)
         case .included:
-            included = Set(included.filter { Self.key($0) != key })
+            included = Set(included.filter { MarkdownTagSyntax.key($0) != key })
             excluded.insert(tag)
         case .excluded:
-            excluded = Set(excluded.filter { Self.key($0) != key })
+            excluded = Set(excluded.filter { MarkdownTagSyntax.key($0) != key })
         }
     }
 
@@ -308,18 +311,17 @@ struct TagSelectionFilter: Equatable {
     }
 
     func state(for tag: String) -> TagFilterState {
-        if contains(tag, in: included) { return .included }
-        if contains(tag, in: excluded) { return .excluded }
+        let key = MarkdownTagSyntax.key(tag)
+        if includedKeys.contains(key) { return .included }
+        if excludedKeys.contains(key) { return .excluded }
         return .inactive
     }
 
     func matches(tags: [String]) -> Bool {
-        let candidateKeys = Set(tags.map(Self.key))
-        guard !candidateKeys.isEmpty else { return false }
-        let excludedKeys = Set(excluded.map(Self.key))
+        guard !tags.isEmpty else { return false }
+        let candidateKeys = Set(tags.map(MarkdownTagSyntax.key))
         guard candidateKeys.isDisjoint(with: excludedKeys) else { return false }
 
-        let includedKeys = Set(included.map(Self.key))
         guard !includedKeys.isEmpty else { return true }
         switch matchMode {
         case .any:
@@ -327,18 +329,6 @@ struct TagSelectionFilter: Equatable {
         case .all:
             return includedKeys.isSubset(of: candidateKeys)
         }
-    }
-
-    private func contains(_ tag: String, in values: Set<String>) -> Bool {
-        let key = Self.key(tag)
-        return values.contains { Self.key($0) == key }
-    }
-
-    private static func key(_ tag: String) -> String {
-        tag.folding(
-            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-            locale: .current
-        )
     }
 }
 

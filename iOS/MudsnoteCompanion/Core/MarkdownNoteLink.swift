@@ -28,7 +28,13 @@ enum MarkdownNoteLink {
             }
             guard fence == nil, !rawLine.hasPrefix("    "), !rawLine.hasPrefix("\t") else { continue }
             // Remove matched inline code spans while preserving the rest of the line.
-            let line = rawLine.replacingOccurrences(of: #"(`+)(?!`).*?(?<!`)\1(?!`)"#, with: "", options: .regularExpression)
+            let line = rawLine.utf8.contains(96)
+                ? inlineCodeExpression.stringByReplacingMatches(
+                    in: rawLine,
+                    range: NSRange(location: 0, length: (rawLine as NSString).length),
+                    withTemplate: ""
+                )
+                : rawLine
             let ns = line as NSString
             for match in linkExpression.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
                 var precedingSlashes = 0
@@ -38,8 +44,11 @@ enum MarkdownNoteLink {
                 var destination = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespaces)
                 if destination.hasPrefix("<"), let end = destination.firstIndex(of: ">") {
                     destination = String(destination[destination.index(after: destination.startIndex)..<end])
-                } else if let title = destination.range(of: #"\s+["']"#, options: .regularExpression) {
-                    destination = String(destination[..<title.lowerBound])
+                } else if let titleRange = titleAttributeExpression.firstMatch(
+                    in: destination,
+                    range: NSRange(location: 0, length: (destination as NSString).length)
+                ) {
+                    destination = (destination as NSString).substring(to: titleRange.range.location)
                 }
                 if let path = resolvedRelativePath(for: destination, from: sourcePath) { result.insert(path) }
             }
@@ -76,11 +85,11 @@ enum MarkdownNoteLink {
         guard let source = validatedLibraryPath(sourceRelativePath) else { return nil }
         var rawDestination = destination.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawDestination.isEmpty,
-              rawDestination.range(
-                of: #"^[A-Za-z][A-Za-z0-9+.-]*:"#,
-                options: .regularExpression
-              ) == nil,
-              !rawDestination.hasPrefix("/") else { return nil }
+              !rawDestination.hasPrefix("/"),
+              urlSchemeExpression.firstMatch(
+                in: rawDestination,
+                range: NSRange(location: 0, length: (rawDestination as NSString).length)
+              ) == nil else { return nil }
         if let suffixStart = rawDestination.firstIndex(where: { $0 == "#" || $0 == "?" }) {
             rawDestination = String(rawDestination[..<suffixStart])
         }
@@ -121,6 +130,12 @@ enum MarkdownNoteLink {
 
     private static let inlineCodeExpression = try! NSRegularExpression(
         pattern: #"(`+)(?!`).*?(?<!`)\1(?!`)"#
+    )
+    private static let urlSchemeExpression = try! NSRegularExpression(
+        pattern: #"^[A-Za-z][A-Za-z0-9+.-]*:"#
+    )
+    private static let titleAttributeExpression = try! NSRegularExpression(
+        pattern: #"\s+["']"#
     )
 
     static func rewritingLinks(

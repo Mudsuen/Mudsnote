@@ -33,13 +33,15 @@ enum MarkdownRichTextCodec {
 
         var lineIndex = 0
         var fence: (Character, Int)?
+        var fontTraitsCache: [ObjectIdentifier: NSFontTraitMask] = [:]
         while lineIndex < lines.count {
             let line = lines[lineIndex]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             let marker = trimmed.first
             let markerCount = marker.map { first in trimmed.prefix { $0 == first }.count } ?? 0
             let isFence = (marker == "`" || marker == "~") && markerCount >= 3
-            let isIndentedList = (line.hasPrefix("  ") || line.hasPrefix("\t")) && isIndentedListLine(line)
+            let parsed = (line.hasPrefix("  ") || line.hasPrefix("\t")) ? parseLinePrefix(line) : nil
+            let isIndentedList = parsed?.kind.isListKind == true
             let isLiteral = fence != nil || isFence || ((line.hasPrefix("  ") || line.hasPrefix("\t")) && !isIndentedList)
             if isLiteral {
                 var attributes = theme.baseAttributes(for: .paragraph)
@@ -73,8 +75,15 @@ enum MarkdownRichTextCodec {
             }
 
             let firstLine = removingHardLineBreakMarker(from: lines[lineIndex])
-            let kind = paragraphKind(for: firstLine)
-            output.append(renderLine(firstLine, theme: theme, baseURL: baseURL))
+            let lineParsed = (firstLine == line ? parsed : nil) ?? parseLinePrefix(firstLine)
+            let kind = lineParsed.kind
+            output.append(renderLine(
+                firstLine,
+                parsedPrefix: lineParsed,
+                theme: theme,
+                baseURL: baseURL,
+                fontTraitsCache: &fontTraitsCache
+            ))
 
             while hasHardLineBreakMarker(lines[lineIndex]), lineIndex + 1 < lines.count {
                 lineIndex += 1
@@ -144,7 +153,25 @@ enum MarkdownRichTextCodec {
 
     @MainActor
     static func renderLine(_ line: String, theme: MarkdownEditorTheme, baseURL: URL? = nil) -> NSMutableAttributedString {
-        let kind = paragraphKind(for: line)
+        var fontTraitsCache: [ObjectIdentifier: NSFontTraitMask] = [:]
+        return renderLine(
+            line,
+            parsedPrefix: parseLinePrefix(line),
+            theme: theme,
+            baseURL: baseURL,
+            fontTraitsCache: &fontTraitsCache
+        )
+    }
+
+    @MainActor
+    private static func renderLine(
+        _ line: String,
+        parsedPrefix: ParsedLinePrefix,
+        theme: MarkdownEditorTheme,
+        baseURL: URL?,
+        fontTraitsCache: inout [ObjectIdentifier: NSFontTraitMask]
+    ) -> NSMutableAttributedString {
+        let kind = parsedPrefix.kind
         let paragraphString = NSMutableAttributedString()
         let baseAttributes = theme.baseAttributes(for: kind)
 
@@ -153,13 +180,20 @@ enum MarkdownRichTextCodec {
             paragraphString.append(renderPrefix(for: kind, theme: theme, baseAttributes: baseAttributes))
         }
 
-        let content = markdownContent(from: line, kind: kind)
-        paragraphString.append(parseInlineMarkdown(content, paragraphKind: kind, theme: theme, baseURL: baseURL))
+        let content = parsedPrefix.content
+        var didTransformInline = false
+        paragraphString.append(parseInlineMarkdown(
+            content,
+            paragraphKind: kind,
+            theme: theme,
+            baseURL: baseURL,
+            didTransformInline: &didTransformInline
+        ))
 
         if paragraphString.length == 0 {
             paragraphString.append(NSAttributedString(string: "", attributes: baseAttributes))
         } else {
-            let indentPrefix = leadingListIndentPrefix(in: line, kind: kind)
+            let indentPrefix = parsedPrefix.indentPrefix
             let baseParagraphStyle = theme.paragraphStyle(for: kind)
             if !indentPrefix.isEmpty,
                let mutableStyle = baseParagraphStyle.mutableCopy() as? NSMutableParagraphStyle {
@@ -175,27 +209,31 @@ enum MarkdownRichTextCodec {
             paragraphString.addAttribute(.qmParagraphKind, value: kind.encodedValue, range: NSRange(location: 0, length: paragraphString.length))
         }
 
-        if paragraphString.length > 0 {
-            let range = NSRange(location: 0, length: paragraphString.length)
-            let canonical = serializeLine(range: range, visibleText: paragraphString.string,
-                in: paragraphString, theme: theme, context: SerializationContext(attributedString: paragraphString))
-            let isChecklistShortcut: Bool
-            if case .checklist = kind {
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                isChecklistShortcut = trimmed.hasPrefix("[") || trimmed.hasPrefix("【】")
-            } else {
-                isChecklistShortcut = false
-            }
-            if line != canonical && !isChecklistShortcut {
-                paragraphString.addAttribute(originalMarkdownKey, value: [line, canonical], range: range)
+        if paragraphString.length > 0, !parsedPrefix.isChecklistShortcut {
+            let needsCanonicalCheck = didTransformInline || !parsedPrefix.isCanonicalPrefix || content.contains("\u{2028}")
+            if needsCanonicalCheck {
+                let range = NSRange(location: 0, length: paragraphString.length)
+                let nsParagraph = backingNSString(for: paragraphString)
+                let context = SerializationContext(nsString: nsParagraph, traitsByFont: fontTraitsCache)
+                let canonical = serializeLine(
+                    range: range,
+                    visibleText: nsParagraph as String,
+                    in: paragraphString,
+                    theme: theme,
+                    context: context
+                )
+                fontTraitsCache = context.traitsByFont
+                if line != canonical {
+                    paragraphString.addAttribute(originalMarkdownKey, value: [line, canonical], range: range)
+                }
             }
         }
         return paragraphString
     }
 
     static func serialize(_ attributedString: NSAttributedString, theme: MarkdownEditorTheme) -> String {
-        let nsString = attributedString.string as NSString
-        let context = SerializationContext(attributedString: attributedString)
+        let nsString = backingNSString(for: attributedString)
+        let context = SerializationContext(nsString: nsString)
         var lines: [String] = []
         var location = 0
 
@@ -233,8 +271,8 @@ enum MarkdownRichTextCodec {
             return ""
         }
 
-        if attributedString.string.hasSuffix("\n") {
-            let finalLocation = attributedString.length - 1
+        if nsString.character(at: nsString.length - 1) == 10 {
+            let finalLocation = nsString.length - 1
             if attributedString.attribute(.qmTableID, at: finalLocation, effectiveRange: nil) != nil,
                attributedString.attribute(.qmTableTerminalNewline, at: finalLocation, effectiveRange: nil) == nil {
                 return lines.joined(separator: "\n")
@@ -428,7 +466,7 @@ enum MarkdownRichTextCodec {
             return nil
         }
 
-        let nsString = attributedString.string as NSString
+        let nsString = context.string
         var rows: [Int: [Int: String]] = [:]
         var alignments: [Int: String] = [:]
         var columnCount = 0
@@ -436,10 +474,9 @@ enum MarkdownRichTextCodec {
 
         while cursor < nsString.length {
             let paragraphRange = nsString.paragraphRange(for: NSRange(location: cursor, length: 0))
-            let contentLength = max(
-                paragraphRange.length - (nsString.substring(with: paragraphRange).hasSuffix("\n") ? 1 : 0),
-                0
-            )
+            let hasTrailingNewline = paragraphRange.length > 0
+                && nsString.character(at: NSMaxRange(paragraphRange) - 1) == 10
+            let contentLength = max(paragraphRange.length - (hasTrailingNewline ? 1 : 0), 0)
             let contentRange = NSRange(location: paragraphRange.location, length: contentLength)
             let metadataLocation = contentRange.length > 0 ? contentRange.location : paragraphRange.location
             guard metadataLocation < attributedString.length,
@@ -491,19 +528,28 @@ enum MarkdownRichTextCodec {
     }
 
     static func paragraphKind(at range: NSRange, in attributedString: NSAttributedString) -> MarkdownParagraphKind {
+        paragraphKind(at: range, in: attributedString, nsString: backingNSString(for: attributedString))
+    }
+
+    private static func paragraphKind(
+        at range: NSRange,
+        in attributedString: NSAttributedString,
+        nsString: NSString
+    ) -> MarkdownParagraphKind {
         if range.length == 0 {
             return .paragraph
         }
 
         if let kind = storedParagraphKind(at: range, in: attributedString) {
-            if kind.isListKind, !visibleListPrefixIsComplete(for: kind, in: range, attributedString: attributedString) {
-                let visibleText = (attributedString.string as NSString).substring(with: range)
+            if kind.isListKind,
+               !visibleListPrefixIsComplete(for: kind, in: range, attributedString: attributedString, nsString: nsString) {
+                let visibleText = nsString.substring(with: range)
                 return inferredParagraphKind(fromVisibleText: visibleText)
             }
             return kind
         }
 
-        let visibleText = (attributedString.string as NSString).substring(with: range)
+        let visibleText = nsString.substring(with: range)
         return inferredParagraphKind(fromVisibleText: visibleText)
     }
 
@@ -514,19 +560,6 @@ enum MarkdownRichTextCodec {
             return nil
         }
         return MarkdownParagraphKind.decode(encoded)
-    }
-
-    static func applyParagraphKind(_ kind: MarkdownParagraphKind, to range: NSRange, in textStorage: NSTextStorage, theme: MarkdownEditorTheme) {
-        let attributes = theme.baseAttributes(for: kind)
-        textStorage.addAttributes(attributes, range: range)
-
-        let prefixLength = visiblePrefixLength(for: range, in: textStorage, kind: kind)
-        if prefixLength > 0, prefixLength <= range.length {
-            textStorage.addAttributes([
-                .foregroundColor: theme.mutedTextColor,
-                .qmParagraphKind: kind.encodedValue
-            ], range: NSRange(location: range.location, length: prefixLength))
-        }
     }
 
     static func shouldInterpretMarkdown(in text: String) -> Bool {
@@ -547,11 +580,10 @@ enum MarkdownRichTextCodec {
             || trimmed.hasPrefix("[ ]")
             || trimmed.hasPrefix("【】")
             || trimmed.hasPrefix("1. ")
-            || trimmed.contains(" #")
             || trimmed.contains("**")
             || trimmed.contains("~~")
             || trimmed.contains("`")
-            || trimmed.contains("[")
+            || trimmed.contains("](")
             || trimmed.contains("<u>")
     }
 
@@ -572,7 +604,7 @@ enum MarkdownRichTextCodec {
     }
 
     static func visibleContentRange(for range: NSRange, in attributedString: NSAttributedString, kind: MarkdownParagraphKind) -> NSRange {
-        rangeAfterVisiblePrefix(for: range, in: attributedString, kind: kind)
+        rangeAfterVisiblePrefix(for: range, in: attributedString, kind: kind, nsString: backingNSString(for: attributedString))
     }
 
     static func serializeVisibleContent(
@@ -586,7 +618,7 @@ enum MarkdownRichTextCodec {
             in: attributedString,
             paragraphKind: paragraphKind,
             theme: theme,
-            context: SerializationContext(attributedString: attributedString)
+            context: SerializationContext(nsString: backingNSString(for: attributedString))
         )
     }
 
@@ -600,8 +632,8 @@ enum MarkdownRichTextCodec {
         if range.length > 0, attributedString.attribute(literalMarkdownKey, at: range.location, effectiveRange: nil) as? Bool == true {
             return visibleText
         }
-        let kind = paragraphKind(at: range, in: attributedString)
-        let contentRange = rangeAfterVisiblePrefix(for: range, in: attributedString, kind: kind)
+        let kind = paragraphKind(at: range, in: attributedString, nsString: context.string)
+        let contentRange = rangeAfterVisiblePrefix(for: range, in: attributedString, kind: kind, nsString: context.string)
         let contentMarkdown = serializeInline(
             range: contentRange,
             in: attributedString,
@@ -733,12 +765,17 @@ enum MarkdownRichTextCodec {
         return String(line.dropLast(2))
     }
 
+    private static func backingNSString(for attributedString: NSAttributedString) -> NSString {
+        (attributedString as? NSMutableAttributedString)?.mutableString ?? (attributedString.string as NSString)
+    }
+
     private final class SerializationContext {
         let string: NSString
-        private var traitsByFont: [ObjectIdentifier: NSFontTraitMask] = [:]
+        var traitsByFont: [ObjectIdentifier: NSFontTraitMask]
 
-        init(attributedString: NSAttributedString) {
-            string = attributedString.string as NSString
+        init(nsString: NSString, traitsByFont: [ObjectIdentifier: NSFontTraitMask] = [:]) {
+            self.string = nsString
+            self.traitsByFont = traitsByFont
         }
 
         func traits(for font: NSFont) -> NSFontTraitMask {
@@ -750,15 +787,6 @@ enum MarkdownRichTextCodec {
             let traits = NSFontManager.shared.traits(of: font)
             traitsByFont[identity] = traits
             return traits
-        }
-    }
-
-    private static func isIndentedListLine(_ line: String) -> Bool {
-        switch paragraphKind(for: line) {
-        case .bullet, .ordered, .checklist:
-            return true
-        case .paragraph, .heading:
-            return false
         }
     }
 
@@ -810,40 +838,230 @@ enum MarkdownRichTextCodec {
         return cleaned
     }
 
-    private static func leadingListIndentPrefix(in line: String, kind: MarkdownParagraphKind) -> String {
-        guard kind.isListKind else { return "" }
-        let prefix = String(line.prefix { $0 == " " || $0 == "\t" })
-        guard prefix.hasPrefix("  ") || prefix.hasPrefix("\t") else { return "" }
-        return prefix
+    private struct ParsedLinePrefix {
+        let kind: MarkdownParagraphKind
+        let content: String
+        let indentPrefix: String
+        let isChecklistShortcut: Bool
+        let isCanonicalPrefix: Bool
+    }
+
+    private static func parseLinePrefix(_ line: String) -> ParsedLinePrefix {
+        guard !line.isEmpty else {
+            return ParsedLinePrefix(
+                kind: .paragraph,
+                content: line,
+                indentPrefix: "",
+                isChecklistShortcut: false,
+                isCanonicalPrefix: true
+            )
+        }
+
+        // 1. Heading: `^(#{1,6})\s+(.+)$` (column 0 only, no leading whitespace).
+        if line.first == "#" {
+            var cursor = line.startIndex
+            var hashCount = 0
+            while cursor < line.endIndex, line[cursor] == "#", hashCount < 6 {
+                hashCount += 1
+                cursor = line.index(after: cursor)
+            }
+            if hashCount >= 1,
+               cursor < line.endIndex,
+               line[cursor].isWhitespace {
+                let firstSpaceIndex = cursor
+                var contentStart = line.index(after: cursor)
+                var spaceCount = 1
+                while contentStart < line.endIndex, line[contentStart].isWhitespace {
+                    spaceCount += 1
+                    contentStart = line.index(after: contentStart)
+                }
+                if contentStart == line.endIndex, spaceCount > 1 {
+                    // Regex `^(#{1,6})\s+(.+)$` backtracks one whitespace char when trailing chars are all whitespace.
+                    contentStart = line.index(before: line.endIndex)
+                    spaceCount -= 1
+                }
+                if contentStart < line.endIndex {
+                    let content = String(line[contentStart...])
+                    let isCanonical = spaceCount == 1 && line[firstSpaceIndex] == " "
+                    return ParsedLinePrefix(
+                        kind: .heading(level: hashCount),
+                        content: content,
+                        indentPrefix: "",
+                        isChecklistShortcut: false,
+                        isCanonicalPrefix: isCanonical
+                    )
+                }
+            }
+        }
+
+        var trimmedStart = line.startIndex
+        while trimmedStart < line.endIndex, line[trimmedStart].isWhitespace {
+            trimmedStart = line.index(after: trimmedStart)
+        }
+        guard trimmedStart < line.endIndex else {
+            return ParsedLinePrefix(
+                kind: .paragraph,
+                content: line,
+                indentPrefix: "",
+                isChecklistShortcut: false,
+                isCanonicalPrefix: true
+            )
+        }
+
+        let first = line[trimmedStart]
+        let listIndent: String
+        if trimmedStart > line.startIndex {
+            let leading = line[..<trimmedStart]
+            listIndent = (leading.hasPrefix("  ") || leading.hasPrefix("\t")) ? String(leading) : ""
+        } else {
+            listIndent = ""
+        }
+
+        // 2. Checklist shortcuts: `^\s*(?:\[\]|\[\s\]|【】)\s*(.*)$`
+        if first == "[" || first == "【" {
+            let tail = line[trimmedStart...]
+            let matchedPrefixLength: Int?
+            if tail.hasPrefix("[]") || tail.hasPrefix("【】") {
+                matchedPrefixLength = 2
+            } else if tail.hasPrefix("[ ]") {
+                matchedPrefixLength = 3
+            } else {
+                matchedPrefixLength = nil
+            }
+            if let matchedPrefixLength {
+                var contentStart = line.index(trimmedStart, offsetBy: matchedPrefixLength)
+                while contentStart < line.endIndex, line[contentStart].isWhitespace {
+                    contentStart = line.index(after: contentStart)
+                }
+                return ParsedLinePrefix(
+                    kind: .checklist(checked: false),
+                    content: String(line[contentStart...]),
+                    indentPrefix: listIndent,
+                    isChecklistShortcut: true,
+                    isCanonicalPrefix: false
+                )
+            }
+        }
+
+        // 3. Bullet or `- [ ]` / `- [x]` checklist.
+        if first == "-" || first == "*" || first == "+" {
+            let afterMarker = line.index(after: trimmedStart)
+            if afterMarker < line.endIndex, line[afterMarker].isWhitespace {
+                var bodyStart = line.index(after: afterMarker)
+                var spaceCount = 1
+                while bodyStart < line.endIndex, line[bodyStart].isWhitespace {
+                    spaceCount += 1
+                    bodyStart = line.index(after: bodyStart)
+                }
+                let bodyTail = line[bodyStart...]
+                if bodyTail.count >= 3,
+                   bodyTail.first == "[",
+                   bodyTail[bodyTail.index(bodyStart, offsetBy: 2)] == "]" {
+                    let stateChar = bodyTail[bodyTail.index(after: bodyStart)]
+                    if stateChar == " " || stateChar == "x" || stateChar == "X" {
+                        let checked = stateChar != " "
+                        let afterCheckbox = bodyTail.index(bodyStart, offsetBy: 3)
+                        var contentStart = afterCheckbox
+                        var postSpaceCount = 0
+                        while contentStart < line.endIndex, line[contentStart].isWhitespace {
+                            postSpaceCount += 1
+                            contentStart = line.index(after: contentStart)
+                        }
+                        let isCanonical = first == "-"
+                            && spaceCount == 1 && line[afterMarker] == " "
+                            && postSpaceCount == 1 && afterCheckbox < line.endIndex && line[afterCheckbox] == " "
+                            && trimmedStart == line.index(line.startIndex, offsetBy: listIndent.count)
+                            && (stateChar == " " || stateChar == "x")
+                        return ParsedLinePrefix(
+                            kind: .checklist(checked: checked),
+                            content: String(line[contentStart...]),
+                            indentPrefix: listIndent,
+                            isChecklistShortcut: false,
+                            isCanonicalPrefix: isCanonical
+                        )
+                    }
+                }
+                let isCanonical = first == "-"
+                    && spaceCount == 1 && line[afterMarker] == " "
+                    && trimmedStart == line.index(line.startIndex, offsetBy: listIndent.count)
+                return ParsedLinePrefix(
+                    kind: .bullet,
+                    content: String(bodyTail),
+                    indentPrefix: listIndent,
+                    isChecklistShortcut: false,
+                    isCanonicalPrefix: isCanonical
+                )
+            }
+        }
+
+        // 4. Ordered list: `^\s*(\d+)\.\s+(.*)$`
+        if first.isNumber {
+            var digitEnd = line.index(after: trimmedStart)
+            while digitEnd < line.endIndex, line[digitEnd].isNumber {
+                digitEnd = line.index(after: digitEnd)
+            }
+            if digitEnd < line.endIndex, line[digitEnd] == "." {
+                let afterDot = line.index(after: digitEnd)
+                if afterDot < line.endIndex, line[afterDot].isWhitespace {
+                    var contentStart = line.index(after: afterDot)
+                    var spaceCount = 1
+                    while contentStart < line.endIndex, line[contentStart].isWhitespace {
+                        spaceCount += 1
+                        contentStart = line.index(after: contentStart)
+                    }
+                    let digits = String(line[trimmedStart..<digitEnd])
+                    let index = Int(digits) ?? 1
+                    let isCanonical = index >= 1
+                        && String(index) == digits
+                        && spaceCount == 1 && line[afterDot] == " "
+                        && trimmedStart == line.index(line.startIndex, offsetBy: listIndent.count)
+                    return ParsedLinePrefix(
+                        kind: .ordered(index: index),
+                        content: String(line[contentStart...]),
+                        indentPrefix: listIndent,
+                        isChecklistShortcut: false,
+                        isCanonicalPrefix: isCanonical
+                    )
+                }
+            }
+        }
+
+        return ParsedLinePrefix(
+            kind: .paragraph,
+            content: line,
+            indentPrefix: "",
+            isChecklistShortcut: false,
+            isCanonicalPrefix: true
+        )
     }
 
     private static func paragraphKind(for line: String) -> MarkdownParagraphKind {
-        let nsLine = line as NSString
+        parseLinePrefix(line).kind
+    }
 
-        if let match = firstMatch(#"^(#{1,6})\s+(.+)$"#, in: line) {
-            let hashes = nsLine.substring(with: match.range(at: 1))
-            return .heading(level: hashes.count)
+    private static func orderedPrefixMatch(
+        in nsString: NSString,
+        range: NSRange
+    ) -> (index: Int, length: Int)? {
+        let upper = NSMaxRange(range)
+        var cursor = range.location
+        while cursor < upper {
+            let code = nsString.character(at: cursor)
+            guard code >= 48 && code <= 57 else { break }
+            cursor += 1
         }
-
-        if firstMatch(#"^\s*(?:\[\]|\[\s\]|【】)\s*(.*)$"#, in: line) != nil {
-            return .checklist(checked: false)
+        guard cursor > range.location,
+              cursor + 1 < upper,
+              nsString.character(at: cursor) == 46 else {
+            return nil
         }
-
-        if let match = firstMatch(#"^\s*[-*+]\s+\[( |x|X)\]\s*(.*)$"#, in: line) {
-            let checkedRaw = nsLine.substring(with: match.range(at: 1)).lowercased()
-            return .checklist(checked: checkedRaw == "x")
+        let nextCode = nsString.character(at: cursor + 1)
+        guard let scalar = UnicodeScalar(nextCode),
+              CharacterSet.whitespacesAndNewlines.contains(scalar) else {
+            return nil
         }
-
-        if firstMatch(#"^\s*[-*+]\s+(.*)$"#, in: line) != nil {
-            return .bullet
-        }
-
-        if let match = firstMatch(#"^\s*(\d+)\.\s+(.*)$"#, in: line) {
-            let index = Int(nsLine.substring(with: match.range(at: 1))) ?? 1
-            return .ordered(index: index)
-        }
-
-        return .paragraph
+        let digits = nsString.substring(with: NSRange(location: range.location, length: cursor - range.location))
+        return (Int(digits) ?? 1, (cursor + 2) - range.location)
     }
 
     private static func inferredParagraphKind(fromVisibleText line: String) -> MarkdownParagraphKind {
@@ -856,31 +1074,11 @@ enum MarkdownRichTextCodec {
         if line.hasPrefix("\u{2611} ") {
             return .checklist(checked: true)
         }
-        if let match = firstMatch(#"^(\d+)\.\s"#, in: line) {
-            let index = Int((line as NSString).substring(with: match.range(at: 1))) ?? 1
-            return .ordered(index: index)
+        let nsLine = line as NSString
+        if let match = orderedPrefixMatch(in: nsLine, range: NSRange(location: 0, length: nsLine.length)) {
+            return .ordered(index: match.index)
         }
         return .paragraph
-    }
-
-    private static func markdownContent(from line: String, kind: MarkdownParagraphKind) -> String {
-        let nsLine = line as NSString
-
-        switch kind {
-        case .heading:
-            return capture(#"^(#{1,6})\s+(.+)$"#, in: line, group: 2) ?? line
-        case .bullet:
-            return capture(#"^\s*[-*+]\s+(.*)$"#, in: line, group: 1) ?? line
-        case .ordered:
-            return capture(#"^\s*\d+\.\s+(.*)$"#, in: line, group: 1) ?? line
-        case .checklist:
-            if let content = capture(#"^\s*(?:\[\]|\[\s\]|【】)\s*(.*)$"#, in: line, group: 1) {
-                return content
-            }
-            return capture(#"^\s*[-*+]\s+\[(?: |x|X)\]\s*(.*)$"#, in: line, group: 1) ?? nsLine.substring(from: 0)
-        case .paragraph:
-            return line
-        }
     }
 
     @MainActor
@@ -890,6 +1088,26 @@ enum MarkdownRichTextCodec {
         theme: MarkdownEditorTheme,
         baseURL: URL? = nil,
         depth: Int = 0
+    ) -> NSMutableAttributedString {
+        var didTransform = false
+        return parseInlineMarkdown(
+            source,
+            paragraphKind: paragraphKind,
+            theme: theme,
+            baseURL: baseURL,
+            depth: depth,
+            didTransformInline: &didTransform
+        )
+    }
+
+    @MainActor
+    private static func parseInlineMarkdown(
+        _ source: String,
+        paragraphKind: MarkdownParagraphKind,
+        theme: MarkdownEditorTheme,
+        baseURL: URL? = nil,
+        depth: Int = 0,
+        didTransformInline: inout Bool
     ) -> NSMutableAttributedString {
         let output = NSMutableAttributedString()
         let baseAttributes = theme.baseAttributes(for: paragraphKind)
@@ -906,14 +1124,17 @@ enum MarkdownRichTextCodec {
             _ content: String,
             applying transform: (NSMutableAttributedString) -> Void
         ) {
+            didTransformInline = true
             let nested: NSMutableAttributedString
             if depth < 4, !content.isEmpty {
+                var childTransformed = false
                 nested = parseInlineMarkdown(
                     content,
                     paragraphKind: paragraphKind,
                     theme: theme,
                     baseURL: baseURL,
-                    depth: depth + 1
+                    depth: depth + 1,
+                    didTransformInline: &childTransformed
                 )
             } else {
                 nested = NSMutableAttributedString(string: content, attributes: baseAttributes)
@@ -964,6 +1185,7 @@ enum MarkdownRichTextCodec {
                 if nextIndex < source.endIndex {
                     let escaped = source[nextIndex]
                     if "`*_[]~".contains(escaped) {
+                        didTransformInline = true
                         flushPlain(upTo: index)
                         output.append(NSAttributedString(string: String(escaped), attributes: baseAttributes))
                         index = source.index(after: nextIndex)
@@ -989,6 +1211,7 @@ enum MarkdownRichTextCodec {
                     baseAttributes: baseAttributes,
                     baseURL: baseURL
                 ) {
+                    didTransformInline = true
                     flushPlain(upTo: index)
                     output.append(imageAttachment)
                     index = source.index(after: closeParen)
@@ -1056,6 +1279,7 @@ enum MarkdownRichTextCodec {
             if currentChar == "<" {
                 let tail = source[index...]
                 if tail.hasPrefix("<br>") || tail.hasPrefix("<br/>") || tail.hasPrefix("<br />") {
+                    didTransformInline = true
                     let tagLength = tail.hasPrefix("<br />") ? 6 : (tail.hasPrefix("<br/>") ? 5 : 4)
                     flushPlain(upTo: index)
                     output.append(NSAttributedString(string: "\u{2028}", attributes: baseAttributes))
@@ -1103,6 +1327,7 @@ enum MarkdownRichTextCodec {
                     index = source.index(after: index)
                     continue
                 }
+                didTransformInline = true
                 flushPlain(upTo: index)
                 output.append(attributed(content, base: baseAttributes, extra: [.font: theme.codeFont, .qmCode: true, .foregroundColor: theme.accentColor]))
                 index = end.upperBound
@@ -1113,6 +1338,7 @@ enum MarkdownRichTextCodec {
             if currentChar == "[",
                let closeBracket = source[index...].range(of: "]("),
                let closeParen = closingLinkParenthesis(in: source, after: closeBracket.upperBound) {
+                didTransformInline = true
                 flushPlain(upTo: index)
                 let label = String(source[source.index(after: index)..<closeBracket.lowerBound])
                 let url = String(source[closeBracket.upperBound..<closeParen])
@@ -1149,7 +1375,9 @@ enum MarkdownRichTextCodec {
             output.append(NSAttributedString(string: "", attributes: baseAttributes))
         }
         if depth == 0 {
-            applyAutomaticLinks(in: output, range: NSRange(location: 0, length: output.length), theme: theme)
+            if applyAutomaticLinks(in: output, range: NSRange(location: 0, length: output.length), theme: theme) {
+                didTransformInline = true
+            }
         }
         return output
     }
@@ -1255,16 +1483,19 @@ enum MarkdownRichTextCodec {
     }
 
     @MainActor
+    @discardableResult
     private static func applyAutomaticLinks(
         in attributedString: NSMutableAttributedString,
         range: NSRange,
         theme: MarkdownEditorTheme
-    ) {
+    ) -> Bool {
         guard range.length > 0,
-              let detector = automaticLinkDetector else { return }
+              let detector = automaticLinkDetector else { return false }
 
+        var changed = false
         attributedString.enumerateAttribute(.qmAutomaticLink, in: range) { value, effectiveRange, _ in
             guard (value as? Bool) == true else { return }
+            changed = true
             attributedString.removeAttribute(.qmAutomaticLink, range: effectiveRange)
             attributedString.removeAttribute(.qmLinkURL, range: effectiveRange)
             attributedString.removeAttribute(.underlineStyle, range: effectiveRange)
@@ -1273,7 +1504,7 @@ enum MarkdownRichTextCodec {
 
         let fragment = attributedString.attributedSubstring(from: range).string
         // Fast-path: automatic URL/email links always contain '.', '://', or '@'.
-        guard fragment.utf8.contains(where: { $0 == 46 || $0 == 64 || $0 == 58 }) else { return }
+        guard fragment.utf8.contains(where: { $0 == 46 || $0 == 64 || $0 == 58 }) else { return changed }
         let fragmentRange = NSRange(location: 0, length: (fragment as NSString).length)
         for match in detector.matches(in: fragment, range: fragmentRange) {
             let matchRange = NSRange(
@@ -1287,6 +1518,7 @@ enum MarkdownRichTextCodec {
                   attributedString.attribute(.qmCode, at: matchRange.location, effectiveRange: nil) == nil,
                   attributedString.attribute(.qmAttachmentMarkdown, at: matchRange.location, effectiveRange: nil) == nil,
                   let url = match.url else { continue }
+            changed = true
             attributedString.addAttributes([
                 .qmLinkURL: url.absoluteString,
                 .qmAutomaticLink: true,
@@ -1294,6 +1526,7 @@ enum MarkdownRichTextCodec {
                 .underlineStyle: NSUnderlineStyle.single.rawValue
             ], range: matchRange)
         }
+        return changed
     }
 
     private static func attributed(_ string: String, base: [NSAttributedString.Key: Any], extra: [NSAttributedString.Key: Any] = [:]) -> NSAttributedString {
@@ -1311,8 +1544,12 @@ enum MarkdownRichTextCodec {
         baseURL: URL?
     ) -> NSAttributedString? {
         guard let fileURL = localFileURL(path: path, baseURL: baseURL),
-              FileManager.default.fileExists(atPath: fileURL.path),
               !isImageFile(fileURL) else {
+            return nil
+        }
+        let ext = fileURL.pathExtension.lowercased()
+        guard ext != "md", ext != "markdown", ext != "txt",
+              FileManager.default.fileExists(atPath: fileURL.path) else {
             return nil
         }
         // Notes remain navigable text links instead of generic file previews.
@@ -1322,7 +1559,7 @@ enum MarkdownRichTextCodec {
         let metadata = attachmentMetadataText(for: fileURL)
 
         let attachment = NSTextAttachment()
-        attachment.attachmentCell = FileAttachmentPreviewCell(fileURL: fileURL, label: label)
+        attachment.attachmentCell = FileAttachmentPreviewCell(fileURL: fileURL, label: label, metadata: metadata)
         attachment.bounds = NSRect(x: 0, y: -10, width: 260, height: 38)
 
         let attributed = NSMutableAttributedString(attachment: attachment)
@@ -1422,11 +1659,10 @@ enum MarkdownRichTextCodec {
     }
 
     private static func isImageFile(_ url: URL) -> Bool {
-        ["apng", "avif", "gif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp"]
-            .contains(url.pathExtension.lowercased())
+        MarkdownAttachmentStorage.imageExtensions.contains(url.pathExtension.lowercased())
     }
 
-    private static func isObliqued(_ value: Any?) -> Bool {
+    static func isObliqued(_ value: Any?) -> Bool {
         if let number = value as? NSNumber {
             return abs(number.doubleValue) > 0.001
         }
@@ -1439,47 +1675,23 @@ enum MarkdownRichTextCodec {
         return false
     }
 
-    private static let regexCacheLock = NSLock()
-    private nonisolated(unsafe) static var compiledRegexCache: [String: NSRegularExpression] = [:]
-
-    private static func cachedRegex(for pattern: String) -> NSRegularExpression? {
-        regexCacheLock.lock()
-        if let cached = compiledRegexCache[pattern] {
-            regexCacheLock.unlock()
-            return cached
-        }
-        regexCacheLock.unlock()
-        guard let compiled = try? NSRegularExpression(pattern: pattern) else { return nil }
-        regexCacheLock.lock()
-        compiledRegexCache[pattern] = compiled
-        regexCacheLock.unlock()
-        return compiled
-    }
-
-    private static func firstMatch(_ pattern: String, in line: String) -> NSTextCheckingResult? {
-        guard let regex = cachedRegex(for: pattern) else { return nil }
-        let nsLine = line as NSString
-        return regex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length))
-    }
-
-    private static func capture(_ pattern: String, in line: String, group: Int) -> String? {
-        guard let match = firstMatch(pattern, in: line), match.numberOfRanges > group else { return nil }
-        return (line as NSString).substring(with: match.range(at: group))
-    }
-
-    private static func visiblePrefixLength(for range: NSRange, in attributedString: NSAttributedString, kind: MarkdownParagraphKind) -> Int {
-        let lineText = (attributedString.string as NSString).substring(with: range)
+    private static func visiblePrefixLength(
+        for range: NSRange,
+        in attributedString: NSAttributedString,
+        kind: MarkdownParagraphKind,
+        nsString: NSString
+    ) -> Int {
         switch kind {
         case .paragraph, .heading:
             return 0
         case .bullet, .checklist:
-            guard visibleListPrefixIsComplete(for: kind, in: range, attributedString: attributedString) else { return 0 }
-            return min(kind.prefixLength, lineText.utf16.count)
+            guard visibleListPrefixIsComplete(for: kind, in: range, attributedString: attributedString, nsString: nsString) else { return 0 }
+            return min(kind.prefixLength, range.length)
         case .ordered:
-            if let match = firstMatch(#"^\d+\.\s"#, in: lineText) {
-                return match.range.length
+            if let match = orderedPrefixMatch(in: nsString, range: range) {
+                return match.length
             }
-            return min(kind.prefixLength, lineText.utf16.count)
+            return min(kind.prefixLength, range.length)
         }
     }
 
@@ -1582,14 +1794,24 @@ enum MarkdownRichTextCodec {
         return prefix
     }
 
-    private static func rangeAfterVisiblePrefix(for range: NSRange, in attributedString: NSAttributedString, kind: MarkdownParagraphKind) -> NSRange {
-        let prefixLength = visiblePrefixLength(for: range, in: attributedString, kind: kind)
+    private static func rangeAfterVisiblePrefix(
+        for range: NSRange,
+        in attributedString: NSAttributedString,
+        kind: MarkdownParagraphKind,
+        nsString: NSString
+    ) -> NSRange {
+        let prefixLength = visiblePrefixLength(for: range, in: attributedString, kind: kind, nsString: nsString)
         return NSRange(location: range.location + prefixLength, length: max(range.length - prefixLength, 0))
     }
 
     static func needsParagraphResetAfterListPrefixEdit(range: NSRange, in attributedString: NSAttributedString) -> Bool {
         guard let kind = storedParagraphKind(at: range, in: attributedString), kind.isListKind else { return false }
-        return !visibleListPrefixIsComplete(for: kind, in: range, attributedString: attributedString)
+        return !visibleListPrefixIsComplete(
+            for: kind,
+            in: range,
+            attributedString: attributedString,
+            nsString: backingNSString(for: attributedString)
+        )
     }
 
     static func paragraphContentRangeAfterListPrefixEdit(
@@ -1600,20 +1822,20 @@ enum MarkdownRichTextCodec {
         guard range.length > 0 else { return range }
         guard storedKind.usesAttachmentPrefix else { return range }
 
-        let nsString = attributedString.string as NSString
+        let nsString = backingNSString(for: attributedString)
         let upperBound = NSMaxRange(range)
         var contentLocation = range.location
 
         if contentLocation < upperBound {
-            let firstCharacter = nsString.substring(with: NSRange(location: contentLocation, length: 1))
+            let firstCharacter = nsString.character(at: contentLocation)
             let hasAttachment = attributedString.attribute(.attachment, at: contentLocation, effectiveRange: nil) as? NSTextAttachment != nil
-            if hasAttachment || firstCharacter == "\u{FFFC}" {
+            if hasAttachment || firstCharacter == 0xFFFC {
                 contentLocation += 1
             }
         }
 
         if contentLocation < upperBound,
-           nsString.substring(with: NSRange(location: contentLocation, length: 1)) == " " {
+           nsString.character(at: contentLocation) == 32 {
             contentLocation += 1
         }
 
@@ -1623,22 +1845,20 @@ enum MarkdownRichTextCodec {
     private static func visibleListPrefixIsComplete(
         for kind: MarkdownParagraphKind,
         in range: NSRange,
-        attributedString: NSAttributedString
+        attributedString: NSAttributedString,
+        nsString: NSString
     ) -> Bool {
         guard kind.isListKind else { return true }
         guard range.length > 0 else { return false }
-
-        let nsString = attributedString.string as NSString
 
         switch kind {
         case .bullet, .checklist:
             guard range.length >= 2 else { return false }
             let hasAttachment = attributedString.attribute(.attachment, at: range.location, effectiveRange: nil) as? NSTextAttachment != nil
             guard hasAttachment else { return false }
-            return nsString.substring(with: NSRange(location: range.location + 1, length: 1)) == " "
+            return nsString.character(at: range.location + 1) == 32
         case .ordered:
-            let lineText = nsString.substring(with: range)
-            return firstMatch(#"^\d+\.\s"#, in: lineText) != nil
+            return orderedPrefixMatch(in: nsString, range: range) != nil
         default:
             return true
         }
@@ -1662,19 +1882,5 @@ private extension MarkdownParagraphKind {
         default:
             return false
         }
-    }
-}
-
-extension Character {
-    var isTagCharacter: Bool {
-        if isWhitespace {
-            return false
-        }
-
-        if isLetter || isNumber {
-            return true
-        }
-
-        return self == "_" || self == "-" || self == "/"
     }
 }

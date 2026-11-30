@@ -4,32 +4,6 @@ import MudsnoteCore
 
 extension EditorWindowController {
 
-    private func aiMenuItemEnabled(for actionID: AIActionID) -> Bool {
-        guard noteStore.aiEnabled else { return false }
-        switch actionID {
-        case .summarize:
-            return selectedMarkdownOrWholeNote(preferWholeNote: false) != nil
-        case .fix:
-            return selectedMarkdownOrCurrentParagraph() != nil
-        case .todos:
-            return selectedMarkdownOrWholeNote(preferWholeNote: false) != nil
-        }
-    }
-
-    @objc
-    private func aiContextMenuItemPressed(_ sender: NSMenuItem) {
-        guard
-            let rawValue = sender.representedObject as? String,
-            let actionID = AIActionID(rawValue: rawValue)
-        else { return }
-        runAIAction(actionID)
-    }
-
-    @objc
-    private func aiConfigurePressed(_ sender: NSMenuItem) {
-        onRequestPreferences()
-    }
-
     func runAIAction(_ actionID: AIActionID) {
         guard noteStore.aiEnabled else {
             presentAIError(AIError.disabled)

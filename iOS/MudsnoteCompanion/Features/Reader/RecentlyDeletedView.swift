@@ -1,6 +1,4 @@
 import SwiftUI
-import ImageIO
-import UIKit
 
 struct RecentlyDeletedView: View {
     @EnvironmentObject private var appModel: AppModel

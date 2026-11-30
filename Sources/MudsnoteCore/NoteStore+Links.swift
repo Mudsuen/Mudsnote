@@ -27,38 +27,53 @@ struct NoteLinkTarget: Codable, Equatable, Sendable {
     let isWikiLink: Bool
 }
 
+struct NoteLinkNode: Sendable {
+    let url: URL
+    let path: String
+    let title: String
+    let linkTargets: [NoteLinkTarget]
+}
+
 final class NoteLinkIndex: @unchecked Sendable {
     let rootsKey: [String]
-    let revision: UInt64
-    let entriesByPath: [String: NoteSearchIndexEntry]
-    let entriesByBasename: [String: [NoteSearchIndexEntry]]
-    let entriesBySuffix: [String: [NoteSearchIndexEntry]]
+    let entriesByPath: [String: NoteLinkNode]
+    let entriesByBasename: [String: [NoteLinkNode]]
+    let entriesBySuffix: [String: [NoteLinkNode]]
     let incomingByTargetPath: [String: [NoteLinkItem]]
 
     init(
         rootsKey: [String],
-        revision: UInt64,
         entries: [NoteSearchIndexEntry]
     ) {
         self.rootsKey = rootsKey
-        self.revision = revision
 
-        var byPath: [String: NoteSearchIndexEntry] = [:]
-        var byBasename: [String: [NoteSearchIndexEntry]] = [:]
-        var bySuffix: [String: [NoteSearchIndexEntry]] = [:]
+        var byPath: [String: NoteLinkNode] = [:]
+        var byBasename: [String: [NoteLinkNode]] = [:]
+        var bySuffix: [String: [NoteLinkNode]] = [:]
         byPath.reserveCapacity(entries.count)
         byBasename.reserveCapacity(entries.count)
 
+        var nodes: [NoteLinkNode] = []
+        nodes.reserveCapacity(entries.count)
+
         for entry in entries {
-            let path = entry.url.standardizedFileURL.path
-            byPath[path] = entry
-            let basename = entry.url.deletingPathExtension().lastPathComponent.lowercased()
-            byBasename[basename, default: []].append(entry)
-            let components = entry.url.standardizedFileURL.pathComponents.drop(while: { $0 == "/" })
+            let standardizedURL = entry.url.standardizedFileURL
+            let path = standardizedURL.path
+            let node = NoteLinkNode(
+                url: standardizedURL,
+                path: path,
+                title: entry.title,
+                linkTargets: entry.linkTargets
+            )
+            nodes.append(node)
+            byPath[path] = node
+            let basename = standardizedURL.deletingPathExtension().lastPathComponent.lowercased()
+            byBasename[basename, default: []].append(node)
+            let components = standardizedURL.pathComponents.drop(while: { $0 == "/" })
             if !components.isEmpty {
                 for index in components.indices {
                     let suffix = components[index...].joined(separator: "/")
-                    bySuffix[suffix, default: []].append(entry)
+                    bySuffix[suffix, default: []].append(node)
                 }
             }
         }
@@ -68,23 +83,20 @@ final class NoteLinkIndex: @unchecked Sendable {
         self.entriesBySuffix = bySuffix
 
         var incomingByTarget: [String: [String: NoteLinkItem]] = [:]
-        for entry in entries where !entry.linkTargets.isEmpty {
-            let sourceURL = entry.url.standardizedFileURL
-            let sourcePath = sourceURL.path
-            let sourceItem = NoteLinkItem(url: sourceURL, title: entry.title)
-            for target in entry.linkTargets {
+        for node in nodes where !node.linkTargets.isEmpty {
+            let sourceItem = NoteLinkItem(url: node.url, title: node.title)
+            for target in node.linkTargets {
                 guard let resolved = Self.resolveTarget(
                     target,
-                    sourceURL: sourceURL,
+                    sourceURL: node.url,
                     entriesByPath: byPath,
                     entriesByBasename: byBasename,
                     entriesBySuffix: bySuffix
                 ) else {
                     continue
                 }
-                let targetPath = resolved.url.standardizedFileURL.path
-                guard targetPath != sourcePath else { continue }
-                incomingByTarget[targetPath, default: [:]][sourcePath] = sourceItem
+                guard resolved.path != node.path else { continue }
+                incomingByTarget[resolved.path, default: [:]][node.path] = sourceItem
             }
         }
 
@@ -96,10 +108,10 @@ final class NoteLinkIndex: @unchecked Sendable {
     static func resolveTarget(
         _ target: NoteLinkTarget,
         sourceURL: URL,
-        entriesByPath: [String: NoteSearchIndexEntry],
-        entriesByBasename: [String: [NoteSearchIndexEntry]],
-        entriesBySuffix: [String: [NoteSearchIndexEntry]]
-    ) -> NoteSearchIndexEntry? {
+        entriesByPath: [String: NoteLinkNode],
+        entriesByBasename: [String: [NoteLinkNode]],
+        entriesBySuffix: [String: [NoteLinkNode]]
+    ) -> NoteLinkNode? {
         if !target.isWikiLink,
            let resolvedURL = MarkdownLocalLinkResolver.fileURL(
                for: target.value,
@@ -145,7 +157,7 @@ final class NoteLinkIndex: @unchecked Sendable {
         let suffixMatches = extensions.flatMap { pathExtension in
             entriesBySuffix["\(normalizedTarget).\(pathExtension)"] ?? []
         }
-        if Set(suffixMatches.map { $0.url.standardizedFileURL.path }).count == 1 {
+        if Set(suffixMatches.map(\.path)).count == 1 {
             return suffixMatches[0]
         }
 
@@ -244,7 +256,6 @@ extension NoteStore {
     public func noteMentionSuggestions(
         query: String,
         sourceURL: URL?,
-        currentBody: String? = nil,
         limit: Int = 8
     ) -> [NoteLinkItem] {
         guard limit > 0 else { return [] }
@@ -307,9 +318,9 @@ extension NoteStore {
                 entriesByBasename: linkIndex.entriesByBasename,
                 entriesBySuffix: linkIndex.entriesBySuffix
             ) {
-                let targetURL = entry.url.standardizedFileURL
-                guard targetURL.path != currentPath else { continue }
-                outgoingByPath[targetURL.path] = NoteLinkItem(url: targetURL, title: entry.title)
+                let targetURL = entry.url
+                guard entry.path != currentPath else { continue }
+                outgoingByPath[entry.path] = NoteLinkItem(url: targetURL, title: entry.title)
             } else if !target.isWikiLink,
                       let externalURL = MarkdownLocalLinkResolver.fileURL(for: target.value, relativeTo: currentURL),
                       externalURL.path != currentPath,
@@ -330,6 +341,10 @@ extension NoteStore {
         for noteURL: URL,
         currentBody: String
     ) -> [NoteLinkItem] {
+        let markdownReferences = MarkdownNoteReferenceParser.references(in: currentBody)
+            .filter { $0.kind == .markdown }
+        guard !markdownReferences.isEmpty else { return [] }
+
         searchIndexLock.lock()
         let entries = searchIndexSnapshot?.entries ?? []
         searchIndexLock.unlock()
@@ -339,7 +354,7 @@ extension NoteStore {
         )
         let currentURL = noteURL.standardizedFileURL
         var itemsByPath: [String: NoteLinkItem] = [:]
-        for reference in MarkdownNoteReferenceParser.references(in: currentBody) where reference.kind == .markdown {
+        for reference in markdownReferences {
             guard let url = MarkdownLocalLinkResolver.fileURL(for: reference.destination, relativeTo: currentURL),
                   url.path != currentURL.path,
                   fileManager.fileExists(atPath: url.path) else {
@@ -374,20 +389,30 @@ extension NoteStore {
         }
 
         noteLinkIndexLock.lock()
-        let linkIndex: NoteLinkIndex
+        let cachedIndex: NoteLinkIndex?
         if let cached = cachedNoteLinkIndex,
            cached.rootsKey == expectedRootsKey,
-           cached.revision == revision {
-            linkIndex = cached
+           cachedNoteLinkIndexRevision == revision {
+            cachedIndex = cached
         } else {
-            linkIndex = NoteLinkIndex(
-                rootsKey: expectedRootsKey,
-                revision: revision,
-                entries: snapshot.entries
-            )
-            cachedNoteLinkIndex = linkIndex
+            cachedIndex = nil
         }
         noteLinkIndexLock.unlock()
+
+        let linkIndex: NoteLinkIndex
+        if let cachedIndex {
+            linkIndex = cachedIndex
+        } else {
+            let built = NoteLinkIndex(
+                rootsKey: expectedRootsKey,
+                entries: snapshot.entries
+            )
+            noteLinkIndexLock.lock()
+            cachedNoteLinkIndex = built
+            cachedNoteLinkIndexRevision = revision
+            noteLinkIndexLock.unlock()
+            linkIndex = built
+        }
 
         let targetPath = targetURL.standardizedFileURL.path
         var urlsByPath: [String: URL] = [:]
@@ -425,7 +450,7 @@ extension NoteStore {
             noteLinkIndexLock.lock()
             if let cached = cachedNoteLinkIndex,
                cached.rootsKey == rootsKey,
-               cached.revision == currentRevision {
+               cachedNoteLinkIndexRevision == currentRevision {
                 noteLinkIndexLock.unlock()
                 return cached
             }
@@ -434,26 +459,14 @@ extension NoteStore {
 
         let built = NoteLinkIndex(
             rootsKey: rootsKey,
-            revision: currentRevision,
             entries: entries
         )
         if cacheable {
             noteLinkIndexLock.lock()
             cachedNoteLinkIndex = built
+            cachedNoteLinkIndexRevision = currentRevision
             noteLinkIndexLock.unlock()
         }
         return built
-    }
-
-    private func relativeNoteLinkPath(from directory: URL, to target: URL) -> String {
-        let sourceComponents = directory.standardizedFileURL.pathComponents
-        let targetComponents = target.standardizedFileURL.pathComponents
-        var sharedCount = 0
-        while sharedCount < min(sourceComponents.count, targetComponents.count),
-              sourceComponents[sharedCount] == targetComponents[sharedCount] {
-            sharedCount += 1
-        }
-        let upward = Array(repeating: "..", count: sourceComponents.count - sharedCount)
-        return (upward + targetComponents.dropFirst(sharedCount)).joined(separator: "/")
     }
 }

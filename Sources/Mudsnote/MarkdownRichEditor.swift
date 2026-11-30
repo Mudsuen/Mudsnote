@@ -398,7 +398,7 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
 
     private func updateMetadataTagSpacing(hasTags: Bool) {
         guard let storage = textStorage, storage.length > 0 else { return }
-        let paragraphRange = (storage.string as NSString).paragraphRange(
+        let paragraphRange = storage.mutableString.paragraphRange(
             for: NSRange(location: 0, length: 0)
         )
         let existingReserve = storage.attribute(
@@ -429,7 +429,7 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
               let textContainer,
               let storage = textStorage,
               storage.length > 0 else { return }
-        let paragraphRange = (storage.string as NSString).paragraphRange(
+        let paragraphRange = storage.mutableString.paragraphRange(
             for: NSRange(location: 0, length: 0)
         )
         layoutManager.ensureLayout(forCharacterRange: paragraphRange)
@@ -441,12 +441,15 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
             forGlyphRange: glyphRange,
             in: textContainer
         )
-        scroll.frame = NSRect(
+        let targetFrame = NSRect(
             x: textContainerInset.width,
             y: textContainerInset.height + titleRect.maxY + 5,
             width: max(0, bounds.width - textContainerInset.width * 2),
             height: 26
         )
+        if scroll.frame != targetFrame {
+            scroll.frame = targetFrame
+        }
     }
 
     override func selectionRange(forProposedRange proposedCharRange: NSRange, granularity: NSSelectionGranularity) -> NSRange {
@@ -468,7 +471,7 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
     }
 
     private func trimSelectionToWordBounds(_ range: NSRange) -> NSRange {
-        let string = self.string as NSString
+        let string = textStorage?.mutableString ?? (self.string as NSString)
         guard range.length > 0, string.length > 0 else { return range }
         let start = max(range.location, 0)
         var end = min(NSMaxRange(range), string.length)
@@ -486,7 +489,7 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
     }
 
     private func wordLeftOf(_ index: Int) -> NSRange {
-        let string = self.string as NSString
+        let string = textStorage?.mutableString ?? (self.string as NSString)
         let length = string.length
         guard length > 0, index > 0 else { return NSRange(location: 0, length: 0) }
         var pos = max(0, min(index, length))
@@ -579,12 +582,17 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
         let glyphIndex = layoutManager.glyphIndex(for: containerPoint, in: textContainer)
         let characterIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
 
-        if imageResizeEdge(at: event) != nil {
+        if imageResizeEdge(at: point, characterIndex: characterIndex) != nil {
             NSCursor.resizeLeftRight.set()
-        } else if didHitChecklistPrefix(at: containerPoint, layoutManager: layoutManager, textContainer: textContainer)
+        } else if didHitChecklistPrefix(
+            at: containerPoint,
+            characterIndex: characterIndex,
+            layoutManager: layoutManager,
+            textContainer: textContainer
+        )
             || imageAttachmentReference(atCharacterIndex: characterIndex) != nil
             || fileAttachmentReference(atCharacterIndex: characterIndex) != nil
-            || linkReference(atCharacterIndex: characterIndex) != nil {
+            || hasLink(atCharacterIndex: characterIndex) {
             NSCursor.pointingHand.set()
         } else {
             NSCursor.iBeam.set()
@@ -689,7 +697,7 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
         let selection = selectedRange()
         guard selection.length > 0 else { return false }
 
-        let string = textStorage.string as NSString
+        let string = textStorage.mutableString
         let boundedSelection = NSIntersectionRange(selection, NSRange(location: 0, length: string.length))
         guard boundedSelection.length > 0 else { return false }
         let paragraphRange = string.paragraphRange(for: boundedSelection)
@@ -710,7 +718,7 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
 
         let editableStarts = outdent
             ? lineStarts.filter { start in
-                start < textStorage.length && (textStorage.string as NSString).substring(with: NSRange(location: start, length: 1)) == "\t"
+                start < textStorage.length && string.character(at: start) == 9
             }
             : lineStarts
         guard !editableStarts.isEmpty else { return true }
@@ -763,13 +771,13 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
 
     private func isFirstLineHeadingParagraph() -> Bool {
         guard let storage = textStorage else { return false }
-        let string = storage.string as NSString
+        let string = storage.mutableString
         guard string.length > 0 else { return false }
         let selection = selectedRange()
         let caret = min(max(selection.location, 0), string.length)
         let paragraphLocation = caret == string.length
             && caret > 0
-            && !string.hasSuffix("\n")
+            && string.character(at: string.length - 1) != 10
             ? caret - 1
             : caret
         let paragraphRange = string.paragraphRange(
@@ -1185,6 +1193,14 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
         )
         let glyphIndex = layoutManager.glyphIndex(for: containerPoint, in: textContainer)
         let characterIndex = layoutManager.characterIndexForGlyph(at: glyphIndex)
+        return imageResizeEdge(at: point, characterIndex: characterIndex)
+    }
+
+    private func imageResizeEdge(at point: NSPoint, characterIndex: Int) -> (characterIndex: Int, direction: CGFloat)? {
+        guard let layoutManager,
+              layoutManager.numberOfGlyphs > 0 else {
+            return nil
+        }
         guard let frame = imageAttachmentFrame(atCharacterIndex: characterIndex),
               point.y >= frame.minY,
               point.y <= frame.maxY else {
@@ -1579,6 +1595,17 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
         return linkReference(atCharacterIndex: characterIndex)
     }
 
+    private func hasLink(atCharacterIndex characterIndex: Int) -> Bool {
+        guard let textStorage,
+              characterIndex >= 0,
+              characterIndex < textStorage.length else {
+            return false
+        }
+        var effectiveRange = NSRange(location: 0, length: 0)
+        return (textStorage.attribute(.qmLinkURL, at: characterIndex, effectiveRange: &effectiveRange) as? String) != nil
+            && effectiveRange.length > 0
+    }
+
     func linkReference(atCharacterIndex characterIndex: Int) -> MarkdownLinkReference? {
         guard let textStorage,
               characterIndex >= 0,
@@ -1595,7 +1622,7 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
         effectiveRange.length > 0 else {
             return nil
         }
-        let label = (textStorage.string as NSString).substring(with: effectiveRange)
+        let label = textStorage.mutableString.substring(with: effectiveRange)
         return MarkdownLinkReference(range: effectiveRange, label: label, url: url)
     }
 
@@ -1690,14 +1717,14 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
 
     private func didHitChecklistPrefix(
         at point: NSPoint,
+        characterIndex: Int? = nil,
         layoutManager: NSLayoutManager,
         textContainer: NSTextContainer
     ) -> Bool {
-        guard let attachmentIndex = checklistAttachmentIndex(
-            near: layoutManager.characterIndexForGlyph(
-                at: layoutManager.glyphIndex(for: point, in: textContainer)
-            )
-        ) else {
+        let resolvedCharacterIndex = characterIndex ?? layoutManager.characterIndexForGlyph(
+            at: layoutManager.glyphIndex(for: point, in: textContainer)
+        )
+        guard let attachmentIndex = checklistAttachmentIndex(near: resolvedCharacterIndex) else {
             return false
         }
 

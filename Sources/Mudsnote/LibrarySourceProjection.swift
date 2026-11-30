@@ -138,6 +138,7 @@ struct LibrarySourceCountIndex: Sendable {
         var directFolderCounts: [String: Int] = [:]
         var tagCounts: [String: Int] = [:]
 
+        let minFolderPathCount = folderPaths.map(\.utf8.count).min() ?? Int.max
         for note in notes {
             if libraryIsInboxNote(note, inboxDirectory: inboxDirectory) {
                 inboxCount += 1
@@ -147,12 +148,12 @@ struct LibrarySourceCountIndex: Sendable {
             if folderPaths.contains(directory.path) {
                 directFolderCounts[directory.path, default: 0] += 1
             }
-            while true {
+            while directory.path.utf8.count >= minFolderPathCount {
                 let path = directory.path
                 if folderPaths.contains(path) {
                     recursiveFolderCounts[path, default: 0] += 1
                 }
-                let parent = directory.deletingLastPathComponent().standardizedFileURL
+                let parent = directory.deletingLastPathComponent()
                 guard parent.path != path else { break }
                 directory = parent
             }

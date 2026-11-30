@@ -607,19 +607,21 @@ struct CaptureConsoleView: View {
                 VStack {
                     Spacer()
                     if let tagDraft,
-                       !captureTagSuggestions(for: tagDraft.query).isEmpty {
+                       case let tagSuggestions = captureTagSuggestions(for: tagDraft.query),
+                       !tagSuggestions.isEmpty {
                         MarkdownTagSuggestions(
-                            tags: Array(captureTagSuggestions(for: tagDraft.query).prefix(5)),
+                            tags: Array(tagSuggestions.prefix(5)),
                             knownTags: Set(
                                 appModel.tagSummaries.map(\.name).map(MarkdownTagSyntax.key)
                             ),
                             select: acceptCaptureTag
                         )
                     } else if let noteMentionDraft,
-                              !captureMentionSuggestions(for: noteMentionDraft.query).isEmpty {
+                              case let mentionSuggestions = captureMentionSuggestions(for: noteMentionDraft.query),
+                              !mentionSuggestions.isEmpty {
                         MarkdownNoteMentionSuggestions(
                             notes: Array(
-                                captureMentionSuggestions(for: noteMentionDraft.query).prefix(5)
+                                mentionSuggestions.prefix(5)
                             ),
                             select: acceptCaptureMention
                         )
@@ -712,8 +714,7 @@ struct CaptureConsoleView: View {
     private func captureTagSuggestions(for query: String) -> [String] {
         MarkdownTagSyntax.rankedInlineSuggestions(
             query: query,
-            knownTags: appModel.tagSummaries.map(\.name)
-                + appModel.libraryFiles.flatMap(\.tags),
+            knownTags: appModel.tagSummaries.map(\.name),
             activeTags: captureTags
         )
     }
@@ -1030,6 +1031,10 @@ private struct CaptureTextEditor: UIViewRepresentable {
             parent.noteMentionDraft = noteMentionDraft(in: textView)
         }
 
+        private static let mentionTokenRegex = try! NSRegularExpression(
+            pattern: #"(?:^|\s)(@[^@\n]*)$"#
+        )
+
         private func noteMentionDraft(in textView: UITextView) -> MarkdownNoteMentionDraft? {
             let selection = textView.selectedRange
             guard selection.length == 0 else { return nil }
@@ -1043,21 +1048,19 @@ private struct CaptureTextEditor: UIViewRepresentable {
                 length: max(caret - paragraphRange.location, 0)
             )
             let prefix = source.substring(with: prefixRange)
-            guard let match = prefix.range(
-                of: #"(^|\s)@([^@\n]*)$"#,
-                options: .regularExpression
-            ) else { return nil }
-            let matched = String(prefix[match])
-            guard let markerIndex = matched.firstIndex(of: "@") else { return nil }
-            let token = String(matched[markerIndex...])
-            let matchRange = NSRange(match, in: prefix)
+            guard prefix.utf8.contains(64),
+                  let match = Self.mentionTokenRegex.firstMatch(
+                    in: prefix,
+                    range: NSRange(location: 0, length: (prefix as NSString).length)
+                  ),
+                  match.numberOfRanges >= 2 else { return nil }
+            let tokenRange = match.range(at: 1)
+            let token = (prefix as NSString).substring(with: tokenRange)
             return MarkdownNoteMentionDraft(
                 query: String(token.dropFirst()),
                 replacementRange: NSRange(
-                    location: prefixRange.location
-                        + matchRange.location
-                        + matched[..<markerIndex].utf16.count,
-                    length: token.utf16.count
+                    location: prefixRange.location + tokenRange.location,
+                    length: tokenRange.length
                 )
             )
         }

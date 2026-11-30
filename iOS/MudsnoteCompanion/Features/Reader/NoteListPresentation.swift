@@ -1,5 +1,4 @@
 import SwiftUI
-import ImageIO
 import UIKit
 
 enum NoteSortOrder: String, CaseIterable, Identifiable {
@@ -111,9 +110,10 @@ enum NoteListPresentation {
         }
 
         var sections: [NoteDateSection] = []
+        var bucketContext = DateBucketContext(now: now, calendar: calendar)
         for file in ordered {
             let date = order.dateBasis.date(for: file)
-            let bucket = dateBucket(for: date, now: now, calendar: calendar)
+            let bucket = bucketContext.bucket(for: date)
             if sections.last?.id == bucket.id {
                 sections[sections.count - 1].files.append(file)
             } else {
@@ -123,56 +123,60 @@ enum NoteListPresentation {
         return sections
     }
 
+    struct DateBucketContext {
+        let calendar: Calendar
+        let today: Date
+        let yesterday: Date
+        let previous7: Date
+        let previous30: Date
+        private var monthTitles: [Int: (id: String, title: String)] = [:]
+
+        init(now: Date, calendar: Calendar) {
+            self.calendar = calendar
+            let startOfToday = calendar.startOfDay(for: now)
+            self.today = startOfToday
+            self.yesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday) ?? startOfToday
+            self.previous7 = calendar.date(byAdding: .day, value: -7, to: startOfToday) ?? startOfToday
+            self.previous30 = calendar.date(byAdding: .day, value: -30, to: startOfToday) ?? startOfToday
+        }
+
+        mutating func bucket(for date: Date) -> (id: String, title: String) {
+            let day = calendar.startOfDay(for: date)
+            if day >= today {
+                return ("today", String(localized: "Today"))
+            }
+            if day >= yesterday {
+                return ("yesterday", String(localized: "Yesterday"))
+            }
+            if day >= previous7 {
+                return ("previous-7", String(localized: "Previous 7 Days"))
+            }
+            if day >= previous30 {
+                return ("previous-30", String(localized: "Previous 30 Days"))
+            }
+            let components = calendar.dateComponents([.year, .month], from: day)
+            let year = components.year ?? 0
+            let month = components.month ?? 0
+            let cacheKey = year &* 100 &+ month
+            if let cached = monthTitles[cacheKey] {
+                return cached
+            }
+            let entry = (
+                id: String(format: "%04d-%02d", year, month),
+                title: day.formatted(.dateTime.month(.wide).year())
+            )
+            monthTitles[cacheKey] = entry
+            return entry
+        }
+    }
+
     static func dateBucket(
         for date: Date,
         now: Date,
         calendar: Calendar
     ) -> (id: String, title: String) {
-        let today = calendar.startOfDay(for: now)
-        let day = calendar.startOfDay(for: date)
-        if day >= today {
-            return ("today", String(localized: "Today"))
-        }
-        if day >= (calendar.date(byAdding: .day, value: -1, to: today) ?? today) {
-            return ("yesterday", String(localized: "Yesterday"))
-        }
-        if day >= (calendar.date(byAdding: .day, value: -7, to: today) ?? today) {
-            return ("previous-7", String(localized: "Previous 7 Days"))
-        }
-        if day >= (calendar.date(byAdding: .day, value: -30, to: today) ?? today) {
-            return ("previous-30", String(localized: "Previous 30 Days"))
-        }
-        let components = calendar.dateComponents([.year, .month], from: day)
-        let id = String(format: "%04d-%02d", components.year ?? 0, components.month ?? 0)
-        return (id, day.formatted(.dateTime.month(.wide).year()))
-    }
-}
-
-struct NoteListOptionsMenu: View {
-    @Binding var viewStyleRawValue: String
-    @Binding var sortOrderRawValue: String
-    @Binding var sortDirectionRawValue: String
-    @Binding var groupByDate: Bool
-    var selectNotes: () -> Void
-
-    var body: some View {
-        Menu {
-            Button(action: selectNotes) {
-                Label("Select Notes", systemImage: "checkmark.circle")
-            }
-            Divider()
-            NoteViewStyleMenuContent(viewStyleRawValue: $viewStyleRawValue)
-            Divider()
-            NoteListSortMenuContent(
-                sortOrderRawValue: $sortOrderRawValue,
-                sortDirectionRawValue: $sortDirectionRawValue,
-                groupByDate: $groupByDate
-            )
-        } label: {
-            Image(systemName: "ellipsis")
-        }
-        .accessibilityLabel("Sort Notes")
-        .accessibilityIdentifier("note-list-options")
+        var context = DateBucketContext(now: now, calendar: calendar)
+        return context.bucket(for: date)
     }
 }
 
@@ -423,7 +427,7 @@ struct NoteListSearchResultsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 if isPending {
                     ProgressView("Searching…")
                         .frame(maxWidth: .infinity)

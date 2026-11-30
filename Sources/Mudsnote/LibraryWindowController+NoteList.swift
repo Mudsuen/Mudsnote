@@ -11,7 +11,6 @@ extension LibraryWindowController {
         loadFirstIfNeeded: Bool,
         allNotesSnapshot: [NoteSearchResult]? = nil,
         sourceCountIndex: LibrarySourceCountIndex? = nil,
-        sourceRecentCount: Int? = nil,
         refreshCounts: Bool = true,
         preservingCurrentDocument: Bool = false,
         mutationAnimation: LibraryNoteMutationAnimation? = nil
@@ -59,8 +58,7 @@ extension LibraryWindowController {
             rebuildSourceRows(includeTags: sourceTagsLoaded, refreshCounts: false)
             refreshSourceCounts(
                 using: allNotes,
-                countIndex: sourceCountIndex,
-                recentCount: sourceRecentCount
+                countIndex: sourceCountIndex
             )
         }
         refreshSourceSelection()
@@ -95,7 +93,6 @@ extension LibraryWindowController {
         let snapshotLimit = Self.sourceCountSnapshotLimit
         let preferredDirectories = noteStore.preferredDirectories
         let sourceFolderPaths = currentSourceFolderPaths()
-        let externalDocumentPaths = Set(externallyOpenedDocumentsByPath.keys).union(floatingNotePaths)
         let externalFloatingPaths = floatingNotePaths.filter { path in
             !preferredDirectories.contains { path.hasPrefix($0.standardizedFileURL.path + "/") }
         }
@@ -104,12 +101,6 @@ extension LibraryWindowController {
             await Task.yield()
             guard !Task.isCancelled else { return }
             let inboxDirectory = noteStore.preferredInboxDirectory
-            let recentCount = Self.recentFilesVisibleInLibrary(
-                noteStore: noteStore,
-                preferredDirectories: preferredDirectories,
-                externalDocumentPaths: externalDocumentPaths,
-                limit: 80
-            ).count
             let allNotes = noteStore.listNotesRefreshingIndex(
                 limit: snapshotLimit,
                 roots: preferredDirectories
@@ -160,8 +151,7 @@ extension LibraryWindowController {
                 guard mergedAllNotes != self.sourceCountSnapshot || trashChanged else {
                     self.refreshSourceCounts(
                         using: mergedAllNotes,
-                        countIndex: reusableCountIndex,
-                        recentCount: recentCount
+                        countIndex: reusableCountIndex
                     )
                     return
                 }
@@ -179,8 +169,7 @@ extension LibraryWindowController {
                     selecting: selectionStillExists ? selectedURL : nil,
                     loadFirstIfNeeded: loadFirstIfNeeded && !selectionStillExists,
                     allNotesSnapshot: mergedAllNotes,
-                    sourceCountIndex: reusableCountIndex,
-                    sourceRecentCount: recentCount
+                    sourceCountIndex: reusableCountIndex
                 )
             }
         }
@@ -243,7 +232,7 @@ extension LibraryWindowController {
     func notesForSelectedScope(limit: Int, allNotes: [NoteSearchResult]) -> [NoteSearchResult] {
         let pinnedPaths = selectedScope == .trash
             ? Set<String>()
-            : Set(noteStore.libraryPinnedNotePaths)
+            : noteStore.libraryPinnedNotePathSet
         if noteListSortOrder == .dateEdited, pinnedPaths.isEmpty, floatingNotePaths.isEmpty {
             return notesForSelectedScopeByModifiedDate(limit: limit, allNotes: allNotes)
         }
@@ -305,7 +294,7 @@ extension LibraryWindowController {
         case .recent:
             return recentNoteResults(limit: min(limit, 80), allNotes: allNotes)
         case .favorites:
-            let pinnedPaths = Set(noteStore.libraryPinnedNotePaths)
+            let pinnedPaths = noteStore.libraryPinnedNotePathSet
             return Array(allNotes.lazy.filter {
                 pinnedPaths.contains($0.url.standardizedFileURL.path)
             }.prefix(limit))
@@ -531,7 +520,7 @@ extension LibraryWindowController {
             sortOrder: noteListSortOrder,
             groupsByDate: groupsNoteListByDate,
             includesPinnedGroup: selectedScope != .trash,
-            pinnedPaths: Set(noteStore.libraryPinnedNotePaths),
+            pinnedPaths: noteStore.libraryPinnedNotePathSet,
             floatingPaths: floatingNotePaths,
             now: now,
             preservesInputOrder: preservesInputOrder
@@ -542,14 +531,15 @@ extension LibraryWindowController {
     func togglePinnedStateForSelectedNotesForLibrary() -> Bool {
         let urls = selectedMarkdownFileURLsForLibrary()
         guard selectedScope != .trash, !urls.isEmpty else { return false }
-        let shouldPin = !urls.allSatisfy { noteStore.isLibraryNotePinned(at: $0) }
+        let existingPinnedPaths = noteStore.libraryPinnedNotePathSet
+        let shouldPin = !urls.allSatisfy { existingPinnedPaths.contains($0.standardizedFileURL.path) }
         urls.forEach { noteStore.setLibraryNotePinned(shouldPin, at: $0) }
         rebuildNoteListRowsForDisplayOptions()
         sourceTreeNeedsScopeRebuild = true
         if isShowingSidebarTree {
             rebuildSourceRows(includeTags: sourceTagsLoaded)
         } else {
-            let pinnedPaths = Set(noteStore.libraryPinnedNotePaths)
+            let pinnedPaths = noteStore.libraryPinnedNotePathSet
             sourceOutlineItemsByScopeIdentifier[sourceOutlineIdentifier(for: .favorites)]?.count =
                 sourceCountSnapshot.lazy.filter { pinnedPaths.contains($0.url.standardizedFileURL.path) }.count
             updateSidebarScopeButton()

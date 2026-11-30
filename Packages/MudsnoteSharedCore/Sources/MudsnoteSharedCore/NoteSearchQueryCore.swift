@@ -2,10 +2,12 @@ import Foundation
 
 /// Shared CJK/Latin search tokenizer and highlight range helper across macOS and iOS.
 public enum NoteSearchTokenizer: Sendable {
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+
     public static func normalized(_ text: String) -> String {
         text.folding(
             options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-            locale: Locale(identifier: "en_US_POSIX")
+            locale: posixLocale
         )
     }
 

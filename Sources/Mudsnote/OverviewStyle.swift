@@ -17,7 +17,22 @@ enum OverviewMapStructure: Int { case balanced, right }
         let map: Bool
     }
 
+    private struct FontCacheKey: Hashable {
+        let sizeTenths: Int
+        let weightRaw: CGFloat
+        let map: Bool
+    }
+
+    private struct WidthCacheKey: Hashable {
+        let text: String
+        let sizeTenths: Int
+        let weightRaw: CGFloat
+        let map: Bool
+    }
+
     private static var heightCache: [HeightCacheKey: CGFloat] = [:]
+    private static var fontCache: [FontCacheKey: NSFont] = [:]
+    private static var widthCache: [WidthCacheKey: CGFloat] = [:]
     private static var symbolCache: [String: NSImage] = [:]
     private static let sharedStorage = NSTextStorage()
     private static let sharedTextContainer: NSTextContainer = {
@@ -60,14 +75,37 @@ enum OverviewMapStructure: Int { case balanced, right }
     }
 
     static func font(_ size: CGFloat, weight: NSFont.Weight = .regular, map: Bool = false) -> NSFont {
-        if map, let font = NSFont(name: weight == .medium ? "HelveticaNeue-Medium" : "HelveticaNeue", size: size) { return font }
-        _ = registeredFonts
-        return NSFont(name: weight == .semibold ? "SourceSansPro-Semibold" : "SourceSansPro-Regular", size: size)
-            ?? .systemFont(ofSize: size, weight: weight)
+        let key = FontCacheKey(
+            sizeTenths: Int((size * 10).rounded()),
+            weightRaw: weight.rawValue,
+            map: map
+        )
+        if let cached = fontCache[key] { return cached }
+        let resolved: NSFont
+        if map, let font = NSFont(name: weight == .medium ? "HelveticaNeue-Medium" : "HelveticaNeue", size: size) {
+            resolved = font
+        } else {
+            _ = registeredFonts
+            resolved = NSFont(name: weight == .semibold ? "SourceSansPro-Semibold" : "SourceSansPro-Regular", size: size)
+                ?? .systemFont(ofSize: size, weight: weight)
+        }
+        if fontCache.count >= 1024 { fontCache.removeAll(keepingCapacity: true) }
+        fontCache[key] = resolved
+        return resolved
     }
 
     static func width(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, map: Bool = false) -> CGFloat {
-        ceil((text as NSString).size(withAttributes: [.font: font(size, weight: weight, map: map)]).width)
+        let key = WidthCacheKey(
+            text: text,
+            sizeTenths: Int((size * 10).rounded()),
+            weightRaw: weight.rawValue,
+            map: map
+        )
+        if let cached = widthCache[key] { return cached }
+        let result = ceil((text as NSString).size(withAttributes: [.font: font(size, weight: weight, map: map)]).width)
+        if widthCache.count >= 1024 { widthCache.removeAll(keepingCapacity: true) }
+        widthCache[key] = result
+        return result
     }
 
     static func detailHeight(_ text: String, width: CGFloat) -> CGFloat {
@@ -132,7 +170,6 @@ enum OverviewMapStructure: Int { case balanced, right }
     var mapText: NSColor { mapStyle == .ink ? Self.rgb(10, 10, 10) : Self.rgb(212, 212, 212) }
     var mapLine: NSColor { mapStyle == .ink ? Self.rgb(184, 184, 184) : Self.rgb(102, 102, 102) }
     var mapDetail: NSColor { mapStyle == .ink ? Self.rgb(128, 128, 128) : Self.rgb(180, 180, 180) }
-    static let accent = rgb(88, 86, 213)
     static func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor {
         NSColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: 1)
     }

@@ -111,32 +111,13 @@ extension LibraryWindowController {
 
     @discardableResult
     func setSourceListVisibleForLibrary(_ isVisible: Bool) -> Bool {
-        setSourceListVisibleForLibrary(isVisible, animated: false)
-    }
-
-    @discardableResult
-    func setSourceListVisibleForLibrary(_ isVisible: Bool, animated: Bool) -> Bool {
         guard let sourceListView else { return false }
         guard isSourceListVisibleForLibrary != isVisible else { return isVisible }
         noteStore.librarySourceListVisible = isVisible
         applySourceVisibilityChrome(isVisible)
         if let sourceSplitViewItem {
-            if animated {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = LibraryNotesLayout.sourceCollapseAnimationDuration
-                    context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    context.allowsImplicitAnimation = true
-                    sourceSplitViewItem.animator().isCollapsed = !isVisible
-                } completionHandler: { [weak self] in
-                    Task { @MainActor [weak self] in
-                        self?.restoreStoredPaneWidthsAfterSourceVisibilityChange()
-                        self?.updateToolbarActionState()
-                    }
-                }
-            } else {
-                sourceSplitViewItem.isCollapsed = !isVisible
-                restoreStoredPaneWidthsAfterSourceVisibilityChange()
-            }
+            sourceSplitViewItem.isCollapsed = !isVisible
+            restoreStoredPaneWidthsAfterSourceVisibilityChange()
         } else {
             sourceListView.isHidden = !isVisible
         }

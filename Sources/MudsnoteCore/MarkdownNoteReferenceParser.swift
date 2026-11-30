@@ -49,6 +49,7 @@ public enum MarkdownNoteReferenceParser {
         cancellationCheck: @Sendable () -> Bool = { false }
     ) -> [MarkdownNoteReference] {
         guard !cancellationCheck() else { return [] }
+        guard markdown.utf8.contains(91) else { return [] }
         let units = Array(markdown.utf16)
         let ignored = codeMask(in: units)
         var result: [MarkdownNoteReference] = []
@@ -230,6 +231,7 @@ public enum MarkdownNoteReferenceParser {
 
     private static func codeMask(in units: [UInt16]) -> [Bool] {
         var ignored = Array(repeating: false, count: units.count)
+        guard units.contains(96) || units.contains(126) else { return ignored }
         var fence: (marker: UInt16, length: Int)?
         var lineStart = 0
         while lineStart < units.count {
@@ -257,6 +259,8 @@ public enum MarkdownNoteReferenceParser {
             }
             lineStart = nextLine
         }
+        guard units.contains(96) else { return ignored }
+        var failedRunLengths = Set<Int>()
         var index = 0
         while index < units.count {
             if ignored[index] || units[index] != 96 || isEscaped(index, in: units) {
@@ -266,6 +270,7 @@ public enum MarkdownNoteReferenceParser {
             let start = index
             while index < units.count, units[index] == 96 { index += 1 }
             let length = index - start
+            guard !failedRunLengths.contains(length) else { continue }
             var search = index
             var closing: Int?
             while search < units.count, !ignored[search] {
@@ -277,6 +282,8 @@ public enum MarkdownNoteReferenceParser {
             if let closing {
                 for position in start..<closing { ignored[position] = true }
                 index = closing
+            } else {
+                failedRunLengths.insert(length)
             }
         }
         return ignored

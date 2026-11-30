@@ -315,7 +315,7 @@ final class LibraryAttachmentManagerWindowController: NSWindowController,
                 : (item.state == .unreferenced ? .systemOrange : .labelColor)
         case Column.size:
             label.stringValue = item.byteCount.map {
-                ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
+                Self.fileSizeFormatter.string(fromByteCount: $0)
             } ?? "—"
         case Column.references:
             label.stringValue = item.referenceSummary
@@ -346,8 +346,16 @@ final class LibraryAttachmentManagerWindowController: NSWindowController,
         }
     }
 
+    private static let fileSizeFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
     private func updateSelectionActions() {
-        let item = selectedItem
+        let selected = selectedItems
+        let row = tableView.selectedRow
+        let item = visibleItems.indices.contains(row) ? visibleItems[row] : selected.first
         let exists = item.map { FileManager.default.fileExists(atPath: $0.url.path) } ?? false
         previewButton.isEnabled = exists
         revealButton.isEnabled = exists
@@ -355,12 +363,19 @@ final class LibraryAttachmentManagerWindowController: NSWindowController,
         openNoteButton.isEnabled = referenceCount > 0
         openNoteButton.title = referenceCount > 1 ? "打开引用笔记 (\(referenceCount))…" : "打开引用笔记"
 
-        let removableCount = removableSelectedItems.count
+        let removableCount: Int
         if case .loaded = loadState {
-            deleteButton.isEnabled = removableCount > 0
+            removableCount = selected.reduce(into: 0) { count, entry in
+                guard entry.state == .unreferenced else { return }
+                let entryExists = (entry.url.path == item?.url.path)
+                    ? exists
+                    : FileManager.default.fileExists(atPath: entry.url.path)
+                if entryExists { count += 1 }
+            }
         } else {
-            deleteButton.isEnabled = false
+            removableCount = 0
         }
+        deleteButton.isEnabled = removableCount > 0
         deleteButton.title = removableCount > 1 ? "删除 \(removableCount) 个未引用附件…" : "删除未引用附件…"
     }
 

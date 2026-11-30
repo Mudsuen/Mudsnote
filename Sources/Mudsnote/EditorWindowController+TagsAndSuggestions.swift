@@ -30,53 +30,63 @@ extension EditorWindowController {
 
     // MARK: - Tag token matching
 
-    func currentTagToken() -> (query: String, replacementRange: NSRange)? {
+    private static let inlineTagTokenRegex = try! NSRegularExpression(pattern: #"(?:^|\s)(#([^\s#]*))$"#)
+    private static let inlineMentionTokenRegex = try! NSRegularExpression(pattern: #"(?:^|\s)(@([^@\n]*))$"#)
+    private static let inlineSlashTokenRegex = try! NSRegularExpression(pattern: #"(?:^|\s)(/([^\s/]*))$"#)
+
+    private func inlineLinePrefixContext() -> (paragraphLocation: Int, linePrefix: String)? {
         let selection = editorTextView.selectedRange()
         guard selection.length == 0 else { return nil }
 
-        let string = editorTextView.string as NSString
+        let string = (editorTextView.textStorage?.mutableString as NSString?) ?? (editorTextView.string as NSString)
         let caret = min(selection.location, string.length)
         let paragraphRange = string.paragraphRange(for: NSRange(location: caret, length: 0))
-        let linePrefix = string.substring(with: NSRange(location: paragraphRange.location, length: max(caret - paragraphRange.location, 0)))
+        let prefixLength = max(caret - paragraphRange.location, 0)
+        guard prefixLength > 0 else { return nil }
+        let linePrefix = string.substring(with: NSRange(location: paragraphRange.location, length: prefixLength))
+        return (paragraphRange.location, linePrefix)
+    }
 
-        guard let match = linePrefix.range(of: #"(^|\s)#([^\s#]*)$"#, options: .regularExpression) else {
+    private func matchInlineToken(
+        regex: NSRegularExpression,
+        markerByte: UInt8,
+        in linePrefix: String,
+        paragraphLocation: Int
+    ) -> (query: String, replacementRange: NSRange)? {
+        guard linePrefix.utf8.contains(markerByte) else { return nil }
+        let nsPrefix = linePrefix as NSString
+        let fullRange = NSRange(location: 0, length: nsPrefix.length)
+        guard let match = regex.firstMatch(in: linePrefix, range: fullRange),
+              match.numberOfRanges >= 3 else {
             return nil
         }
-
-        let token = String(linePrefix[match])
-        let query = String(token.trimmingCharacters(in: .whitespaces).dropFirst())
-        guard let marker = linePrefix[match].firstIndex(of: "#") else { return nil }
-        let tokenRange = NSRange(marker..<match.upperBound, in: linePrefix)
-        let replacementRange = NSRange(
-            location: paragraphRange.location + tokenRange.location,
-            length: tokenRange.length
+        let tokenRange = match.range(at: 1)
+        let queryRange = match.range(at: 2)
+        guard tokenRange.location != NSNotFound, queryRange.location != NSNotFound else { return nil }
+        let query = nsPrefix.substring(with: queryRange)
+        return (
+            query,
+            NSRange(location: paragraphLocation + tokenRange.location, length: tokenRange.length)
         )
-        return (query, replacementRange)
+    }
+
+    func currentTagToken() -> (query: String, replacementRange: NSRange)? {
+        guard let context = inlineLinePrefixContext() else { return nil }
+        return matchInlineToken(
+            regex: Self.inlineTagTokenRegex,
+            markerByte: 35, // '#'
+            in: context.linePrefix,
+            paragraphLocation: context.paragraphLocation
+        )
     }
 
     func currentNoteMentionToken() -> (query: String, replacementRange: NSRange)? {
-        let selection = editorTextView.selectedRange()
-        guard selection.length == 0 else { return nil }
-
-        let string = editorTextView.string as NSString
-        let caret = min(selection.location, string.length)
-        let paragraphRange = string.paragraphRange(for: NSRange(location: caret, length: 0))
-        let linePrefix = string.substring(with: NSRange(
-            location: paragraphRange.location,
-            length: max(caret - paragraphRange.location, 0)
-        ))
-        guard let match = linePrefix.range(
-            of: #"(^|\s)@([^@\n]*)$"#,
-            options: .regularExpression
-        ) else { return nil }
-
-        let token = String(linePrefix[match])
-        let trimmedToken = token.trimmingCharacters(in: .whitespaces)
-        guard let marker = linePrefix[match].firstIndex(of: "@") else { return nil }
-        let tokenRange = NSRange(marker..<match.upperBound, in: linePrefix)
-        return (
-            String(trimmedToken.dropFirst()),
-            NSRange(location: paragraphRange.location + tokenRange.location, length: tokenRange.length)
+        guard let context = inlineLinePrefixContext() else { return nil }
+        return matchInlineToken(
+            regex: Self.inlineMentionTokenRegex,
+            markerByte: 64, // '@'
+            in: context.linePrefix,
+            paragraphLocation: context.paragraphLocation
         )
     }
 
@@ -129,14 +139,34 @@ extension EditorWindowController {
             dismissInlineSuggestions()
             return
         }
-        if currentTagToken() != nil, knownTagsForSuggestions == nil {
+        guard let lineContext = inlineLinePrefixContext() else {
+            dismissInlineSuggestions()
+            return
+        }
+        let tagToken = matchInlineToken(
+            regex: Self.inlineTagTokenRegex,
+            markerByte: 35,
+            in: lineContext.linePrefix,
+            paragraphLocation: lineContext.paragraphLocation
+        )
+        if tagToken != nil, knownTagsForSuggestions == nil {
             scheduleKnownTagsSuggestionLoad()
         }
-        if let token = currentNoteMentionToken(),
-           noteSuggestionQuery != token.query {
-            scheduleNoteSuggestionLoad(for: token.query)
+        let noteToken = tagToken == nil ? matchInlineToken(
+            regex: Self.inlineMentionTokenRegex,
+            markerByte: 64,
+            in: lineContext.linePrefix,
+            paragraphLocation: lineContext.paragraphLocation
+        ) : nil
+        if let noteToken,
+           noteSuggestionQuery != noteToken.query {
+            scheduleNoteSuggestionLoad(for: noteToken.query)
         }
-        guard let context = currentInlineSuggestionContext() else {
+        guard let context = currentInlineSuggestionContext(
+            lineContext: lineContext,
+            tagToken: tagToken,
+            noteToken: noteToken
+        ) else {
             dismissInlineSuggestions()
             return
         }
@@ -222,10 +252,32 @@ extension EditorWindowController {
     }
 
     func currentInlineSuggestionContext() -> InlineSuggestionContext? {
-        let selection = editorTextView.selectedRange()
-        guard selection.length == 0 else { return nil }
+        guard let lineContext = inlineLinePrefixContext() else { return nil }
+        let tagToken = matchInlineToken(
+            regex: Self.inlineTagTokenRegex,
+            markerByte: 35,
+            in: lineContext.linePrefix,
+            paragraphLocation: lineContext.paragraphLocation
+        )
+        let noteToken = tagToken == nil ? matchInlineToken(
+            regex: Self.inlineMentionTokenRegex,
+            markerByte: 64,
+            in: lineContext.linePrefix,
+            paragraphLocation: lineContext.paragraphLocation
+        ) : nil
+        return currentInlineSuggestionContext(
+            lineContext: lineContext,
+            tagToken: tagToken,
+            noteToken: noteToken
+        )
+    }
 
-        if let tagToken = currentTagToken() {
+    private func currentInlineSuggestionContext(
+        lineContext: (paragraphLocation: Int, linePrefix: String),
+        tagToken: (query: String, replacementRange: NSRange)?,
+        noteToken: (query: String, replacementRange: NSRange)?
+    ) -> InlineSuggestionContext? {
+        if let tagToken {
             let items = rankedMatchingTags(for: tagToken.query)
             return .tags(
                 query: tagToken.query,
@@ -234,7 +286,7 @@ extension EditorWindowController {
             )
         }
 
-        if let noteToken = currentNoteMentionToken(),
+        if let noteToken,
            noteSuggestionQuery == noteToken.query {
             return .notes(
                 query: noteToken.query,
@@ -243,22 +295,15 @@ extension EditorWindowController {
             )
         }
 
-        let string = editorTextView.string as NSString
-        let caret = min(selection.location, string.length)
-        let paragraphRange = string.paragraphRange(for: NSRange(location: caret, length: 0))
-        let linePrefix = string.substring(with: NSRange(location: paragraphRange.location, length: max(caret - paragraphRange.location, 0)))
-
-        if let match = linePrefix.range(of: #"(^|\s)/([^\s/]*)$"#, options: .regularExpression) {
-            let token = String(linePrefix[match])
-            let query = token.trimmingCharacters(in: .whitespaces).dropFirst().lowercased()
-            guard let marker = linePrefix[match].firstIndex(of: "/") else { return nil }
-            let tokenRange = NSRange(marker..<match.upperBound, in: linePrefix)
-            let replacementRange = NSRange(
-                location: paragraphRange.location + tokenRange.location,
-                length: tokenRange.length
-            )
-            let commands = SlashCommand.matching(String(query), includesAI: true)
-            return .slash(query: String(query), replacementRange: replacementRange, items: commands)
+        if let slashToken = matchInlineToken(
+            regex: Self.inlineSlashTokenRegex,
+            markerByte: 47, // '/'
+            in: lineContext.linePrefix,
+            paragraphLocation: lineContext.paragraphLocation
+        ) {
+            let query = slashToken.query.lowercased()
+            let commands = SlashCommand.matching(query, includesAI: true)
+            return .slash(query: query, replacementRange: slashToken.replacementRange, items: commands)
         }
 
         return nil
@@ -337,13 +382,11 @@ extension EditorWindowController {
         let sourceURL = fileURL
             ?? activeFloatingNoteURL
             ?? selectedDirectoryURL.appendingPathComponent("Untitled.md")
-        let currentBody = currentDocument().body
         noteSuggestionTask = Task { [weak self] in
             let suggestions = await Task.detached(priority: .userInitiated) {
                 noteStore.noteMentionSuggestions(
                     query: query,
-                    sourceURL: sourceURL,
-                    currentBody: currentBody
+                    sourceURL: sourceURL
                 )
             }.value
             guard !Task.isCancelled, let self, noteSuggestionQuery == query else { return }

@@ -157,7 +157,13 @@ final class FloatingNoteBrowserController: NSWindowController, NSWindowDelegate,
     )
     private(set) var presentationCount = 0
     private weak var presentationAnchorView: NSView?
-    private var outsideClickMonitor: Any?
+    nonisolated(unsafe) private var outsideClickMonitor: Any?
+
+    deinit {
+        if let outsideClickMonitor {
+            NSEvent.removeMonitor(outsideClickMonitor)
+        }
+    }
 
     var displayedURLs: [URL] { items.compactMap(\.url) }
     var displayedOpenStates: [Bool] { items.map(\.isOpen) }
@@ -272,7 +278,7 @@ final class FloatingNoteBrowserController: NSWindowController, NSWindowDelegate,
                 y: min(max(proposed.y, parentFrame.minY), maximumY)
             )
         }
-        guard let visibleFrame = parentWindow?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame else {
+        guard let visibleFrame = NSScreen.main?.visibleFrame else {
             return proposed
         }
         let maximumX = max(visibleFrame.minX, visibleFrame.maxX - windowSize.width)

@@ -73,7 +73,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var audioCapturePhase: AudioCapturePhase = .idle
     @Published private(set) var attachmentPreparationCount = 0
     @Published var statusToast: StatusToast?
-    @Published var query = ""
     @Published var syncStatus: SyncStatus = .idle
     @Published var conflictWarnings: [String] = []
     @Published private(set) var searchResults: [MarkdownSearchResult] = []
@@ -106,7 +105,15 @@ final class AppModel: ObservableObject {
     let audioRecorder = AudioCaptureService()
 
     private var backgroundHydrationTask: Task<Void, Never>?
+    private var openFileTask: Task<Void, Never>?
     private var lastKnownPendingSyncCount = 0
+    private var lastSavedWidgetSnapshotPayload: (
+        totalNoteCount: Int,
+        pinnedTitles: [String],
+        recentTitles: [String],
+        pendingSyncCount: Int
+    )?
+    private(set) var imageAttachmentsByPath: [String: LibraryAttachment] = [:]
 
     private var queue: PendingWriteQueue?
     private var pendingCaptureRoute: CaptureRoute?
@@ -884,7 +891,6 @@ final class AppModel: ObservableObject {
             let remainingCount = await queue.pendingCount()
             guard libraryConfigurationID == configurationID else { return }
             apply(snapshot, pendingCount: remainingCount)
-            libraryRevision += 1
             await refreshActiveSearchIfNeeded()
             if replayResult.preservedFailureFilenames.isEmpty == false {
                 statusToast = .pending(String(localized: "Damaged pending captures were preserved"))
@@ -1012,12 +1018,18 @@ final class AppModel: ObservableObject {
 
     func openFile(_ file: RecentMarkdownFile, mode: NoteOpenMode = .read) {
         noteOpenMode = mode
-        Task {
+        openFileTask?.cancel()
+        openFileTask = Task {
             do {
-                selectedDocument = try await fileStore.loadMarkdownDocument(
+                let document = try await fileStore.loadMarkdownDocument(
                     relativePath: file.relativePath
                 )
+                guard !Task.isCancelled else { return }
+                selectedDocument = document
+            } catch is CancellationError {
+                return
             } catch {
+                guard !Task.isCancelled else { return }
                 statusToast = .error(String(localized: "Could not open Markdown file"))
             }
         }
@@ -2120,7 +2132,6 @@ final class AppModel: ObservableObject {
             let snapshot = try await fileStore.loadNextLibraryPage()
             guard libraryConfigurationID == configurationID else { return }
             await apply(snapshot)
-            libraryRevision += 1
         } catch {
             guard libraryConfigurationID == configurationID else { return }
             statusToast = .error(String(localized: "Could not load more notes"))
@@ -2131,12 +2142,11 @@ final class AppModel: ObservableObject {
         guard !file.isContentLoaded else { return }
         let configurationID = libraryConfigurationID
         do {
-            let snapshot = try await fileStore.loadLibraryContentPage(
+            guard let snapshot = try await fileStore.loadLibraryContentPage(
                 containing: file.relativePath
-            )
+            ) else { return }
             guard libraryConfigurationID == configurationID else { return }
             await apply(snapshot)
-            libraryRevision += 1
         } catch {
             guard libraryConfigurationID == configurationID else { return }
             statusToast = .error(String(localized: "Could not load note previews"))
@@ -2194,17 +2204,18 @@ final class AppModel: ObservableObject {
         inboxItems = snapshot.inboxItems
         libraryFiles = snapshot.allFiles
         hasMoreLibraryFiles = snapshot.hasMoreFiles
-        recentFiles = Array(libraryFiles.prefix(24))
-        let directoryPaths = snapshot.folders
-            .flatMap(\.flattened)
-            .map(\.relativePath)
-        folders = LibraryFolderNode.makeTree(
-            directoryPaths: directoryPaths,
-            files: libraryFiles
-        )
+        recentFiles = snapshot.recentFiles
+        folders = snapshot.folders
         refreshCaptureFolderPreferences()
         trashedFiles = snapshot.trashedFiles
         attachments = snapshot.attachments
+        imageAttachmentsByPath = Dictionary(
+            snapshot.attachments.lazy.compactMap { attachment -> (String, LibraryAttachment)? in
+                guard attachment.kind == .image else { return nil }
+                return (attachment.relativePath, attachment)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
         smartFolders = snapshot.smartFolders
         librarySummary = snapshot.summary
         librarySummary.allNotesCount = libraryFiles.count
@@ -2256,7 +2267,6 @@ final class AppModel: ObservableObject {
         captureState.defaultCaptureFolderPath = defaultCaptureFolderPath
         captureState.recentCaptureFolders = recentCaptureFolders
 
-        searchState.query = query
         searchState.searchResults = searchResults
         searchState.isSearching = isSearching
         searchState.completedSearchQuery = completedSearchQuery
@@ -2275,14 +2285,27 @@ final class AppModel: ObservableObject {
         syncState.statusToast = statusToast
         syncState.activeTagMutation = activeTagMutation
 
-        let pinnedTitles = libraryFiles.filter(\.isPinned).prefix(3).map(\.title)
-        let recentTitles = recentFiles.prefix(5).map(\.title)
+        let pinnedTitles = Array(libraryFiles.lazy.filter(\.isPinned).prefix(3).map(\.title))
+        let recentTitles = Array(recentFiles.prefix(5).map(\.title))
+        let totalNoteCount = libraryFiles.count
+        let syncCount = lastKnownPendingSyncCount
+        let payloadUnchanged = lastSavedWidgetSnapshotPayload.map {
+            $0.totalNoteCount == totalNoteCount
+                && $0.pinnedTitles == pinnedTitles
+                && $0.recentTitles == recentTitles
+                && $0.pendingSyncCount == syncCount
+        } ?? false
+        guard !payloadUnchanged,
+              !hasMoreLibraryFiles || lastSavedWidgetSnapshotPayload == nil else {
+            return
+        }
+        lastSavedWidgetSnapshotPayload = (totalNoteCount, pinnedTitles, recentTitles, syncCount)
         WidgetSharedSnapshot.save(WidgetSharedSnapshot(
             updatedAt: Date(),
-            totalNoteCount: libraryFiles.count,
-            pinnedTitles: Array(pinnedTitles),
-            recentTitles: Array(recentTitles),
-            pendingSyncCount: lastKnownPendingSyncCount
+            totalNoteCount: totalNoteCount,
+            pinnedTitles: pinnedTitles,
+            recentTitles: recentTitles,
+            pendingSyncCount: syncCount
         ))
     }
 
@@ -2619,13 +2642,11 @@ final class AppModel: ObservableObject {
         var counts: [String: Int] = [:]
         var termsByKey: [String: Set<String>] = [:]
         func countTags(_ tags: [String], semanticText: String) {
+            guard !tags.isEmpty else { return }
             var countedInNote = Set<String>()
             let semanticTerms = TagSuggestionRanker.terms(in: semanticText)
             for tag in tags {
-                let key = tag.folding(
-                    options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-                    locale: .current
-                )
+                let key = MarkdownTagSyntax.key(tag)
                 guard countedInNote.insert(key).inserted else { continue }
                 if displayNames[key] == nil {
                     displayNames[key] = tag
@@ -2703,21 +2724,23 @@ enum TagSuggestionRanker {
     ) -> [TagSummary] {
         let normalizedQuery = normalized(query)
         let noteTerms = terms(in: noteText)
-        return summaries.sorted { lhs, rhs in
-            let lhsScore = score(
-                lhs,
-                normalizedQuery: normalizedQuery,
-                noteTerms: noteTerms
-            )
-            let rhsScore = score(
-                rhs,
-                normalizedQuery: normalizedQuery,
-                noteTerms: noteTerms
-            )
-            if lhsScore != rhsScore { return lhsScore > rhsScore }
-            if lhs.count != rhs.count { return lhs.count > rhs.count }
-            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-        }
+        return summaries
+            .map { summary in
+                (
+                    summary: summary,
+                    score: score(
+                        summary,
+                        normalizedQuery: normalizedQuery,
+                        noteTerms: noteTerms
+                    )
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                if lhs.summary.count != rhs.summary.count { return lhs.summary.count > rhs.summary.count }
+                return lhs.summary.name.localizedCaseInsensitiveCompare(rhs.summary.name) == .orderedAscending
+            }
+            .map(\.summary)
     }
 
     static func terms(in value: String) -> Set<String> {

@@ -69,12 +69,13 @@ final class DebouncedNoteSearchController {
                 session = reusableSession
                 sessionRevision = currentRevision
             } else {
+                let buildStartRevision = noteStore.currentSearchIndexRevision
                 guard let built = noteStore.makeSearchSession(
                     roots: requestedRoots,
                     cancellationCheck: { Task.isCancelled }
                 ) else { return }
                 session = built
-                sessionRevision = noteStore.currentSearchIndexRevision
+                sessionRevision = buildStartRevision
             }
             guard !Task.isCancelled else { return }
             let results = session.searchNotes(
@@ -96,17 +97,25 @@ final class DebouncedNoteSearchController {
                       self.generation == requestGeneration else {
                     return
                 }
-                self.cachedSession = (rootsKey, sessionRevision, session)
+                if self.noteStore.currentSearchIndexRevision == sessionRevision {
+                    self.cachedSession = (rootsKey, sessionRevision, session)
+                } else {
+                    self.cachedSession = nil
+                }
                 self.searchTask = nil
                 completion(payload)
             }
         }
     }
 
-    func cancel() {
+    func cancelInFlight() {
         generation += 1
         searchTask?.cancel()
         searchTask = nil
+    }
+
+    func cancel() {
+        cancelInFlight()
         cachedSession = nil
     }
 

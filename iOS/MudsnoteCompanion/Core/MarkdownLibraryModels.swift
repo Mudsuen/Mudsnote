@@ -33,6 +33,27 @@ struct MarkdownListMetadata: Equatable {
     var tags: [String] = []
     var attachmentPaths: [String] = []
 
+    private static let previewPrefixRegex = try! NSRegularExpression(
+        pattern: #"^(?:[-*+]\s+\[[ xX]\]\s*|[-*+]\s+|>\s*|\d+[.)]\s+)"#
+    )
+    private static let previewTagRegex = try! NSRegularExpression(
+        pattern: #"</?(?:u|mark)>"#
+    )
+    private static let previewMarkerRegex = try! NSRegularExpression(
+        pattern: #"[*_`~]"#
+    )
+    private static let inlineFormattingRegex = try! NSRegularExpression(
+        pattern: #"</?(?:u|mark)>|[*_`~]"#
+    )
+    private static let checklistRegex = try! NSRegularExpression(
+        pattern: #"^\s*[-*+]\s+\[[ xX]\]\s+"#
+    )
+
+    private static func replacing(_ regex: NSRegularExpression, in text: String, with template: String = "") -> String {
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        return regex.stringByReplacingMatches(in: text, range: range, withTemplate: template)
+    }
+
     static func extract(from markdown: String, fallbackTitle: String) -> MarkdownListMetadata {
         let lines = visibleMarkdownLines(from: markdown)
         let headingTitle = lines.enumerated().lazy.compactMap { index, line -> (Int, String)? in
@@ -45,6 +66,7 @@ struct MarkdownListMetadata: Equatable {
         let title = titleMatch?.1 ?? fallbackTitle
 
         var previewParts: [String] = []
+        var previewCharacterCount = 0
         for (index, line) in lines.enumerated() {
             if index == titleMatch?.0 { continue }
             var value = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -54,24 +76,16 @@ struct MarkdownListMetadata: Equatable {
                   !value.hasPrefix("!["),
                   !(value.hasPrefix("[") && value.contains("](Attachments/")),
                   !value.hasPrefix("---") else { continue }
-            value = value.replacingOccurrences(
-                of: #"^(?:[-*+]\s+\[[ xX]\]\s*|[-*+]\s+|>\s*|\d+[.)]\s+)"#,
-                with: "",
-                options: .regularExpression
-            )
-            value = value.replacingOccurrences(
-                of: #"</?(?:u|mark)>"#,
-                with: "",
-                options: .regularExpression
-            )
-            value = value.replacingOccurrences(
-                of: #"[*_`~]"#,
-                with: "",
-                options: .regularExpression
-            )
+            value = replacing(previewPrefixRegex, in: value)
+            if value.utf8.contains(60) { // '<'
+                value = replacing(previewTagRegex, in: value)
+            }
+            value = replacing(previewMarkerRegex, in: value)
             guard !value.isEmpty, !value.hasPrefix("#") else { continue }
+            if !previewParts.isEmpty { previewCharacterCount += 1 }
             previewParts.append(value)
-            if previewParts.joined(separator: "\n").count >= 180 { break }
+            previewCharacterCount += value.count
+            if previewCharacterCount >= 180 { break }
         }
         let joinedPreview = previewParts.joined(separator: "\n")
         let preview = String(joinedPreview.prefix(180))
@@ -79,25 +93,35 @@ struct MarkdownListMetadata: Equatable {
         let galleryImagePath = attachmentPaths.first {
             LibraryAttachment.Kind(fileExtension: ($0 as NSString).pathExtension) == .image
         }
-        let galleryChecklistItems = lines.compactMap(Self.galleryChecklistItem(from:)).prefix(4)
+        var galleryChecklistItems: [MarkdownGalleryChecklistItem] = []
+        galleryChecklistItems.reserveCapacity(4)
+        var hasChecklist = false
+        var hasUncheckedChecklist = false
+        for line in lines {
+            if let item = galleryChecklistItem(from: line) {
+                hasChecklist = true
+                if !item.isChecked { hasUncheckedChecklist = true }
+                if galleryChecklistItems.count < 4 {
+                    galleryChecklistItems.append(item)
+                }
+            } else if !hasChecklist || !hasUncheckedChecklist {
+                let nsLine = line as NSString
+                if let match = checklistRegex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)) {
+                    hasChecklist = true
+                    if !hasUncheckedChecklist, nsLine.substring(with: match.range).contains("[ ]") {
+                        hasUncheckedChecklist = true
+                    }
+                }
+            }
+        }
         return MarkdownListMetadata(
             title: title,
             preview: preview,
             galleryImagePath: galleryImagePath,
-            galleryChecklistItems: Array(galleryChecklistItems),
+            galleryChecklistItems: galleryChecklistItems,
             hasAttachments: !attachmentPaths.isEmpty || markdown.contains("!["),
-            hasChecklist: lines.contains { line in
-                line.range(
-                    of: #"^\s*[-*+]\s+\[[ xX]\]\s+"#,
-                    options: .regularExpression
-                ) != nil
-            },
-            hasUncheckedChecklist: lines.contains { line in
-                line.range(
-                    of: #"^\s*[-*+]\s+\[ \]\s+"#,
-                    options: .regularExpression
-                ) != nil
-            },
+            hasChecklist: hasChecklist,
+            hasUncheckedChecklist: hasUncheckedChecklist,
             tags: MarkdownTagSyntax.tags(in: markdown),
             attachmentPaths: attachmentPaths
         )
@@ -112,11 +136,7 @@ struct MarkdownListMetadata: Equatable {
         ]
         guard let marker = markers.first(where: { value.hasPrefix($0.0) }) else { return nil }
         var text = value.dropFirst(marker.0.count).trimmingCharacters(in: .whitespaces)
-        text = text.replacingOccurrences(
-            of: #"</?(?:u|mark)>|[*_`~]"#,
-            with: "",
-            options: .regularExpression
-        )
+        text = replacing(inlineFormattingRegex, in: text)
         guard !text.isEmpty else { return nil }
         return MarkdownGalleryChecklistItem(text: text, isChecked: marker.1)
     }

@@ -45,9 +45,6 @@ final class GradientBackdropView: NSView {
     private let blurView = NSVisualEffectView()
     private let overlayView = NSView()
     private let gradientLayer = CAGradientLayer()
-    private let highlightLayer = CALayer()
-    private let glowLayer = CALayer()
-    private let ambientLayer = CALayer()
     private var currentOpacity: CGFloat
     private var isLiveResizing = false
     var chromeStyle: ChromeStyle = .standard {
@@ -96,11 +93,7 @@ final class GradientBackdropView: NSView {
 
         gradientLayer.startPoint = CGPoint(x: 0, y: 1)
         gradientLayer.endPoint = CGPoint(x: 1, y: 0)
-        highlightLayer.backgroundColor = NSColor.white.withAlphaComponent(0.09).cgColor
         overlayView.layer?.addSublayer(gradientLayer)
-        overlayView.layer?.addSublayer(glowLayer)
-        overlayView.layer?.addSublayer(ambientLayer)
-        overlayView.layer?.addSublayer(highlightLayer)
         applyAppearance()
     }
 
@@ -124,12 +117,6 @@ final class GradientBackdropView: NSView {
         overlayView.layer?.cornerRadius = 14
         overlayView.layer?.masksToBounds = true
         gradientLayer.frame = overlayView.bounds
-
-        highlightLayer.frame = CGRect(x: 0, y: overlayView.bounds.height - 1, width: overlayView.bounds.width, height: 1)
-        glowLayer.frame = CGRect(x: overlayView.bounds.width - 240, y: overlayView.bounds.height - 190, width: 250, height: 250)
-        glowLayer.cornerRadius = 140
-        ambientLayer.frame = CGRect(x: -36, y: -64, width: 220, height: 190)
-        ambientLayer.cornerRadius = 110
     }
 
     func updatePanelOpacity(_ opacity: Double) {
@@ -178,9 +165,5 @@ final class GradientBackdropView: NSView {
                 NSColor.windowBackgroundColor.withAlphaComponent(0.10 + (normalized * 0.015)).cgColor
             ]
         }
-
-        highlightLayer.backgroundColor = NSColor.clear.cgColor
-        glowLayer.backgroundColor = NSColor.clear.cgColor
-        ambientLayer.backgroundColor = NSColor.clear.cgColor
     }
 }

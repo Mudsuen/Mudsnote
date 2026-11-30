@@ -2,8 +2,19 @@ import AppKit
 import MudsnoteCore
 
 extension LibraryOverviewView {
+    private func visibleCardIDs() -> Set<UUID> {
+        guard let keys = plan?.frames.keys else { return [] }
+        var ids = Set<UUID>()
+        for key in keys {
+            if case .card(let id) = key {
+                ids.insert(id)
+            }
+        }
+        return ids
+    }
+
     func updateCardDisplayChrome() {
-        let visible = Set(plan?.cards.keys.map { $0 } ?? [])
+        let visible = visibleCardIDs()
         let allExpanded = !visible.isEmpty && visible.isSubset(of: expandedCardIDs)
         let label = presentation == .outline ? (allExpanded ? "收起全部正文" : "展开全部正文")
             : (allExpanded ? "收起全部卡片" : "展开全部卡片")
@@ -12,7 +23,7 @@ extension LibraryOverviewView {
         cardDisplayButton.setAccessibilityLabel(label)
         let symbol = presentation == .outline ? (allExpanded ? "chevron.up" : "chevron.down")
             : (allExpanded ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
-        cardDisplayButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        cardDisplayButton.image = OverviewTypography.symbol(symbol, pointSize: 14, weight: .regular)
     }
 
     func toggleCardPreview(_ id: UUID) {
@@ -23,7 +34,7 @@ extension LibraryOverviewView {
     }
 
     func toggleAllCardPreviews() {
-        let visible = Set(plan?.cards.keys.map { $0 } ?? [])
+        let visible = visibleCardIDs()
         guard !visible.isEmpty else { return }
         let shouldCollapse = visible.isSubset(of: expandedCardIDs)
         let anchor = activeNode.flatMap { plan?.frames[$0] != nil ? $0 : nil } ?? focusedRoot

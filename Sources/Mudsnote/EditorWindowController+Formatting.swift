@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 
 private struct FormattingUndoSnapshot {
     let documentIdentity: UUID
+    let range: NSRange
     let content: NSAttributedString
     let selection: NSRange
 }
@@ -171,8 +172,10 @@ extension EditorWindowController {
             hasAutomaticTitleFormatting = false
         }
 
-        let undoSnapshot = formattingUndoSnapshot()
         let ranges = selectedLineRanges()
+        guard !ranges.isEmpty else { return }
+        let fullRange = combinedRange(of: ranges)
+        let undoSnapshot = formattingUndoSnapshot(for: fullRange)
         var renderedLines: [NSAttributedString] = []
         let currentKinds = ranges.map { MarkdownRichTextCodec.paragraphKind(at: $0, in: storage) }
         let shouldResetToParagraph = currentKinds.allSatisfy { sameParagraphCategory($0, target) }
@@ -197,7 +200,6 @@ extension EditorWindowController {
         }
 
         let replacement = joinRenderedLines(renderedLines)
-        let fullRange = combinedRange(of: ranges)
         let selectionLocation = fullRange.location + replacement.length
 
         suppressTextDidChange = true
@@ -206,14 +208,18 @@ extension EditorWindowController {
         editorTextView.setSelectedRange(NSRange(location: selectionLocation, length: 0))
         scrollSelectionToVisible()
         updateTypingAttributesFromInsertionPoint()
-        registerFormattingUndoIfNeeded(before: undoSnapshot, actionName: target.undoActionName)
+        registerFormattingUndoIfNeeded(
+            before: undoSnapshot,
+            afterRange: NSRange(location: fullRange.location, length: replacement.length),
+            actionName: target.undoActionName
+        )
         userDidEdit()
     }
 
     func convertCurrentLineToParagraph() {
         guard let storage = editorTextView.textStorage else { return }
-        let undoSnapshot = formattingUndoSnapshot()
         let lineRange = visibleLineRangeForSelection()
+        let undoSnapshot = formattingUndoSnapshot(for: lineRange)
         let replacement = MarkdownRichTextCodec.renderLine("", theme: theme)
 
         suppressTextDidChange = true
@@ -222,14 +228,18 @@ extension EditorWindowController {
         editorTextView.setSelectedRange(NSRange(location: lineRange.location, length: 0))
         scrollSelectionToVisible()
         updateTypingAttributesFromInsertionPoint()
-        registerFormattingUndoIfNeeded(before: undoSnapshot, actionName: "段落")
+        registerFormattingUndoIfNeeded(
+            before: undoSnapshot,
+            afterRange: NSRange(location: lineRange.location, length: replacement.length),
+            actionName: "段落"
+        )
         userDidEdit()
     }
 
     func insertStructuredLine(kind: MarkdownParagraphKind, inlineMarkdown: String) {
         guard let storage = editorTextView.textStorage else { return }
-        let undoSnapshot = formattingUndoSnapshot()
         let selection = editorTextView.selectedRange()
+        let undoSnapshot = formattingUndoSnapshot(for: selection)
         let markdownLine = MarkdownRichTextCodec.markdownLine(for: kind, inlineContent: inlineMarkdown)
         let renderedLine = MarkdownRichTextCodec.renderLine(markdownLine, theme: theme)
         let replacement = NSMutableAttributedString(string: "\n", attributes: theme.baseAttributes(for: .paragraph))
@@ -243,7 +253,11 @@ extension EditorWindowController {
         editorTextView.setSelectedRange(NSRange(location: cursorLocation, length: 0))
         scrollSelectionToVisible()
         updateTypingAttributesFromInsertionPoint()
-        registerFormattingUndoIfNeeded(before: undoSnapshot, actionName: kind.undoActionName)
+        registerFormattingUndoIfNeeded(
+            before: undoSnapshot,
+            afterRange: NSRange(location: selection.location, length: replacement.length),
+            actionName: kind.undoActionName
+        )
         userDidEdit()
     }
 
@@ -268,12 +282,16 @@ extension EditorWindowController {
             baseURL: fileURLForRendering
         )
 
-        let undoSnapshot = formattingUndoSnapshot()
+        let undoSnapshot = formattingUndoSnapshot(for: visibleRange)
         suppressTextDidChange = true
         storage.replaceCharacters(in: visibleRange, with: replacement)
         suppressTextDidChange = false
         editorTextView.setSelectedRange(NSRange(location: min(visibleRange.location + replacement.length, storage.length), length: 0))
-        registerFormattingUndoIfNeeded(before: undoSnapshot, actionName: "待办列表")
+        registerFormattingUndoIfNeeded(
+            before: undoSnapshot,
+            afterRange: NSRange(location: visibleRange.location, length: replacement.length),
+            actionName: "待办列表"
+        )
         userDidEdit()
         return true
     }
@@ -288,7 +306,7 @@ extension EditorWindowController {
             return
         }
 
-        let undoSnapshot = formattingUndoSnapshot()
+        let undoSnapshot = formattingUndoSnapshot(for: reference.range)
         suppressTextDidChange = true
         storage.beginEditing()
         if let url {
@@ -310,9 +328,14 @@ extension EditorWindowController {
         suppressTextDidChange = false
 
         let selectedLength = url == nil ? reference.range.length : (label ?? reference.label).utf16.count
-        editorTextView.setSelectedRange(NSRange(location: reference.range.location, length: selectedLength))
+        let afterRange = NSRange(location: reference.range.location, length: selectedLength)
+        editorTextView.setSelectedRange(afterRange)
         updateTypingAttributesFromInsertionPoint()
-        registerFormattingUndoIfNeeded(before: undoSnapshot, actionName: url == nil ? "移除链接" : "编辑链接")
+        registerFormattingUndoIfNeeded(
+            before: undoSnapshot,
+            afterRange: afterRange,
+            actionName: url == nil ? "移除链接" : "编辑链接"
+        )
         userDidEdit()
     }
 
@@ -338,7 +361,7 @@ extension EditorWindowController {
             selection: selection,
             storage: storage
         )
-        let undoSnapshot = formattingUndoSnapshot()
+        let undoSnapshot = formattingUndoSnapshot(for: selection)
         suppressTextDidChange = true
         storage.beginEditing()
         var location = selection.location
@@ -358,7 +381,7 @@ extension EditorWindowController {
         suppressTextDidChange = false
         editorTextView.setSelectedRange(selection)
         rememberEditorSelectionForToolbarActions()
-        registerFormattingUndoIfNeeded(before: undoSnapshot, actionName: trait.undoActionName)
+        registerFormattingUndoIfNeeded(before: undoSnapshot, afterRange: selection, actionName: trait.undoActionName)
         userDidEdit()
     }
 
@@ -384,7 +407,7 @@ extension EditorWindowController {
             selection: selection,
             storage: storage
         )
-        let undoSnapshot = formattingUndoSnapshot()
+        let undoSnapshot = formattingUndoSnapshot(for: selection)
         suppressTextDidChange = true
         storage.beginEditing()
         var location = selection.location
@@ -409,7 +432,7 @@ extension EditorWindowController {
         suppressTextDidChange = false
         editorTextView.setSelectedRange(selection)
         rememberEditorSelectionForToolbarActions()
-        registerFormattingUndoIfNeeded(before: undoSnapshot, actionName: "斜体")
+        registerFormattingUndoIfNeeded(before: undoSnapshot, afterRange: selection, actionName: "斜体")
         userDidEdit()
     }
 
@@ -492,7 +515,7 @@ extension EditorWindowController {
     ) {
         let selection = formattingSelection()
         guard selection.length > 0, let storage = editorTextView.textStorage else { return }
-        let undoSnapshot = formattingUndoSnapshot()
+        let undoSnapshot = formattingUndoSnapshot(for: selection)
         suppressTextDidChange = true
         storage.beginEditing()
         keys.forEach { storage.removeAttribute($0, range: selection) }
@@ -501,7 +524,7 @@ extension EditorWindowController {
         suppressTextDidChange = false
         editorTextView.setSelectedRange(selection)
         rememberEditorSelectionForToolbarActions()
-        registerFormattingUndoIfNeeded(before: undoSnapshot, actionName: actionName)
+        registerFormattingUndoIfNeeded(before: undoSnapshot, afterRange: selection, actionName: actionName)
         userDidEdit()
     }
 
@@ -669,7 +692,7 @@ extension EditorWindowController {
         guard !trimmedURL.isEmpty else { return }
         let resolvedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
         let linkLabel = resolvedLabel.isEmpty ? trimmedURL : resolvedLabel
-        let undoSnapshot = formattingUndoSnapshot()
+        let undoSnapshot = formattingUndoSnapshot(for: selection)
 
         suppressTextDidChange = true
         storage.beginEditing()
@@ -687,7 +710,7 @@ extension EditorWindowController {
         editorTextView.setSelectedRange(linkRange)
         updateTypingAttributesFromInsertionPoint()
         rememberEditorSelectionForToolbarActions()
-        registerFormattingUndoIfNeeded(before: undoSnapshot, actionName: "添加链接")
+        registerFormattingUndoIfNeeded(before: undoSnapshot, afterRange: linkRange, actionName: "添加链接")
         userDidEdit()
     }
 
@@ -786,34 +809,30 @@ extension EditorWindowController {
     }
 
     private func isItalicActive(font: NSFont, obliqueness: Any?) -> Bool {
-        if NSFontManager.shared.traits(of: font).contains(.italicFontMask) {
-            return true
-        }
-        if let number = obliqueness as? NSNumber {
-            return abs(number.doubleValue) > 0.001
-        }
-        if let value = obliqueness as? CGFloat {
-            return abs(value) > 0.001
-        }
-        if let value = obliqueness as? Double {
-            return abs(value) > 0.001
-        }
-        return false
+        NSFontManager.shared.traits(of: font).contains(.italicFontMask)
+            || MarkdownRichTextCodec.isObliqued(obliqueness)
     }
 
-    private func formattingUndoSnapshot() -> FormattingUndoSnapshot? {
-        guard let storage = editorTextView.textStorage else { return nil }
+    private func formattingUndoSnapshot(for range: NSRange) -> FormattingUndoSnapshot? {
+        guard let storage = editorTextView.textStorage,
+              range.location >= 0,
+              NSMaxRange(range) <= storage.length else { return nil }
         return FormattingUndoSnapshot(
             documentIdentity: documentIdentity,
-            content: NSAttributedString(attributedString: storage),
+            range: range,
+            content: storage.attributedSubstring(from: range),
             selection: editorTextView.selectedRange()
         )
     }
 
-    private func registerFormattingUndoIfNeeded(before: FormattingUndoSnapshot?, actionName: String) {
+    private func registerFormattingUndoIfNeeded(
+        before: FormattingUndoSnapshot?,
+        afterRange: NSRange,
+        actionName: String
+    ) {
         guard let before,
-              let after = formattingUndoSnapshot(),
-              !before.content.isEqual(to: after.content),
+              let after = formattingUndoSnapshot(for: afterRange),
+              before.range != after.range || !before.content.isEqual(to: after.content),
               let undoManager = editorTextView.undoManager else {
             return
         }
@@ -834,14 +853,19 @@ extension EditorWindowController {
             target.restoreFormattingSnapshot(inverseSnapshot, inverseSnapshot: snapshot, actionName: actionName)
         }
         editorTextView.undoManager?.setActionName(actionName)
-        applyFormattingSnapshot(snapshot)
+        applyFormattingSnapshot(snapshot, replacingRange: inverseSnapshot.range)
     }
 
-    private func applyFormattingSnapshot(_ snapshot: FormattingUndoSnapshot) {
-        guard let storage = editorTextView.textStorage else { return }
+    private func applyFormattingSnapshot(
+        _ snapshot: FormattingUndoSnapshot,
+        replacingRange targetRange: NSRange
+    ) {
+        guard let storage = editorTextView.textStorage,
+              targetRange.location >= 0,
+              NSMaxRange(targetRange) <= storage.length else { return }
 
         suppressTextDidChange = true
-        storage.setAttributedString(snapshot.content)
+        storage.replaceCharacters(in: targetRange, with: snapshot.content)
         suppressTextDidChange = false
 
         let location = min(snapshot.selection.location, storage.length)

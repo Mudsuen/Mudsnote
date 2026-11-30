@@ -19,10 +19,7 @@ extension LibraryWindowController {
     }
 
     func targetDirectoryForNewFolder() -> URL {
-        if case .folder(let folderURL) = selectedScope {
-            return folderURL
-        }
-        return noteStore.notesDirectory
+        targetDirectoryForNewNote()
     }
 
     func noteListSnippetText(for note: NoteSearchResult) -> String {
@@ -67,8 +64,10 @@ extension LibraryWindowController {
         return "\(folder) · \(tags)"
     }
 
+    private static let autoupdatingCalendar = Calendar.autoupdatingCurrent
+
     func noteListDateText(for date: Date, now: Date = Date()) -> String {
-        let calendar = Calendar.current
+        let calendar = Self.autoupdatingCalendar
         if calendar.isDate(date, inSameDayAs: now) {
             return noteListTimeFormatter.string(from: date)
         }
@@ -140,9 +139,5 @@ extension LibraryWindowController {
 
     var canRestoreSelectedNote: Bool {
         selectedScope == .trash && canUseSelectedNote
-    }
-
-    var canShowMoreActions: Bool {
-        canUseSelectedNote || canEditCurrentDocument
     }
 }

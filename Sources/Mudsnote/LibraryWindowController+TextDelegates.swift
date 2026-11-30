@@ -92,22 +92,27 @@ extension LibraryWindowController {
     func textDidChange(_ notification: Notification) {
         if let object = notification.object as AnyObject?, object === editorTextView {
             normalizeUnifiedTitleLineFormatting()
-            let visibleText = editorTextView.string as NSString
+            let nextTitle: String
             if isEditorShowingMarkdownSource {
-                titleField.stringValue = visibleEditorMetadata().title
-            } else if visibleText.length > 0 {
-                titleField.stringValue = visibleText.substring(with: visibleText.paragraphRange(
+                nextTitle = visibleEditorMetadata().title
+            } else if let visibleText = editorTextView.textStorage?.mutableString, visibleText.length > 0 {
+                nextTitle = visibleText.substring(with: visibleText.paragraphRange(
                     for: NSRange(location: 0, length: 0)
                 )).trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
-                titleField.stringValue = ""
+                nextTitle = ""
+            }
+            if titleField.stringValue != nextTitle {
+                titleField.stringValue = nextTitle
             }
             editorMetricsRefreshTask?.cancel()
             editorMetricsRefreshTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled, let self else { return }
                 let metadata = self.visibleEditorMetadata()
-                self.titleField.stringValue = metadata.title
+                if self.titleField.stringValue != metadata.title {
+                    self.titleField.stringValue = metadata.title
+                }
                 self.updateWordCount(in: metadata.body)
                 self.layoutEditorStatusLabel()
                 self.editorMetricsRefreshTask = nil

@@ -1,5 +1,4 @@
 import SwiftUI
-import ImageIO
 import UIKit
 
 struct NotesListSearchTaskID: Hashable {
@@ -108,8 +107,15 @@ enum HomeTimelinePresentation {
         now: Date = Date(),
         calendar: Calendar = .autoupdatingCurrent
     ) -> [HomeTimelineSection] {
-        let pinnedEntries = entries.filter(\.isPinned)
-        let otherEntries = entries.filter { !$0.isPinned }
+        var pinnedEntries: [HomeTimelineEntry] = []
+        var otherEntries: [HomeTimelineEntry] = []
+        for entry in entries {
+            if entry.isPinned {
+                pinnedEntries.append(entry)
+            } else {
+                otherEntries.append(entry)
+            }
+        }
         var sections: [HomeTimelineSection] = []
         if !pinnedEntries.isEmpty {
             sections.append(
@@ -132,12 +138,9 @@ enum HomeTimelinePresentation {
             return sections
         }
 
+        var bucketContext = NoteListPresentation.DateBucketContext(now: now, calendar: calendar)
         for entry in otherEntries {
-            let bucket = NoteListPresentation.dateBucket(
-                for: entry.date(for: order.dateBasis),
-                now: now,
-                calendar: calendar
-            )
+            let bucket = bucketContext.bucket(for: entry.date(for: order.dateBasis))
             if sections.last?.id == bucket.id {
                 sections[sections.count - 1].entries.append(entry)
             } else {
@@ -527,9 +530,6 @@ struct LibraryHomeView: View {
                 if requested { presentRequestedSearchIfNeeded() }
             }
             .onChange(of: appModel.libraryRevision) { _, _ in
-                refreshHomeTimelineProjection()
-            }
-            .onChange(of: viewStyleRawValue) { _, _ in
                 refreshHomeTimelineProjection()
             }
             .onChange(of: sortOrderRawValue) { _, _ in
@@ -983,11 +983,12 @@ struct LibraryHomeView: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHidden(presentation.reveal <= 0)
 
-            directoryPanel(width: width)
-                .offset(x: presentation.drawerOffset * physicalDirection)
-                .simultaneousGesture(directoryDragGesture(width: width))
-                .allowsHitTesting(presentation.reveal > 0)
-                .accessibilityHidden(presentation.reveal <= 0)
+            if presentation.reveal > 0 {
+                directoryPanel(width: width)
+                    .offset(x: presentation.drawerOffset * physicalDirection)
+                    .simultaneousGesture(directoryDragGesture(width: width))
+                    .allowsHitTesting(true)
+            }
 
             if !isDirectoryPresented {
                 Color.clear
@@ -1651,7 +1652,8 @@ struct LibraryHomeView: View {
             }
 
             if searchSuggestion != nil {
-                if suggestedSearchResults.isEmpty {
+                let suggestions = suggestedSearchResults
+                if suggestions.isEmpty {
                     Text("No Results")
                         .foregroundStyle(.secondary)
                         .padding(18)
@@ -1659,7 +1661,7 @@ struct LibraryHomeView: View {
                         .background(MudsnoteColors.card, in: RoundedRectangle(cornerRadius: MudsnoteRadius.card))
                 } else {
                     notesCard {
-                        ForEach(suggestedSearchResults) { result in
+                        ForEach(suggestions) { result in
                             searchResultButton(result, query: "")
                         }
                     }
@@ -1859,7 +1861,7 @@ struct LibraryHomeView: View {
     }
 
     private func notesCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 0) {
+        LazyVStack(spacing: 0) {
             content()
         }
         .background(MudsnoteColors.card, in: RoundedRectangle(cornerRadius: MudsnoteRadius.card))

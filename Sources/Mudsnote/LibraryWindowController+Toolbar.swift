@@ -160,21 +160,4 @@ extension LibraryWindowController {
         applySourceVisibilityChrome(isSourceListVisibleForLibrary)
         window?.toolbar?.validateVisibleItems()
     }
-
-    func popToolbarMenu(_ menu: NSMenu, from sender: Any?) {
-        menu.autoenablesItems = false
-        if let view = (sender as? NSView) ?? (sender as? NSToolbarItem)?.view {
-            menu.popUp(
-                positioning: nil,
-                at: NSPoint(x: view.bounds.midX, y: view.bounds.minY - 4),
-                in: view
-            )
-        } else if let contentView = window?.contentView {
-            menu.popUp(
-                positioning: nil,
-                at: NSPoint(x: contentView.bounds.midX, y: contentView.bounds.maxY - 44),
-                in: contentView
-            )
-        }
-    }
 }

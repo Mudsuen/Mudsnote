@@ -106,6 +106,10 @@ extension NoteStore {
         let standardizedURL = url.standardizedFileURL
         let directoryURL = standardizedURL.deletingLastPathComponent()
         let directoryPath = directoryURL.path
+        guard directoryPath.range(of: "archive", options: .caseInsensitive) != nil
+            || directoryPath.contains("归档") else {
+            return false
+        }
         let matchingRoot = candidateRoots
             .filter { root in
                 directoryPath == root.path || directoryPath.hasPrefix(root.path + "/")
@@ -180,24 +184,49 @@ extension NoteStore {
 
     public func libraryImageDisplayWidth(for fileURL: URL) -> Double? {
         let path = fileURL.standardizedFileURL.path
-        guard let widths = defaults.dictionary(forKey: NoteStoreDefaultsKey.libraryImageDisplayWidths),
-              let width = widths[path] as? NSNumber,
-              width.doubleValue.isFinite,
-              width.doubleValue > 0 else {
+        let widths = resolvedLibraryImageDisplayWidths()
+        guard let width = widths[path], width.isFinite, width > 0 else {
             return nil
         }
-        return width.doubleValue
+        return width
     }
 
     public func setLibraryImageDisplayWidth(_ width: Double?, for fileURL: URL) {
         let path = fileURL.standardizedFileURL.path
-        var widths = defaults.dictionary(forKey: NoteStoreDefaultsKey.libraryImageDisplayWidths) ?? [:]
+        var widths = resolvedLibraryImageDisplayWidths()
         if let width, width.isFinite, width > 0 {
             widths[path] = width
         } else {
             widths.removeValue(forKey: path)
         }
+        settingsCacheLock.lock()
+        cachedLibraryImageDisplayWidths = widths
+        settingsCacheLock.unlock()
         defaults.set(widths, forKey: NoteStoreDefaultsKey.libraryImageDisplayWidths)
+    }
+
+    private func resolvedLibraryImageDisplayWidths() -> [String: Double] {
+        settingsCacheLock.lock()
+        if let cached = cachedLibraryImageDisplayWidths {
+            settingsCacheLock.unlock()
+            return cached
+        }
+        settingsCacheLock.unlock()
+
+        let raw = defaults.dictionary(forKey: NoteStoreDefaultsKey.libraryImageDisplayWidths) ?? [:]
+        var resolved: [String: Double] = [:]
+        resolved.reserveCapacity(raw.count)
+        for (key, value) in raw {
+            if let number = value as? NSNumber,
+               number.doubleValue.isFinite,
+               number.doubleValue > 0 {
+                resolved[key] = number.doubleValue
+            }
+        }
+        settingsCacheLock.lock()
+        cachedLibraryImageDisplayWidths = resolved
+        settingsCacheLock.unlock()
+        return resolved
     }
 
     public var libraryCollapsedFolderPaths: Set<String> {
@@ -354,6 +383,14 @@ extension NoteStore {
     }
 
     public var libraryPinnedNotePaths: [String] {
+        resolvedPinnedNoteSnapshot().resolvedPaths
+    }
+
+    public var libraryPinnedNotePathSet: Set<String> {
+        resolvedPinnedNoteSnapshot().resolvedPathSet
+    }
+
+    private func resolvedPinnedNoteSnapshot() -> PinnedNotePathsCacheSnapshot {
         let roots = preferredDirectories.map(\.standardizedFileURL)
         let rootPaths = roots.map(\.path)
         let rawLocalPaths = defaults.stringArray(
@@ -370,7 +407,7 @@ extension NoteStore {
            cached.rootPaths == rootPaths,
            cached.localPaths == rawLocalPaths,
            pinnedFileStamps(for: roots) == cached.fileStamps {
-            return cached.resolvedPaths
+            return cached
         }
 
         if needsMigration {
@@ -399,13 +436,14 @@ extension NoteStore {
             rootPaths: rootPaths,
             localPaths: updatedLocalPaths,
             fileStamps: stamps,
-            resolvedPaths: sorted
+            resolvedPaths: sorted,
+            resolvedPathSet: paths
         )
         settingsCacheLock.lock()
         cachedPinnedSnapshot = snapshot
         hasPerformedPinnedNoteMigration = true
         settingsCacheLock.unlock()
-        return sorted
+        return snapshot
     }
 
     private func pinnedFileStamps(for roots: [URL]) -> [String: PinnedNoteFileStamp] {
@@ -427,44 +465,81 @@ extension NoteStore {
     }
 
     public func isLibraryNotePinned(at url: URL) -> Bool {
-        libraryPinnedNotePaths.contains(url.standardizedFileURL.path)
+        libraryPinnedNotePathSet.contains(url.standardizedFileURL.path)
     }
 
     public func setLibraryNotePinned(_ isPinned: Bool, at url: URL) {
+        mutateLibraryPinnedNotePaths(
+            removing: isPinned ? [] : [url],
+            adding: isPinned ? [url] : []
+        )
+    }
+
+    private func mutateLibraryPinnedNotePaths(removing removedURLs: [URL], adding addedURLs: [URL]) {
+        guard !removedURLs.isEmpty || !addedURLs.isEmpty else { return }
         consolidateNestedSharedPinnedNotePathsIfPossible()
         defer { invalidatePinnedNotePathsCache() }
-        let standardizedURL = url.standardizedFileURL
-        let path = standardizedURL.path
-        if let root = owningPreferredDirectory(for: standardizedURL),
-           let relativePath = relativeNotePath(for: standardizedURL, in: root) {
-            do {
-                var paths = loadSharedPinnedNotePaths(in: root)
-                if isPinned {
-                    paths.insert(relativePath)
-                } else {
-                    paths.remove(relativePath)
-                }
-                try saveSharedPinnedNotePaths(paths, in: root)
-                removeLocalPinnedNotePath(path)
-                return
-            } catch {
-                // Preserve the existing local behavior if the shared library is
-                // temporarily unavailable.
+
+        var sharedUpdatesByRoot: [String: (root: URL, removals: Set<String>, additions: Set<String>, fallbackLocalRemovals: Set<String>, fallbackLocalAdditions: Set<String>)] = [:]
+        var localRemovals = Set<String>()
+        var localAdditions = Set<String>()
+
+        for url in removedURLs {
+            let standardizedURL = url.standardizedFileURL
+            let path = standardizedURL.path
+            if let root = owningPreferredDirectory(for: standardizedURL),
+               let relativePath = relativeNotePath(for: standardizedURL, in: root) {
+                var entry = sharedUpdatesByRoot[root.path] ?? (root, [], [], [], [])
+                entry.removals.insert(relativePath)
+                entry.fallbackLocalRemovals.insert(path)
+                sharedUpdatesByRoot[root.path] = entry
+            } else {
+                localRemovals.insert(path)
             }
         }
-        var localPaths = localPinnedNotePaths()
-        if isPinned {
-            localPaths.insert(path)
-        } else {
-            localPaths.remove(path)
+
+        for url in addedURLs {
+            let standardizedURL = url.standardizedFileURL
+            let path = standardizedURL.path
+            if let root = owningPreferredDirectory(for: standardizedURL),
+               let relativePath = relativeNotePath(for: standardizedURL, in: root) {
+                var entry = sharedUpdatesByRoot[root.path] ?? (root, [], [], [], [])
+                entry.additions.insert(relativePath)
+                entry.fallbackLocalAdditions.insert(path)
+                sharedUpdatesByRoot[root.path] = entry
+            } else {
+                localAdditions.insert(path)
+            }
         }
-        defaults.set(localPaths.sorted(), forKey: NoteStoreDefaultsKey.libraryPinnedNotePaths)
+
+        for entry in sharedUpdatesByRoot.values {
+            do {
+                var paths = loadSharedPinnedNotePaths(in: entry.root)
+                paths.subtract(entry.removals)
+                paths.formUnion(entry.additions)
+                try saveSharedPinnedNotePaths(paths, in: entry.root)
+                localRemovals.formUnion(entry.fallbackLocalRemovals)
+                localRemovals.formUnion(entry.fallbackLocalAdditions)
+            } catch {
+                localRemovals.formUnion(entry.fallbackLocalRemovals)
+                localAdditions.formUnion(entry.fallbackLocalAdditions)
+            }
+        }
+
+        if !localRemovals.isEmpty || !localAdditions.isEmpty {
+            var localPaths = localPinnedNotePaths()
+            let before = localPaths
+            localPaths.subtract(localRemovals)
+            localPaths.formUnion(localAdditions)
+            if localPaths != before {
+                defaults.set(localPaths.sorted(), forKey: NoteStoreDefaultsKey.libraryPinnedNotePaths)
+            }
+        }
     }
 
     func replaceLibraryPinnedNotePath(_ oldURL: URL, with newURL: URL) {
         guard isLibraryNotePinned(at: oldURL) else { return }
-        setLibraryNotePinned(false, at: oldURL)
-        setLibraryNotePinned(true, at: newURL)
+        mutateLibraryPinnedNotePaths(removing: [oldURL], adding: [newURL])
     }
 
     func replaceLibraryPinnedNotePathPrefix(_ oldDirectory: URL, with newDirectory: URL) {
@@ -473,15 +548,12 @@ extension NoteStore {
         let affectedPaths = libraryPinnedNotePaths.filter {
             $0.hasPrefix(oldPath + "/")
         }
-        for path in affectedPaths {
-            setLibraryNotePinned(false, at: URL(fileURLWithPath: path))
-            setLibraryNotePinned(
-                true,
-                at: URL(
-                    fileURLWithPath: newPath + String(path.dropFirst(oldPath.count))
-                )
-            )
+        guard !affectedPaths.isEmpty else { return }
+        let removedURLs = affectedPaths.map { URL(fileURLWithPath: $0) }
+        let addedURLs = affectedPaths.map {
+            URL(fileURLWithPath: newPath + String($0.dropFirst(oldPath.count)))
         }
+        mutateLibraryPinnedNotePaths(removing: removedURLs, adding: addedURLs)
     }
 
     public func removeLibraryPinnedNotePaths(in directory: URL) {
@@ -489,9 +561,11 @@ extension NoteStore {
         let affectedPaths = libraryPinnedNotePaths.filter {
             $0 == directoryPath || $0.hasPrefix(directoryPath + "/")
         }
-        for path in affectedPaths {
-            setLibraryNotePinned(false, at: URL(fileURLWithPath: path))
-        }
+        guard !affectedPaths.isEmpty else { return }
+        mutateLibraryPinnedNotePaths(
+            removing: affectedPaths.map { URL(fileURLWithPath: $0) },
+            adding: []
+        )
     }
 
     private func localPinnedNotePaths() -> Set<String> {
@@ -499,12 +573,6 @@ extension NoteStore {
             (defaults.stringArray(forKey: NoteStoreDefaultsKey.libraryPinnedNotePaths) ?? [])
                 .map { URL(fileURLWithPath: $0).standardizedFileURL.path }
         )
-    }
-
-    private func removeLocalPinnedNotePath(_ path: String) {
-        var paths = localPinnedNotePaths()
-        guard paths.remove(path) != nil else { return }
-        defaults.set(paths.sorted(), forKey: NoteStoreDefaultsKey.libraryPinnedNotePaths)
     }
 
     private func owningPreferredDirectory(for url: URL) -> URL? {
@@ -777,7 +845,7 @@ extension NoteStore {
 
     public func configurePreferredDirectories(_ directories: [URL], defaultDirectory: URL) {
         let normalizedDefault = defaultDirectory.standardizedFileURL
-        notesDirectory = normalizedDefault
+        defaults.set(normalizedDefault.path, forKey: NoteStoreDefaultsKey.notesDirectory)
 
         let extras = deduplicatedDirectories(directories)
             .filter { $0.standardizedFileURL.path != normalizedDefault.path }

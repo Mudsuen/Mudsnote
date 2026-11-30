@@ -97,15 +97,24 @@ extension LibraryOverviewView {
                 isEditingInline: isEditingThisNode,
                 frameOnly: isAnimatingTransition)
             if !isAnimatingTransition, let button = host.content as? OverviewActionButton {
-                button.alignment = .left; button.font = OverviewTypography.font(presentation == .outline || depth == 1 ? 16 : 14, map: presentation == .mindMap)
-                button.cell?.wraps = true; button.cell?.usesSingleLineMode = false; button.lineBreakMode = .byWordWrapping
-                let paragraph = NSMutableParagraphStyle(); paragraph.minimumLineHeight = presentation == .outline ? 25.6 : depth == 1 ? 26 : 22; paragraph.maximumLineHeight = paragraph.minimumLineHeight; paragraph.lineBreakMode = .byWordWrapping
-                button.attributedTitle = NSAttributedString(string: button.title, attributes: [.font: button.font!, .paragraphStyle: paragraph, .foregroundColor: presentation == .outline ? colors.text : colors.mapText])
-                button.setAccessibilityLabel(button.title.isEmpty ? "未命名主题" : button.title)
+                let isOutline = presentation == .outline
+                button.configureTopicTitle(
+                    fontSize: isOutline || depth == 1 ? 16 : 14,
+                    lineHeight: isOutline ? 25.6 : (depth == 1 ? 26 : 22),
+                    isMap: !isOutline,
+                    textColor: isOutline ? colors.text : colors.mapText,
+                    dark: colors.dark
+                )
             }
             if case .card(let id) = node, let card = cards[id] {
-                card.isHidden = false; card.isOutline = presentation == .outline; card.mapDepth = depth; card.colors = colors
-                card.isCompact = !expandedCardIDs.contains(id) && !(cardTransition?.visiblePreviews.contains(id) ?? false)
+                let nextOutline = presentation == .outline
+                let nextCompact = !expandedCardIDs.contains(id) && !(cardTransition?.visiblePreviews.contains(id) ?? false)
+                let appearanceChanged = card.isOutline != nextOutline || card.mapDepth != depth || card.colors.dark != colors.dark
+                card.isHidden = false
+                card.isOutline = nextOutline
+                card.mapDepth = depth
+                card.colors = colors
+                card.isCompact = nextCompact
                 let targetAlpha: CGFloat = expandedCardIDs.contains(id) ? 1 : 0
                 if let transition = cardTransition {
                     let sourceAlpha = transition.alphas[id] ?? targetAlpha
@@ -113,7 +122,10 @@ extension LibraryOverviewView {
                 } else { card.preview.alphaValue = targetAlpha }
                 card.setAccessibilityValue(expandedCardIDs.contains(id) ? (presentation == .outline ? "正文已展开" : "内容卡片") : "标题")
                 card.setAccessibilityHelp("单击展开或收起，双击标题编辑；右键查看关联与删除")
-                card.nodeActive = activeNode == node; card.needsLayout = true; card.needsDisplay = true
+                if appearanceChanged {
+                    card.needsLayout = true
+                    card.needsDisplay = true
+                }
                 host.bullet.setAccessibilityLabel("编辑笔记 " + card.heading.stringValue)
                 host.bullet.toolTip = "编辑笔记"
             } else {
@@ -122,7 +134,8 @@ extension LibraryOverviewView {
                 host.bullet.toolTip = "进入「\(topicName)」"
             }
         }
-        canvas.lines = []; canvas.isOutline = presentation == .outline
+        var nextLines: [([NSPoint], Bool)] = []
+        canvas.isOutline = presentation == .outline
         canvas.strokeColor = presentation == .outline ? colors.guide : colors.mapLine
         if presentation == .mindMap {
             func connectionY(_ node: OverviewNodeID, _ frame: CGRect) -> CGFloat {
@@ -141,7 +154,7 @@ extension LibraryOverviewView {
                 let start = NSPoint(x: side > 0 ? a.maxX : a.minX, y: startY)
                 let end = NSPoint(x: side > 0 ? b.minX : b.maxX, y: endY)
                 let bend = (start.x + end.x) / 2
-                canvas.lines.append(([start, NSPoint(x: bend, y: start.y), NSPoint(x: bend, y: end.y), end], true))
+                nextLines.append(([start, NSPoint(x: bend, y: start.y), NSPoint(x: bend, y: end.y), end], true))
             }
         } else {
             // One bottom-up pass replaces a descendant walk for every row.
@@ -155,7 +168,7 @@ extension LibraryOverviewView {
                 let bottom = subtreeBottoms[node] ?? rect.maxY
                 if bottom > rect.maxY {
                     let x = rect.minX + OverviewTopicHost.outlineGuideCenterX
-                    canvas.lines.append(([NSPoint(x: x, y: rect.maxY), NSPoint(x: x, y: bottom)], true))
+                    nextLines.append(([NSPoint(x: x, y: rect.maxY), NSPoint(x: x, y: bottom)], true))
                 }
             }
         }
@@ -163,10 +176,11 @@ extension LibraryOverviewView {
             for edge in state.connections where edge.from == id || edge.to == id {
                 guard let a = next.frames[.card(edge.from)], let b = next.frames[.card(edge.to)] else { continue }
                 let gutter = next.contentBounds.maxX + 24
-                canvas.lines.append(([NSPoint(x: a.maxX, y: a.midY), NSPoint(x: gutter, y: a.midY),
-                                      NSPoint(x: gutter, y: b.midY), NSPoint(x: b.maxX, y: b.midY)], false))
+                nextLines.append(([NSPoint(x: a.maxX, y: a.midY), NSPoint(x: gutter, y: a.midY),
+                                   NSPoint(x: gutter, y: b.midY), NSPoint(x: b.maxX, y: b.midY)], false))
             }
         }
+        canvas.lines = nextLines
         canvas.setFrameSize(next.size); canvas.needsDisplay = true
         if let preserveOrigin {
             let wasUpdating = updatingViewport; updatingViewport = true

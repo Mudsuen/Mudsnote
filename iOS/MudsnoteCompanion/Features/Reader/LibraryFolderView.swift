@@ -1,5 +1,4 @@
 import SwiftUI
-import ImageIO
 import UIKit
 
 enum LibraryFileScope {
@@ -110,6 +109,26 @@ struct LibraryFolderView: View {
         appModel.isSearching || appModel.completedSearchQuery != normalizedSearchQuery
     }
 
+    private func buildFolderSnapshot() -> (
+        folder: LibraryFolderNode,
+        direct: [RecentMarkdownFile],
+        pinned: [RecentMarkdownFile],
+        sections: [NoteDateSection]
+    ) {
+        let folder = currentFolder
+        let direct = directFiles
+        let order = sortOrder
+        let dir = sortDirection
+        let pinned = NoteListPresentation.sorted(direct.filter(\.isPinned), by: order, direction: dir)
+        let sections = NoteListPresentation.sections(
+            for: direct.filter { !$0.isPinned },
+            sortedBy: order,
+            direction: dir,
+            groupByDate: groupByDate
+        )
+        return (folder, direct, pinned, sections)
+    }
+
     var body: some View {
         Group {
             if !normalizedSearchQuery.isEmpty {
@@ -122,15 +141,21 @@ struct LibraryFolderView: View {
                     appModel.openSearchResult(result)
                 }
             } else {
+                let snapshot = buildFolderSnapshot()
                 VStack(alignment: .leading, spacing: 0) {
-                    NotesListCountLabel(count: directFiles.count)
+                    NotesListCountLabel(count: snapshot.direct.count)
 
                     if viewStyle == .gallery {
-                        folderGallery
+                        folderGallery(
+                            folder: snapshot.folder,
+                            direct: snapshot.direct,
+                            pinned: snapshot.pinned,
+                            sections: snapshot.sections
+                        )
                     } else {
                         List {
                             if !isSelecting {
-                                ForEach(currentFolder.children) { child in
+                                ForEach(snapshot.folder.children) { child in
                                     NavigationLink {
                                         LibraryFolderView(folder: child)
                                     } label: {
@@ -146,16 +171,16 @@ struct LibraryFolderView: View {
                                 }
                             }
 
-                            if !pinnedFiles.isEmpty {
+                            if !snapshot.pinned.isEmpty {
                                 Section {
-                                    ForEach(pinnedFiles) { file in
+                                    ForEach(snapshot.pinned) { file in
                                         noteRow(file)
                                     }
                                 } header: {
                                     NotesListSectionHeader(title: String(localized: "Pinned"))
                                 }
                             }
-                            ForEach(otherSections) { section in
+                            ForEach(snapshot.sections) { section in
                                 Section {
                                     ForEach(section.files) { file in
                                         noteRow(file)
@@ -163,13 +188,13 @@ struct LibraryFolderView: View {
                                 } header: {
                                     if let title = section.title {
                                         NotesListSectionHeader(title: title)
-                                    } else if !pinnedFiles.isEmpty {
+                                    } else if !snapshot.pinned.isEmpty {
                                         NotesListSectionHeader(title: String(localized: "Notes"))
                                     }
                                 }
                             }
 
-                            if currentFolder.children.isEmpty, directFiles.isEmpty {
+                            if snapshot.folder.children.isEmpty, snapshot.direct.isEmpty {
                                 ContentUnavailableView("No Notes", systemImage: "folder")
                                     .listRowBackground(Color.clear)
                             }
@@ -397,12 +422,18 @@ struct LibraryFolderView: View {
         }
     }
 
-    private var folderGallery: some View {
-        ScrollView {
+    private func folderGallery(
+        folder: LibraryFolderNode,
+        direct: [RecentMarkdownFile],
+        pinned: [RecentMarkdownFile],
+        sections: [NoteDateSection]
+    ) -> some View {
+        let imagesByPath = appModel.imageAttachmentsByPath
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
-                if !isSelecting, !currentFolder.children.isEmpty {
+                if !isSelecting, !folder.children.isEmpty {
                     VStack(spacing: 0) {
-                        ForEach(currentFolder.children) { child in
+                        ForEach(folder.children) { child in
                             NavigationLink {
                                 LibraryFolderView(folder: child)
                             } label: {
@@ -427,28 +458,30 @@ struct LibraryFolderView: View {
                     }
                 }
 
-                if !pinnedFiles.isEmpty {
+                if !pinned.isEmpty {
                     NoteGallerySection(
                         title: String(localized: "Pinned"),
-                        files: pinnedFiles,
+                        files: pinned,
                         dateBasis: sortOrder.dateBasis,
+                        galleryImagesByPath: imagesByPath,
                         isSelecting: isSelecting,
                         selectedPaths: selectedPaths,
                         toggleSelection: toggleSelection
                     )
                 }
-                ForEach(otherSections) { section in
+                ForEach(sections) { section in
                     NoteGallerySection(
-                        title: section.title ?? (!pinnedFiles.isEmpty ? String(localized: "Notes") : nil),
+                        title: section.title ?? (!pinned.isEmpty ? String(localized: "Notes") : nil),
                         files: section.files,
                         dateBasis: sortOrder.dateBasis,
+                        galleryImagesByPath: imagesByPath,
                         isSelecting: isSelecting,
                         selectedPaths: selectedPaths,
                         toggleSelection: toggleSelection
                     )
                 }
 
-                if currentFolder.children.isEmpty, directFiles.isEmpty {
+                if folder.children.isEmpty, direct.isEmpty {
                     ContentUnavailableView("No Notes", systemImage: "folder")
                         .frame(maxWidth: .infinity)
                         .padding(.top, 60)
@@ -838,6 +871,7 @@ struct NoteGallerySection: View {
     var title: String?
     var files: [RecentMarkdownFile]
     var dateBasis: NoteDateBasis
+    var galleryImagesByPath: [String: LibraryAttachment] = [:]
     var isSelecting: Bool
     var selectedPaths: Set<String>
     var toggleSelection: (RecentMarkdownFile) -> Void
@@ -851,10 +885,12 @@ struct NoteGallerySection: View {
         Section {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
                 ForEach(files) { file in
+                    let galleryImage = file.galleryImagePath.flatMap { galleryImagesByPath[$0] }
                     if isSelecting {
                         SelectableNoteGalleryCard(
                             file: file,
                             dateBasis: dateBasis,
+                            galleryImage: galleryImage,
                             isSelected: selectedPaths.contains(file.relativePath)
                         ) {
                             toggleSelection(file)
@@ -892,10 +928,17 @@ struct HomeTimelineCardSection: View {
     var body: some View {
         Section {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                let imagesByPath = appModel.imageAttachmentsByPath
                 ForEach(section.entries) { entry in
+                    let galleryImage: LibraryAttachment? = {
+                        guard case .file(let file) = entry,
+                              let path = file.galleryImagePath else { return nil }
+                        return imagesByPath[path]
+                    }()
                     HomeTimelineGalleryEntryButton(
                         entry: entry,
                         dateBasis: dateBasis,
+                        galleryImage: galleryImage,
                         isSelecting: isSelecting,
                         isSelected: selectedIDs.contains(entry.id),
                         toggleSelection: { toggleSelection(entry) }
@@ -975,6 +1018,7 @@ struct HomeTimelineListSection: View {
 struct HomeTimelineGalleryEntryButton: View {
     var entry: HomeTimelineEntry
     var dateBasis: NoteDateBasis = .modified
+    var galleryImage: LibraryAttachment? = nil
     var isSelecting: Bool
     var isSelected: Bool
     var toggleSelection: () -> Void
@@ -1003,7 +1047,7 @@ struct HomeTimelineGalleryEntryButton: View {
     private var galleryContent: some View {
         switch entry {
         case .file(let file):
-            NoteGalleryCard(file: file, dateBasis: dateBasis)
+            NoteGalleryCard(file: file, dateBasis: dateBasis, galleryImage: galleryImage)
         case .memo(let memo):
             HomeMemoCard(memo: memo)
         }
@@ -1241,7 +1285,11 @@ struct NoteGalleryFileButton: View {
         Button {
             appModel.openFile(file)
         } label: {
-            NoteGalleryCard(file: file, dateBasis: dateBasis)
+            NoteGalleryCard(
+                file: file,
+                dateBasis: dateBasis,
+                galleryImage: file.galleryImagePath.flatMap { appModel.imageAttachmentsByPath[$0] }
+            )
                 .contentShape(Rectangle())
         }
         .contentShape(Rectangle())
@@ -1254,12 +1302,13 @@ struct NoteGalleryFileButton: View {
 struct SelectableNoteGalleryCard: View {
     var file: RecentMarkdownFile
     var dateBasis: NoteDateBasis
+    var galleryImage: LibraryAttachment? = nil
     var isSelected: Bool
     var toggle: () -> Void
 
     var body: some View {
         Button(action: toggle) {
-            NoteGalleryCard(file: file, dateBasis: dateBasis)
+            NoteGalleryCard(file: file, dateBasis: dateBasis, galleryImage: galleryImage)
                 .overlay(alignment: .topTrailing) {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
@@ -1275,9 +1324,9 @@ struct SelectableNoteGalleryCard: View {
 }
 
 struct NoteGalleryCard: View {
-    @EnvironmentObject private var appModel: AppModel
     var file: RecentMarkdownFile
     var dateBasis: NoteDateBasis
+    var galleryImage: LibraryAttachment? = nil
 
     private var displayedDate: Date { dateBasis.date(for: file) }
 
@@ -1291,13 +1340,6 @@ struct NoteGalleryCard: View {
     private var folderName: String {
         let parent = (file.relativePath as NSString).deletingLastPathComponent
         return parent.isEmpty ? String(localized: "Mudsnote") : (parent as NSString).lastPathComponent
-    }
-
-    private var galleryImage: LibraryAttachment? {
-        guard let path = file.galleryImagePath else { return nil }
-        return appModel.attachments.first {
-            $0.relativePath == path && $0.kind == .image
-        }
     }
 
     var body: some View {

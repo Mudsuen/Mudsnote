@@ -239,7 +239,7 @@ public struct CodexAIProvider: Sendable {
         let process = Process()
         let sandboxExecutableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
         guard fileManager.isExecutableFile(atPath: sandboxExecutableURL.path) else {
-            throw AIError.localProviderUnavailable("系统知识草案隔离器不可用。")
+            throw AIError.localProviderUnavailable("本地 AI 沙盒不可用。")
         }
         process.executableURL = sandboxExecutableURL
         process.arguments = [

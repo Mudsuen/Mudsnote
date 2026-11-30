@@ -99,6 +99,10 @@ enum MarkdownTagSyntax {
         )
     }
 
+    private static let inlineDraftRegex = try! NSRegularExpression(
+        pattern: #"(?:^|\s)(#((?:[\p{L}\p{N}_][\p{L}\p{N}_-]*(?:/[\p{L}\p{N}_][\p{L}\p{N}_-]*)*/?)?))$"#
+    )
+
     static func inlineDraft(in text: String, selection: NSRange) -> MarkdownInlineTagDraft? {
         guard selection.length == 0 else { return nil }
         let source = text as NSString
@@ -111,21 +115,19 @@ enum MarkdownTagSyntax {
             length: max(caret - paragraphRange.location, 0)
         )
         let prefix = source.substring(with: prefixRange)
-        guard let match = prefix.range(
-            of: #"(^|\s)#((?:[\p{L}\p{N}_][\p{L}\p{N}_-]*(?:/[\p{L}\p{N}_][\p{L}\p{N}_-]*)*/?)?)$"#,
-            options: .regularExpression
-        ) else { return nil }
-        let matched = String(prefix[match])
-        guard let markerIndex = matched.firstIndex(of: "#") else { return nil }
-        let token = String(matched[markerIndex...])
-        let matchRange = NSRange(match, in: prefix)
+        guard prefix.utf8.contains(35),
+              let match = inlineDraftRegex.firstMatch(
+                in: prefix,
+                range: NSRange(location: 0, length: (prefix as NSString).length)
+              ),
+              match.numberOfRanges >= 3 else { return nil }
+        let tokenRange = match.range(at: 1)
+        let queryRange = match.range(at: 2)
         return MarkdownInlineTagDraft(
-            query: String(token.dropFirst()),
+            query: (prefix as NSString).substring(with: queryRange),
             replacementRange: NSRange(
-                location: prefixRange.location
-                    + matchRange.location
-                    + matched[..<markerIndex].utf16.count,
-                length: token.utf16.count
+                location: prefixRange.location + tokenRange.location,
+                length: tokenRange.length
             )
         )
     }
@@ -253,10 +255,6 @@ enum MarkdownTagSyntax {
         with tags: [String]
     ) -> String {
         MarkdownTagContract.replacingFrontMatterTags(in: markdown, with: tags, strict: true)
-    }
-
-    private static func tagLines(_ tags: [String]) -> [String] {
-        MarkdownTagContract.yamlTagLines(for: tags, strict: true)
     }
 
     private static func rewritingMemoTagMarkers(

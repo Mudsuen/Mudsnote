@@ -52,7 +52,11 @@ struct ReaderAsyncImageView<Placeholder: View>: View {
 
     private var cacheKey: String? {
         guard let url else { return nil }
-        return "\(url.standardizedFileURL.path)#\(Int(maxPixelSize))"
+        let standardized = url.standardizedFileURL
+        let values = try? standardized.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let mtime = values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
+        let size = values?.fileSize ?? 0
+        return "\(standardized.path)#\(Int(maxPixelSize))#\(mtime)#\(size)"
     }
 
     var body: some View {

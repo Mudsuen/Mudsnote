@@ -70,7 +70,13 @@ extension NoteStore {
         }
 
         let relocationTargets = try relocationScanTargets(source: source, destination: destination, isDirectory: isDirectory)
-        let pathIndex = RelocationPathIndex(paths: relocationTargets.knownPaths)
+        var cachedPathIndex: RelocationPathIndex?
+        func resolvePathIndex() -> RelocationPathIndex {
+            if let cachedPathIndex { return cachedPathIndex }
+            let built = RelocationPathIndex(paths: relocationTargets.knownPaths)
+            cachedPathIndex = built
+            return built
+        }
         func movedURL(_ url: URL) -> URL {
             if url == source { return destination }
             if isDirectory, url.path.hasPrefix(source.path + "/") {
@@ -85,7 +91,7 @@ extension NoteStore {
         if !isDirectory, let contents = sourceContents {
             relocatedSource = rewritingRelocatedNoteLinks(
                 contents, source: source, destination: destination,
-                pathIndex: pathIndex, copiedAttachmentPaths: copiedAttachmentPaths, movedURL: movedURL
+                pathIndex: resolvePathIndex, copiedAttachmentPaths: copiedAttachmentPaths, movedURL: movedURL
             )
         }
         for url in relocationTargets.urlsToInspect {
@@ -93,7 +99,7 @@ extension NoteStore {
             guard let original = try? String(contentsOf: url, encoding: .utf8) else { continue }
             let replacement = rewritingRelocatedNoteLinks(
                 original, source: url, destination: movedURL(url),
-                pathIndex: pathIndex, movedURL: movedURL
+                pathIndex: resolvePathIndex, movedURL: movedURL
             )
             if original != replacement {
                 writes.append(RelocatedNoteLinkWrite(url: url, original: original, replacement: replacement))
@@ -209,12 +215,15 @@ extension NoteStore {
         _ contents: String,
         source: URL,
         destination: URL,
-        pathIndex: RelocationPathIndex,
+        pathIndex: () -> RelocationPathIndex,
         copiedAttachmentPaths: Set<String> = [],
         movedURL: (URL) -> URL
     ) -> String {
+        guard contents.utf8.contains(91) else { return contents }
+        let references = MarkdownNoteReferenceParser.references(in: contents)
+        guard !references.isEmpty else { return contents }
         let result = NSMutableString(string: contents)
-        for reference in MarkdownNoteReferenceParser.references(in: contents).reversed() {
+        for reference in references.reversed() {
             let raw = reference.destination
             let separator = raw.firstIndex(where: { $0 == "#" || $0 == "?" }) ?? raw.endIndex
             let rawPath = String(raw[..<separator])
@@ -226,7 +235,7 @@ extension NoteStore {
             case .markdown:
                 target = MarkdownLocalLinkResolver.fileURL(for: rawPath, relativeTo: source)
             case .wiki:
-                target = relocatedWikiTarget(decoded, source: source, pathIndex: pathIndex)
+                target = relocatedWikiTarget(decoded, source: source, pathIndex: pathIndex())
             }
             guard let target else { continue }
             // Only destinations actually copied by the attachment pass are already relative
@@ -247,9 +256,9 @@ extension NoteStore {
             if rawPath.hasPrefix("file:") {
                 replacementPath = relocatedTarget.absoluteString
             } else if rawPath.hasPrefix("/") || rawPath.hasPrefix("~/") {
-                replacementPath = encodedNoteLinkPath(relocatedTarget.path)
+                replacementPath = markdownEncodedPath(relocatedTarget.path)
             } else {
-                replacementPath = encodedNoteLinkPath(relativeNoteLinkPath(
+                replacementPath = markdownEncodedPath(relativeNoteLinkPath(
                     from: destination.deletingLastPathComponent(), to: relocatedTarget
                 ))
             }
@@ -283,20 +292,6 @@ extension NoteStore {
         let basenameMatches = pathIndex.pathsByBasename[basename] ?? []
         guard basenameMatches.count == 1, let match = basenameMatches.first else { return nil }
         return URL(fileURLWithPath: match)
-    }
-
-    private func relativeNoteLinkPath(from directory: URL, to target: URL) -> String {
-        let base = directory.standardizedFileURL.pathComponents
-        let target = target.standardizedFileURL.pathComponents
-        var common = 0
-        while common < min(base.count, target.count), base[common] == target[common] { common += 1 }
-        return (Array(repeating: "..", count: base.count - common) + target.dropFirst(common)).joined(separator: "/")
-    }
-
-    private func encodedNoteLinkPath(_ path: String) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~/")
-        return path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path
     }
 
     private func replaceNoteLinks(at url: URL, expecting original: String, with replacement: String) throws {

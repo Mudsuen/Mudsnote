@@ -40,7 +40,6 @@ final class LibraryWindowController: NSWindowController,
     var overviewHost: OverviewContentHost?
     var regularEditorView: NSView?
     var isShowingOverview = false
-    var overviewNeedsRefresh = false
     var presentationCachePersistWorkItem: DispatchWorkItem?
 
 
@@ -283,10 +282,6 @@ final class LibraryWindowController: NSWindowController,
     var selectedScope: LibraryScope = .all
 
     var sidebarPresentation: LibrarySidebarPresentation = .tree
-
-    var lastTreeScope: LibraryScope = .all
-
-    var lastListScope: LibraryScope = .all
 
     var selectedTreeNoteURL: URL?
 

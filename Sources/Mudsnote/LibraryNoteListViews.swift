@@ -191,6 +191,7 @@ final class LibraryNoteRowView: NSTableRowView {
 
     var isGroupRow = false {
         didSet {
+            guard oldValue != isGroupRow else { return }
             if isGroupRow {
                 setPointerHovered(false)
             }
@@ -199,12 +200,15 @@ final class LibraryNoteRowView: NSTableRowView {
     }
 
     override func updateTrackingAreas() {
-        if let hoverTrackingArea {
-            removeTrackingArea(hoverTrackingArea)
-            self.hoverTrackingArea = nil
-        }
         super.updateTrackingAreas()
-        guard !isGroupRow else { return }
+        if isGroupRow {
+            if let hoverTrackingArea {
+                removeTrackingArea(hoverTrackingArea)
+                self.hoverTrackingArea = nil
+            }
+            return
+        }
+        guard hoverTrackingArea == nil else { return }
 
         let trackingArea = NSTrackingArea(
             rect: .zero,

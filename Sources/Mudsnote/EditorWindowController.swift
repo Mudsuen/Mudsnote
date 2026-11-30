@@ -111,8 +111,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Window
     var fileURL: URL?
     var sourceContentsAtLoad: String?
     var selectedDirectoryURL: URL
-    var observers: [NSObjectProtocol] = []
-    var autosaveTimer: Timer?
+    nonisolated(unsafe) var observers: [NSObjectProtocol] = []
+    nonisolated(unsafe) var autosaveTimer: Timer?
+    nonisolated(unsafe) var windowFrameSaveWorkItem: DispatchWorkItem?
+    nonisolated(unsafe) var wordCountWorkItem: DispatchWorkItem?
     var isDirty = false
     var draftContentRevision = 0
     var draftPersistenceGeneration = 0
@@ -286,9 +288,27 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Window
 
     var isWindowClosed: Bool { didCloseWindow }
 
+    deinit {
+        windowFrameSaveWorkItem?.cancel()
+        wordCountWorkItem?.cancel()
+        autosaveTimer?.invalidate()
+        observers.forEach(NotificationCenter.default.removeObserver)
+    }
+
     func rememberCurrentWindowFrame() {
+        windowFrameSaveWorkItem?.cancel()
+        windowFrameSaveWorkItem = nil
         guard let frame = window?.frame else { return }
         remembersWindowFrame?(frame)
+    }
+
+    private func scheduleWindowFrameSave() {
+        windowFrameSaveWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.rememberCurrentWindowFrame()
+        }
+        windowFrameSaveWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: workItem)
     }
 
     func hideWindowForToggle() {
@@ -368,8 +388,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Window
         rememberCurrentWindowFrame()
     }
 
-    func windowDidMove(_ notification: Notification) { rememberCurrentWindowFrame() }
-    func windowDidResize(_ notification: Notification) { rememberCurrentWindowFrame() }
+    func windowDidMove(_ notification: Notification) { scheduleWindowFrameSave() }
+    func windowDidResize(_ notification: Notification) { scheduleWindowFrameSave() }
 
     // MARK: - MarkdownTextViewCommands
 

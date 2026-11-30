@@ -12,7 +12,7 @@ extension LibraryWindowController {
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedURL.isEmpty else { return }
         let linkLabel = trimmedLabel.isEmpty ? trimmedURL : trimmedLabel
-        replaceSelectionWithRenderedMarkdown("[\(escapedMarkdownLabel(linkLabel))](\(escapedMarkdownURL(trimmedURL)))")
+        replaceSelectionWithRenderedMarkdown("[\(MarkdownAttachmentStorage.escapedMarkdownLabel(linkLabel))](\(MarkdownAttachmentStorage.escapedMarkdownURL(trimmedURL)))")
     }
 
     @discardableResult
@@ -58,21 +58,22 @@ extension LibraryWindowController {
 
     func selectedTextForLinkDefault() -> String {
         let selection = editorTextView.selectedRange()
-        guard selection.length > 0, NSMaxRange(selection) <= (editorTextView.string as NSString).length else {
+        let nsString = editorTextView.textStorage?.mutableString ?? (editorTextView.string as NSString)
+        guard selection.length > 0, NSMaxRange(selection) <= nsString.length else {
             return ""
         }
-        return (editorTextView.string as NSString).substring(with: selection)
+        return nsString.substring(with: selection)
     }
 
     func insertMarkdownBlockForLibrary(_ markdown: String, renderingBaseURL: URL? = nil) {
         guard selectedScope != .trash else { return }
         focusEditorForLibraryAction()
         let selection = editorTextView.selectedRange()
-        let nsString = editorTextView.string as NSString
+        let nsString = editorTextView.textStorage?.mutableString ?? (editorTextView.string as NSString)
         var block = markdown
 
         if selection.location > 0,
-           nsString.substring(with: NSRange(location: selection.location - 1, length: 1)) != "\n" {
+           nsString.character(at: selection.location - 1) != 10 {
             block = "\n" + block
         }
         if NSMaxRange(selection) < nsString.length,
@@ -109,18 +110,6 @@ extension LibraryWindowController {
         return targetDirectoryForNewNote()
     }
 
-    func escapedMarkdownLabel(_ label: String) -> String {
-        label
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "]", with: "\\]")
-    }
-
-    func escapedMarkdownURL(_ url: String) -> String {
-        url
-            .replacingOccurrences(of: " ", with: "%20")
-            .replacingOccurrences(of: ")", with: "%29")
-    }
-
     func markdownTextViewInsertNewline(_ textView: MarkdownTextView) {
         if commitSelectedMetadataTagIfNeeded(insertingTrailingText: "") { return }
         guard handleStructuredNewline() else {
@@ -140,7 +129,7 @@ extension LibraryWindowController {
     ) -> Bool {
         let selection = editorTextView.selectedRange()
         guard !editorTextView.hasMarkedText(), selection.length == 0 else { return false }
-        let source = editorTextView.string as NSString
+        let source = editorTextView.textStorage?.mutableString ?? (editorTextView.string as NSString)
         let caret = min(selection.location, source.length)
         let paragraph = source.paragraphRange(
             for: NSRange(location: caret, length: 0)
@@ -149,6 +138,7 @@ extension LibraryWindowController {
             location: paragraph.location,
             length: max(0, caret - paragraph.location)
         ))
+        guard prefix.utf8.contains(35) else { return false }
         guard let match = prefix.range(
             of: #"(^|\s)#([^\s#]+)$"#,
             options: .regularExpression
@@ -587,13 +577,11 @@ extension LibraryWindowController {
         let noteStore = self.noteStore
         let sourceURL = selectedURL
             ?? targetDirectoryForNewNote().appendingPathComponent("Untitled.md")
-        let currentBody = normalizedEditorMarkdownBody()
         editorNoteSuggestionTask = Task { [weak self] in
             let suggestions = await Task.detached(priority: .userInitiated) {
                 noteStore.noteMentionSuggestions(
                     query: query,
-                    sourceURL: sourceURL,
-                    currentBody: currentBody
+                    sourceURL: sourceURL
                 )
             }.value
             guard !Task.isCancelled,

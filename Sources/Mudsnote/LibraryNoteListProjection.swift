@@ -255,7 +255,8 @@ enum LibraryNoteListProjection {
         calendar: Calendar = .current
     ) -> [LibraryNoteListRow] {
         let preparedNotes = notes.map(PreparedNote.init)
-        let orderedNotes = preservesInputOrder
+        let usesDateBucketedTitleSort = !preservesInputOrder && groupsByDate && sortOrder == .title
+        let orderedNotes = (preservesInputOrder || usesDateBucketedTitleSort)
             ? preparedNotes
             : sorted(preparedNotes, by: sortOrder)
         let canShowPinnedGroup = !preservesInputOrder && includesPinnedGroup
@@ -274,6 +275,10 @@ enum LibraryNoteListProjection {
                 unpinnedNotes.append(note)
             }
         }
+        if usesDateBucketedTitleSort {
+            if floatingNotes.count > 1 { floatingNotes = sorted(floatingNotes, by: .title) }
+            if pinnedNotes.count > 1 { pinnedNotes = sorted(pinnedNotes, by: .title) }
+        }
 
         var rows: [LibraryNoteListRow] = []
         rows.reserveCapacity(notes.count + 6)
@@ -291,34 +296,31 @@ enum LibraryNoteListProjection {
             return rows
         }
 
-        let notesForGrouping: [PreparedNote]
-        if !preservesInputOrder, sortOrder == .title {
-            notesForGrouping = unpinnedNotes.sorted { lhs, rhs in
-                if lhs.note.modifiedAt != rhs.note.modifiedAt {
-                    return lhs.note.modifiedAt > rhs.note.modifiedAt
-                }
-                return lhs.standardizedPath < rhs.standardizedPath
-            }
-        } else {
-            notesForGrouping = unpinnedNotes
-        }
-
         var groupOrder: [String] = []
         var groupedNotes: [String: [PreparedNote]] = [:]
+        var groupNewestDate: [String: Date] = [:]
         let dateGrouping = DateGrouping(now: now, calendar: calendar)
-        for note in notesForGrouping {
+        for note in unpinnedNotes {
             let groupDate = sortOrder == .dateCreated ? note.note.createdAt : note.note.modifiedAt
             let group = dateGrouping.title(for: groupDate)
             if groupedNotes[group] == nil {
                 groupOrder.append(group)
+                groupNewestDate[group] = note.note.modifiedAt
+            } else if let existing = groupNewestDate[group], note.note.modifiedAt > existing {
+                groupNewestDate[group] = note.note.modifiedAt
             }
             groupedNotes[group, default: []].append(note)
+        }
+        if usesDateBucketedTitleSort, groupOrder.count > 1 {
+            groupOrder.sort {
+                (groupNewestDate[$0] ?? .distantPast) > (groupNewestDate[$1] ?? .distantPast)
+            }
         }
 
         for group in groupOrder {
             rows.append(.group(title: group))
             var notesInGroup = groupedNotes[group] ?? []
-            if !preservesInputOrder, sortOrder == .title {
+            if usesDateBucketedTitleSort, notesInGroup.count > 1 {
                 notesInGroup = sorted(notesInGroup, by: sortOrder)
             }
             rows.append(contentsOf: notesInGroup.map { .note($0.note) })

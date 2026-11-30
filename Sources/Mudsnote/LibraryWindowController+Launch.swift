@@ -271,15 +271,8 @@ extension LibraryWindowController {
         let snapshotLimit = Self.sourceCountSnapshotLimit
         let preferredDirectories = noteStore.preferredDirectories
         let sourceFolderPaths = currentSourceFolderPaths()
-        let externalDocumentPaths = Set(externallyOpenedDocumentsByPath.keys)
         Task.detached(priority: .utility) { [weak self] in
             let inboxDirectory = noteStore.preferredInboxDirectory
-            let recentCount = Self.recentFilesVisibleInLibrary(
-                noteStore: noteStore,
-                preferredDirectories: preferredDirectories,
-                externalDocumentPaths: externalDocumentPaths,
-                limit: 80
-            ).count
             if let cachedNotes = noteStore.cachedNotes(
                 limit: snapshotLimit,
                 roots: preferredDirectories
@@ -300,8 +293,7 @@ extension LibraryWindowController {
                         using: mergedCachedNotes,
                         countIndex: self.currentSourceFolderPaths() == sourceFolderPaths
                             ? cachedCountIndex
-                            : nil,
-                        recentCount: recentCount
+                            : nil
                     )
                 }
             }
@@ -334,8 +326,7 @@ extension LibraryWindowController {
                     self.sourceCountSnapshot = mergedAllNotes
                     self.refreshSourceCounts(
                         using: mergedAllNotes,
-                        countIndex: reusableCountIndex,
-                        recentCount: recentCount
+                        countIndex: reusableCountIndex
                     )
                     self.updateNoteListHeader(query: currentQuery)
                     return
@@ -345,8 +336,7 @@ extension LibraryWindowController {
                     selecting: self.selectedURL,
                     loadFirstIfNeeded: shouldLoadFirstAfterSnapshot,
                     allNotesSnapshot: mergedAllNotes,
-                    sourceCountIndex: reusableCountIndex,
-                    sourceRecentCount: recentCount
+                    sourceCountIndex: reusableCountIndex
                 )
             }
         }
@@ -408,6 +398,8 @@ extension LibraryWindowController {
         fileSystemMonitor?.stop()
         fileSystemMonitor = nil
         internallyMutatedPaths.removeAll()
+        internallyMutatedDirectoryPaths.removeAll()
+        deferredFileSystemChangesDuringAutosave.removeAll()
         overviewView?.cancelPendingWork()
         editorTextView.dismissSelectionFormattingPanel()
         editorTextView.undoManager?.removeAllActions()

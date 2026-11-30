@@ -128,7 +128,6 @@ extension LibraryWindowController {
     func showTreeNoteInListMenuItemPressed(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
         selectedScope = .folder(url.deletingLastPathComponent())
-        lastListScope = selectedScope
         setSidebarPresentation(.list, animated: true)
         reloadNotesForNavigation(selecting: url, loadFirstIfNeeded: false)
     }
@@ -254,7 +253,6 @@ extension LibraryWindowController {
     func showFolderInListMenuItemPressed(_ sender: NSMenuItem) {
         guard let folderURL = sender.representedObject as? URL else { return }
         selectedScope = .folder(folderURL.standardizedFileURL)
-        lastListScope = .folder(folderURL.standardizedFileURL)
         setSidebarPresentation(.list, animated: true)
         reloadNotesForNavigation(selecting: selectedURL, loadFirstIfNeeded: false)
     }
@@ -290,10 +288,6 @@ extension LibraryWindowController {
             menu.addItem(item)
         }
         return menu
-    }
-
-    func makeMoveFolderMenuForLibrary(at folderURL: URL) -> NSMenu {
-        makeMoveFolderMenu(for: folderURL.standardizedFileURL)
     }
 
     func makeMoveFolderMenu(for sourceFolder: URL) -> NSMenu {
@@ -400,7 +394,8 @@ extension LibraryWindowController {
 
     func addPinNoteItem(to menu: NSMenu, selectionCount: Int) {
         let urls = selectedMarkdownFileURLsForLibrary()
-        let allPinned = !urls.isEmpty && urls.allSatisfy { noteStore.isLibraryNotePinned(at: $0) }
+        let pinnedPaths = noteStore.libraryPinnedNotePathSet
+        let allPinned = !urls.isEmpty && urls.allSatisfy { pinnedPaths.contains($0.standardizedFileURL.path) }
         let title = allPinned
             ? noteActionTitle(single: "取消置顶", multiple: "取消置顶 %d 条笔记", count: selectionCount)
             : noteActionTitle(single: "置顶笔记", multiple: "置顶 %d 条笔记", count: selectionCount)
@@ -908,16 +903,23 @@ extension LibraryWindowController {
             return false
         }
 
-        guard let string = editorTextView.textStorage?.mutableString else {
+        guard let storage = editorTextView.textStorage, storage.length > 0 else {
             return false
         }
-        let richLocation = richMarkdownTableLocation(atCharacterIndex: characterIndex)
-        let plainLocation = markdownTableLocation(atCharacterIndex: characterIndex, in: string)
-        guard richLocation != nil || plainLocation != nil else {
+        let string = storage.mutableString
+        let probe = max(0, min(characterIndex, storage.length - 1))
+        let columnCount: Int
+        let isDataRow: Bool
+        if storage.attribute(.qmTableID, at: probe, effectiveRange: nil) != nil {
+            columnCount = tableAttributeInteger(.qmTableColumnCount, at: probe, in: storage) ?? 0
+            isDataRow = (tableAttributeInteger(.qmTableRow, at: probe, in: storage) ?? 0) > 0
+            guard columnCount >= 2 else { return false }
+        } else if let plainLocation = markdownTableLocation(atCharacterIndex: characterIndex, in: string) {
+            columnCount = plainLocation.columnCount
+            isDataRow = isMarkdownTableDataRow(atCharacterIndex: characterIndex)
+        } else {
             return false
         }
-        let columnCount = richLocation?.snapshot.columnCount ?? plainLocation?.columnCount ?? 0
-        let isDataRow = richLocation.map { $0.row > 0 } ?? isMarkdownTableDataRow(atCharacterIndex: characterIndex)
 
         let insertRowItem = NSMenuItem(title: "插入表格行", action: #selector(insertMarkdownTableRowMenuItemPressed(_:)), keyEquivalent: "")
         insertRowItem.target = self

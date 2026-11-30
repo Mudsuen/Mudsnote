@@ -6,6 +6,7 @@ import UIKit
 struct MudsnoteCompanionApp: App {
     @StateObject private var appModel: AppModel
     @Environment(\.scenePhase) private var scenePhase
+    @State private var hasHandledInitialActivePhase = false
     @AppStorage("mudsnote.ios.appearance") private var appearanceRawValue =
         MudsnoteAppearance.system.rawValue
 
@@ -49,7 +50,11 @@ struct MudsnoteCompanionApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         appModel.consumeSystemEntryRequest()
-                        Task { await appModel.refreshAfterSceneActivation() }
+                        if hasHandledInitialActivePhase {
+                            Task { await appModel.refreshAfterSceneActivation() }
+                        } else {
+                            hasHandledInitialActivePhase = true
+                        }
                     } else {
                         appModel.persistCaptureDraftNow()
                     }

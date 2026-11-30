@@ -36,9 +36,18 @@ struct VisionAttachmentTextRecognizer: AttachmentTextRecognizing {
     private static func recognizedText(inPDFAt url: URL) throws -> String {
         guard let document = PDFDocument(url: url) else { return "" }
         var pages: [String] = []
+        var totalCharacters = 0
         for index in 0..<min(document.pageCount, maximumPDFPages) {
             try Task.checkCancellation()
             guard let page = document.page(at: index) else { continue }
+            if let directText = page.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !directText.isEmpty {
+                if !pages.isEmpty { totalCharacters += 1 }
+                pages.append(directText)
+                totalCharacters += directText.count
+                if totalCharacters >= maximumRecognizedCharacters { break }
+                continue
+            }
             let bounds = page.bounds(for: .mediaBox)
             guard bounds.width > 0, bounds.height > 0 else { continue }
             let scale = min(
@@ -55,8 +64,12 @@ struct VisionAttachmentTextRecognizer: AttachmentTextRecognizing {
             let pageText = try recognizedText(
                 using: VNImageRequestHandler(cgImage: cgImage)
             )
-            if !pageText.isEmpty { pages.append(pageText) }
-            if pages.joined(separator: "\n").count >= maximumRecognizedCharacters { break }
+            if !pageText.isEmpty {
+                if !pages.isEmpty { totalCharacters += 1 }
+                pages.append(pageText)
+                totalCharacters += pageText.count
+            }
+            if totalCharacters >= maximumRecognizedCharacters { break }
         }
         return String(pages.joined(separator: "\n").prefix(maximumRecognizedCharacters))
     }
@@ -108,6 +121,9 @@ actor AttachmentTextIndex {
         self.cacheURL = cacheURL
     }
 
+    private var isCacheDirty = false
+    private var rootDigestCache: [String: String] = [:]
+
     func text(relativePath: String, root: URL) async throws -> String? {
         try Task.checkCancellation()
         loadCacheIfNeeded()
@@ -127,7 +143,7 @@ actor AttachmentTextIndex {
               byteCount > 0,
               byteCount <= Self.maximumFileBytes else { return nil }
         let modifiedAt = values.contentModificationDate ?? .distantPast
-        let key = Self.cacheKey(root: root, relativePath: relativePath)
+        let key = cacheKey(root: root, relativePath: relativePath)
         if var cached = entries[key],
            cached.modifiedAt == modifiedAt,
            cached.byteCount == byteCount {
@@ -145,8 +161,14 @@ actor AttachmentTextIndex {
             lastAccessedAt: .now
         )
         trimIfNeeded()
-        persistCache()
+        isCacheDirty = true
         return recognized.isEmpty ? nil : recognized
+    }
+
+    func flushCacheIfNeeded() {
+        guard isCacheDirty else { return }
+        isCacheDirty = false
+        persistCache()
     }
 
     private func loadCacheIfNeeded() {
@@ -185,10 +207,18 @@ actor AttachmentTextIndex {
         }
     }
 
-    private static func cacheKey(root: URL, relativePath: String) -> String {
-        let rootDigest = SHA256.hash(data: Data(root.standardizedFileURL.path.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
+    private func cacheKey(root: URL, relativePath: String) -> String {
+        let rootPath = root.standardizedFileURL.path
+        let rootDigest: String
+        if let cached = rootDigestCache[rootPath] {
+            rootDigest = cached
+        } else {
+            let computed = SHA256.hash(data: Data(rootPath.utf8))
+                .map { String(format: "%02x", $0) }
+                .joined()
+            rootDigestCache[rootPath] = computed
+            rootDigest = computed
+        }
         return "\(rootDigest):\(relativePath)"
     }
 

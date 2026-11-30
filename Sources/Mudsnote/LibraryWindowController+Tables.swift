@@ -60,7 +60,7 @@ extension LibraryWindowController {
         // A full content snapshot is needed only when the last cell adds a row.
         let probe = min(editorTextView.selectedRange().location, max(0, storage.length - 1))
         if storage.length > 0, let tableID = tableAttributeString(.qmTableID, at: probe, in: storage) {
-            let text = storage.string as NSString
+            let text = storage.mutableString
             let current = text.paragraphRange(for: NSRange(location: probe, length: 0))
             let adjacent = direction == .next ? NSMaxRange(current) : current.location - 1
             if adjacent >= 0, adjacent < storage.length,
@@ -99,7 +99,7 @@ extension LibraryWindowController {
             }
         }
 
-        let string = editorTextView.string as NSString
+        let string = storage.mutableString
         guard string.length > 0 else { return false }
 
         let currentLineRange = visibleLineRangeForSelection()
@@ -178,7 +178,7 @@ extension LibraryWindowController {
             return true
         }
 
-        let string = editorTextView.string as NSString
+        let string = storage.mutableString
         guard string.length > 0 else { return false }
 
         let currentLineRange = visibleLineRangeForSelection()
@@ -204,7 +204,7 @@ extension LibraryWindowController {
     func insertEmptyMarkdownTableRow(after targetLineRange: NSRange, columnCount: Int, in storage: NSTextStorage) -> Int {
         let insertionLocation = NSMaxRange(targetLineRange)
         let rowMarkdown = "\n" + emptyMarkdownTableRow(columnCount: columnCount)
-        let undoSnapshot = libraryFormattingUndoSnapshot()
+        let undoSnapshot = libraryFormattingUndoSnapshot(in: NSRange(location: insertionLocation, length: 0))
         let rendered = isEditorShowingMarkdownSource
             ? NSAttributedString(string: rowMarkdown, attributes: editorTextView.typingAttributes)
             : MarkdownRichTextCodec.render(
@@ -246,7 +246,7 @@ extension LibraryWindowController {
             return true
         }
 
-        let string = editorTextView.string as NSString
+        let string = storage.mutableString
         guard string.length > 0 else { return false }
 
         let currentLineRange = visibleLineRangeForSelection()
@@ -259,7 +259,7 @@ extension LibraryWindowController {
 
         let deletionRange = fullLineDeletionRange(for: currentLineRange, in: string)
         let nextSelectionLocation = deletionRange.location
-        let undoSnapshot = libraryFormattingUndoSnapshot()
+        let undoSnapshot = libraryFormattingUndoSnapshot(in: deletionRange)
 
         suppressEditorChanges = true
         storage.replaceCharacters(in: deletionRange, with: NSAttributedString(string: ""))
@@ -325,7 +325,7 @@ extension LibraryWindowController {
             return true
         }
 
-        let string = editorTextView.string as NSString
+        let string = storage.mutableString
         guard let location = markdownTableLocation(atCharacterIndex: characterIndex, in: string),
               let lineRanges = markdownTableLineRanges(containing: location.lineRange, in: string),
               location.columnCount > 1 else {
@@ -365,7 +365,7 @@ extension LibraryWindowController {
             targetColumnIndex = min(location.columnIndex, max(location.columnCount - 2, 0))
         }
 
-        let undoSnapshot = libraryFormattingUndoSnapshot()
+        let undoSnapshot = libraryFormattingUndoSnapshot(in: tableRange)
         let replacementMarkdown = replacementLines.joined(separator: "\n")
         let rendered = isEditorShowingMarkdownSource
             ? NSAttributedString(string: replacementMarkdown, attributes: editorTextView.typingAttributes)
@@ -431,7 +431,7 @@ extension LibraryWindowController {
             return nil
         }
 
-        let string = storage.string as NSString
+        let string = storage.mutableString
         var markdownByRow: [Int: [Int: String]] = [:]
         var rangesByRow: [Int: [Int: NSRange]] = [:]
         var alignmentsByColumn: [Int: String] = [:]
@@ -441,7 +441,7 @@ extension LibraryWindowController {
             let paragraphRange = string.paragraphRange(for: NSRange(location: cursor, length: 0))
             let clippedParagraphRange = NSIntersectionRange(paragraphRange, tableRange)
             let hasTrailingNewline = clippedParagraphRange.length > 0
-                && string.substring(with: clippedParagraphRange).hasSuffix("\n")
+                && string.character(at: NSMaxRange(clippedParagraphRange) - 1) == 10
             let cellRange = NSRange(
                 location: clippedParagraphRange.location,
                 length: max(clippedParagraphRange.length - (hasTrailingNewline ? 1 : 0), 0)
@@ -519,7 +519,7 @@ extension LibraryWindowController {
 
         let columnAlignments = alignments ?? snapshot.alignments
         guard columnAlignments.count == rows[0].count else { return }
-        let undoSnapshot = libraryFormattingUndoSnapshot()
+        let undoSnapshot = libraryFormattingUndoSnapshot(in: snapshot.tableRange)
         let lines = rows.enumerated().flatMap { rowIndex, row -> [String] in
             let rowLine = markdownTableLine(cells: row)
             guard rowIndex == 0 else { return [rowLine] }
@@ -578,7 +578,7 @@ extension LibraryWindowController {
         let nextLocation = NSMaxRange(string.lineRange(for: range))
         guard nextLocation < string.length else { return nil }
         let paragraphRange = string.paragraphRange(for: NSRange(location: nextLocation, length: 0))
-        let hasTrailingNewline = string.substring(with: paragraphRange).hasSuffix("\n")
+        let hasTrailingNewline = paragraphRange.length > 0 && string.character(at: NSMaxRange(paragraphRange) - 1) == 10
         return NSRange(
             location: paragraphRange.location,
             length: max(paragraphRange.length - (hasTrailingNewline ? 1 : 0), 0)
@@ -589,7 +589,7 @@ extension LibraryWindowController {
         guard range.location > 0 else { return nil }
         let previousProbeLocation = max(range.location - 1, 0)
         let paragraphRange = string.paragraphRange(for: NSRange(location: previousProbeLocation, length: 0))
-        let hasTrailingNewline = string.substring(with: paragraphRange).hasSuffix("\n")
+        let hasTrailingNewline = paragraphRange.length > 0 && string.character(at: NSMaxRange(paragraphRange) - 1) == 10
         return NSRange(
             location: paragraphRange.location,
             length: max(paragraphRange.length - (hasTrailingNewline ? 1 : 0), 0)
@@ -654,14 +654,9 @@ extension LibraryWindowController {
         return ranges
     }
 
-    func markdownTableColumnCount(atCharacterIndex characterIndex: Int) -> Int? {
-        let string = editorTextView.string as NSString
-        guard string.length > 0 else { return nil }
-        return markdownTableLocation(atCharacterIndex: characterIndex, in: string)?.columnCount
-    }
-
     func isMarkdownTableDataRow(atCharacterIndex characterIndex: Int) -> Bool {
-        let string = editorTextView.string as NSString
+        guard let storage = editorTextView.textStorage else { return false }
+        let string = storage.mutableString
         guard string.length > 0 else { return false }
         guard let tableLocation = markdownTableLocation(atCharacterIndex: characterIndex, in: string) else { return false }
         let visibleLineRange = tableLocation.lineRange
@@ -673,7 +668,7 @@ extension LibraryWindowController {
 
     func visibleLineRange(atCharacterIndex characterIndex: Int, in string: NSString) -> NSRange {
         let lineRange = string.paragraphRange(for: NSRange(location: max(0, min(characterIndex, string.length)), length: 0))
-        let hasTrailingNewline = string.substring(with: lineRange).hasSuffix("\n")
+        let hasTrailingNewline = lineRange.length > 0 && string.character(at: NSMaxRange(lineRange) - 1) == 10
         return NSRange(
             location: lineRange.location,
             length: max(lineRange.length - (hasTrailingNewline ? 1 : 0), 0)
@@ -752,7 +747,7 @@ extension LibraryWindowController {
         return (0..<(pipeIndexes.count - 1)).map { index in
             var start = pipeIndexes[index] + 1
             while start < pipeIndexes[index + 1],
-                  lineString.substring(with: NSRange(location: start, length: 1)) == " " {
+                  lineString.character(at: start) == 32 {
                 start += 1
             }
             return lineStartLocation + min(start, pipeIndexes[index + 1])
@@ -775,7 +770,7 @@ extension LibraryWindowController {
 
     func markdownTablePipeIndexes(in line: NSString) -> [Int] {
         var indexes: [Int] = []
-        for index in 0..<line.length where line.substring(with: NSRange(location: index, length: 1)) == "|" {
+        for index in 0..<line.length where line.character(at: index) == 124 {
             var preceding = index
             while preceding > 0, line.character(at: preceding - 1) == 92 { preceding -= 1 }
             if (index - preceding).isMultiple(of: 2) { indexes.append(index) }

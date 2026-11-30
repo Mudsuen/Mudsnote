@@ -22,29 +22,6 @@ enum LibraryNotesLayout {
     static let noteTableMinimumWidth: CGFloat = 194
     static let toolbarSearchWidth: CGFloat = 160
     static let toolbarSearchHeight: CGFloat = 24
-    static let toolbarEditorToolsWidth: CGFloat = 155
-    static let toolbarEditorToolsSlotWidth: CGFloat = 162
-    static let toolbarEditorToolsHeight: CGFloat = 32
-    static let toolbarEditorToolButtonWidth: CGFloat = 31
-    static let toolbarEditorToolButtonHeight: CGFloat = 26
-    static let toolbarEditorToolSymbolPointSize: CGFloat = 13
-    static let toolbarEditorFormatFontSize: CGFloat = 17
-    static let toolbarCircularButtonSize: CGFloat = 30
-    static let toolbarNewNoteWrapperWidth: CGFloat = 30
-    static let toolbarCollapsedSidebarWrapperWidth: CGFloat = 34
-    static let toolbarExpandedTitleLeadingOffset: CGFloat = 12
-    static let toolbarCollapsedTitleLeadingOffset: CGFloat = -11.5
-    static let toolbarSourceActionSymbolPointSize: CGFloat = 13
-    static let toolbarNewNoteSymbolPointSize: CGFloat = 18
-    static let toolbarCircularButtonSymbolPointSize: CGFloat = 12
-    static let toolbarIconEnabledAlpha: CGFloat = 0.76
-    static let toolbarIconDisabledAlpha: CGFloat = 0.42
-    static let toolbarEditorToolIconDisabledAlpha: CGFloat = 1.0
-    static let toolbarNoteListTitleWidth: CGFloat = 160
-    static let toolbarNoteListTitleHeight: CGFloat = 46
-    static let toolbarEditorToolsEnabledAlpha: CGFloat = 1.0
-    static let toolbarEditorToolsDisabledAlpha: CGFloat = 0.42
-    static let toolbarSymbolPointSize: CGFloat = 19
     static let sourceSymbolPointSize: CGFloat = 15
     static let windowScreenMargin: CGFloat = 72
     static let sourceRowHeight: CGFloat = 32
@@ -105,7 +82,6 @@ enum LibraryNotesLayout {
     static let editorDateRowHeight: CGFloat = 16
     static let editorDateToTitleSpacing: CGFloat = 4
     static let editorStatusHorizontalOffset: CGFloat = -8.5
-    static let editorStatusFontSize: CGFloat = 13
     static let editorTitleFontSize: CGFloat = 24
     static let editorBodyFontSize: CGFloat = 15
     static let editorCodeFontSize: CGFloat = 14
@@ -127,10 +103,6 @@ enum LibraryNotesLayout {
 
     static func clampedSourceColumnWidth(_ width: CGFloat) -> CGFloat {
         min(max(width, sourceColumnMinimumWidth), sourceColumnMaximumWidth)
-    }
-
-    static func clampedNoteColumnWidth(_ width: CGFloat) -> CGFloat {
-        min(max(width, noteColumnMinimumWidth), noteColumnMaximumWidth)
     }
 
     static func migratedDefaultWindowFrame(_ frame: StoredWindowFrame?) -> StoredWindowFrame? {

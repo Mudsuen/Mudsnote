@@ -10,14 +10,26 @@ extension EditorWindowController {
             interpretTypedMarkdownIfNeeded()
         }
         updateTypingAttributesFromInsertionPoint()
-        updateWordCount()
+        scheduleWordCountUpdate()
         updateToolbarSelectionState()
         updateInlineSuggestions()
         refreshChrome()
         markDocumentDirty()
     }
 
+    func scheduleWordCountUpdate() {
+        wordCountWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.wordCountWorkItem = nil
+            self?.updateWordCount()
+        }
+        wordCountWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120), execute: workItem)
+    }
+
     func updateWordCount() {
+        wordCountWorkItem?.cancel()
+        wordCountWorkItem = nil
         let count = MarkdownEditorDocument.wordCount(in: editorTextView.string)
         wordCountLabel.stringValue = "\(count) 字"
         wordCountLabel.setAccessibilityValue(wordCountLabel.stringValue)
@@ -27,8 +39,18 @@ extension EditorWindowController {
         guard !editorTextView.hasMarkedText(), let storage = editorTextView.textStorage else { return }
 
         let currentLineRange = visibleLineRangeForSelection()
-        let currentText = (storage.string as NSString).substring(with: currentLineRange)
+        let currentText = storage.mutableString.substring(with: currentLineRange)
         guard MarkdownRichTextCodec.shouldInterpretMarkdown(in: currentText) else { return }
+        let trimmed = currentText.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("1. "),
+           case .ordered = MarkdownRichTextCodec.storedParagraphKind(at: currentLineRange, in: storage),
+           !trimmed.contains("**"),
+           !trimmed.contains("~~"),
+           !trimmed.contains("`"),
+           !trimmed.contains("]("),
+           !trimmed.contains("<u>") {
+            return
+        }
 
         let selection = editorTextView.selectedRange()
         let selectionStartOffset = max(selection.location - currentLineRange.location, 0)
@@ -37,6 +59,7 @@ extension EditorWindowController {
            storage.attribute(MarkdownRichTextCodec.literalMarkdownKey, at: currentLineRange.location, effectiveRange: nil) as? Bool == true { return }
         let markdown = MarkdownRichTextCodec.serialize(storage.attributedSubstring(from: currentLineRange), theme: theme)
         let rendered = MarkdownRichTextCodec.renderLine(markdown, theme: theme, baseURL: fileURLForRendering)
+        guard !rendered.isEqual(to: storage.attributedSubstring(from: currentLineRange)) else { return }
         let clampedStart = min(selectionStartOffset, rendered.length)
         let clampedEnd = min(selectionEndOffset, rendered.length)
         let newSelection = NSRange(
@@ -120,14 +143,15 @@ extension EditorWindowController {
     }
 
     func visibleLineRangeForSelection() -> NSRange {
-        let string = editorTextView.string as NSString
+        let string = editorTextView.textStorage?.mutableString ?? (editorTextView.string as NSString)
         let selection = editorTextView.selectedRange()
         let paragraphRange = string.paragraphRange(for: NSRange(location: min(selection.location, string.length), length: 0))
-        return NSRange(location: paragraphRange.location, length: max(paragraphRange.length - (string.substring(with: paragraphRange).hasSuffix("\n") ? 1 : 0), 0))
+        let hasTrailingNewline = paragraphRange.length > 0 && string.character(at: NSMaxRange(paragraphRange) - 1) == 10
+        return NSRange(location: paragraphRange.location, length: max(paragraphRange.length - (hasTrailingNewline ? 1 : 0), 0))
     }
 
     func selectedLineRanges() -> [NSRange] {
-        let string = editorTextView.string as NSString
+        let string = editorTextView.textStorage?.mutableString ?? (editorTextView.string as NSString)
         let selection = editorTextView.selectedRange()
         let fullRange = string.lineRange(for: selection)
         var ranges: [NSRange] = []
@@ -135,7 +159,7 @@ extension EditorWindowController {
 
         while location < NSMaxRange(fullRange) {
             let paragraphRange = string.paragraphRange(for: NSRange(location: location, length: 0))
-            let hasTrailingNewline = string.substring(with: paragraphRange).hasSuffix("\n")
+            let hasTrailingNewline = paragraphRange.length > 0 && string.character(at: NSMaxRange(paragraphRange) - 1) == 10
             let visibleRange = NSRange(location: paragraphRange.location, length: max(paragraphRange.length - (hasTrailingNewline ? 1 : 0), 0))
             ranges.append(visibleRange)
             location = NSMaxRange(paragraphRange)

@@ -224,8 +224,6 @@ extension LibraryWindowController {
             accessibilityDescription: title
         )
         cell.imageView?.contentTintColor = nil
-        cell.imageView?.needsDisplay = true
-        cell.needsDisplay = true
         cell.countLabel.stringValue = sourceCountText(item.count, for: scope)
         cell.countLabel.textColor = isSelected
             ? LibrarySourceSelectionPalette.selectedCountColor
@@ -275,9 +273,16 @@ extension LibraryWindowController {
         color: NSColor,
         accessibilityDescription: String?
     ) -> NSImage? {
-        let colorKey = color.usingColorSpace(.sRGB).map {
-            String(format: "%.3f:%.3f:%.3f:%.3f", $0.redComponent, $0.greenComponent, $0.blueComponent, $0.alphaComponent)
-        } ?? color.description
+        let colorKey: String
+        if let srgb = color.usingColorSpace(.sRGB) {
+            let r = Int((srgb.redComponent * 255).rounded())
+            let g = Int((srgb.greenComponent * 255).rounded())
+            let b = Int((srgb.blueComponent * 255).rounded())
+            let a = Int((srgb.alphaComponent * 255).rounded())
+            colorKey = "\(r):\(g):\(b):\(a)"
+        } else {
+            colorKey = color.description
+        }
         let cacheKey = "\(symbolName)|\(colorKey)"
         if let cached = Self.sourceSymbolCache[cacheKey] {
             return cached
@@ -478,7 +483,6 @@ extension LibraryWindowController {
         }
         if sidebarPresentation == .tree {
             selectedScope = scope
-            lastTreeScope = scope
             if scope == .all {
                 rebuildSourceRows(includeTags: sourceTagsLoaded)
             }
@@ -494,8 +498,6 @@ extension LibraryWindowController {
         do {
             try saveCurrentNoteIfNeeded(allowBackgroundHandoff: true)
             selectedScope = scope
-            lastTreeScope = scope
-            lastListScope = scope
             let showsTagNotes: Bool = { if case .tag = scope { return true }; return false }()
             let destination = requestedPresentation
                 ?? (scope == .recent || scope == .favorites || showsTagNotes ? .list : sidebarPresentation)

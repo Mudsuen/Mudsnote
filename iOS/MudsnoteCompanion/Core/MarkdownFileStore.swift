@@ -55,6 +55,9 @@ actor MarkdownFileStore {
         var pendingListMetadata: [PendingListMetadata] = []
         var didOrderPendingListMetadata = false
         var isComplete = false
+        var pinnedPaths: Set<String>?
+        var trashedFiles: [TrashedMarkdownFile]?
+        var smartFolders: [SmartFolderDefinition]?
 
         init(
             enumerator: FileManager.DirectoryEnumerator?,
@@ -184,6 +187,16 @@ actor MarkdownFileStore {
         }
     }
 
+    private static let libraryResourceKeys: Set<URLResourceKey> = [
+        .contentModificationDateKey,
+        .creationDateKey,
+        .fileSizeKey,
+        .fileResourceIdentifierKey,
+        .isDirectoryKey,
+        .isRegularFileKey,
+        .isSymbolicLinkKey,
+    ]
+
     func loadLibrarySnapshot() throws -> MarkdownLibrarySnapshot {
         guard let root else { throw FolderAccessError.missingFolder }
         let accessed = root.startAccessingSecurityScopedResource()
@@ -191,24 +204,15 @@ actor MarkdownFileStore {
             if accessed { root.stopAccessingSecurityScopedResource() }
         }
 
-        let resourceKeys: Set<URLResourceKey> = [
-            .contentModificationDateKey,
-            .creationDateKey,
-            .fileSizeKey,
-            .fileResourceIdentifierKey,
-            .isDirectoryKey,
-            .isRegularFileKey,
-            .isSymbolicLinkKey,
-        ]
         libraryInventoryState = LibraryInventoryState(
             enumerator: fileManager.enumerator(
                 at: root,
-                includingPropertiesForKeys: Array(resourceKeys),
+                includingPropertiesForKeys: Array(Self.libraryResourceKeys),
                 options: [.skipsHiddenFiles]
             ),
             folderPaths: []
         )
-        return try loadNextLibraryPageWithinAccess(root: root, resourceKeys: resourceKeys)
+        return try loadNextLibraryPageWithinAccess(root: root, resourceKeys: Self.libraryResourceKeys)
     }
 
     func loadNextLibraryPage() throws -> MarkdownLibrarySnapshot {
@@ -220,21 +224,12 @@ actor MarkdownFileStore {
         defer {
             if accessed { root.stopAccessingSecurityScopedResource() }
         }
-        let resourceKeys: Set<URLResourceKey> = [
-            .contentModificationDateKey,
-            .creationDateKey,
-            .fileSizeKey,
-            .fileResourceIdentifierKey,
-            .isDirectoryKey,
-            .isRegularFileKey,
-            .isSymbolicLinkKey,
-        ]
-        return try loadNextLibraryPageWithinAccess(root: root, resourceKeys: resourceKeys)
+        return try loadNextLibraryPageWithinAccess(root: root, resourceKeys: Self.libraryResourceKeys)
     }
 
     func loadLibraryContentPage(
         containing relativePath: String
-    ) throws -> MarkdownLibrarySnapshot {
+    ) throws -> MarkdownLibrarySnapshot? {
         guard let root else { throw FolderAccessError.missingFolder }
         guard let state = libraryInventoryState else {
             return try loadLibrarySnapshot()
@@ -242,25 +237,15 @@ actor MarkdownFileStore {
         guard state.pendingListMetadata.contains(where: {
             $0.relativePath == relativePath
         }) else {
-            if let cachedLibrarySnapshot { return cachedLibrarySnapshot }
-            return try loadLibrarySnapshot()
+            return nil
         }
         let accessed = root.startAccessingSecurityScopedResource()
         defer {
             if accessed { root.stopAccessingSecurityScopedResource() }
         }
-        let resourceKeys: Set<URLResourceKey> = [
-            .contentModificationDateKey,
-            .creationDateKey,
-            .fileSizeKey,
-            .fileResourceIdentifierKey,
-            .isDirectoryKey,
-            .isRegularFileKey,
-            .isSymbolicLinkKey,
-        ]
         return try loadNextLibraryPageWithinAccess(
             root: root,
-            resourceKeys: resourceKeys,
+            resourceKeys: Self.libraryResourceKeys,
             contentTargetPath: relativePath
         )
     }
@@ -363,13 +348,18 @@ actor MarkdownFileStore {
             let page = Array(
                 state.pendingListMetadata[contentStartIndex..<contentEndIndex]
             )
+            var pendingSQLiteRecords: [SQLiteNoteIndexRecord] = []
+            pendingSQLiteRecords.reserveCapacity(page.count)
+            let payloadEncoder = JSONEncoder()
             for pending in page {
                 let listMetadata = try metadataForList(
                     relativePath: pending.relativePath,
                     url: pending.url,
                     modifiedAt: pending.modifiedAt,
                     byteCount: pending.byteCount,
-                    fileIdentity: pending.fileIdentity
+                    fileIdentity: pending.fileIdentity,
+                    sqliteRecordsBatch: &pendingSQLiteRecords,
+                    payloadEncoder: payloadEncoder
                 )
                 state.markdownFiles[pending.fileIndex].title = listMetadata.title
                 state.markdownFiles[pending.fileIndex].preview = listMetadata.preview
@@ -385,6 +375,13 @@ actor MarkdownFileStore {
                     listMetadata.hasUncheckedChecklist
                 state.markdownFiles[pending.fileIndex].tags = listMetadata.tags
                 state.markdownFiles[pending.fileIndex].isContentLoaded = true
+            }
+            if !pendingSQLiteRecords.isEmpty, let sqliteMetadataIndex {
+                _ = sqliteMetadataIndex.applyIncrementalChanges(
+                    rootsKey: [root.standardizedFileURL.path],
+                    upserts: pendingSQLiteRecords,
+                    deletes: []
+                )
             }
             state.pendingListMetadata.removeSubrange(contentStartIndex..<contentEndIndex)
         }
@@ -406,7 +403,14 @@ actor MarkdownFileStore {
             attachments[index].owners = attachmentOwners[attachments[index].relativePath] ?? []
         }
 
-        let storedPinnedPaths = try loadPinnedPaths(root: root)
+        let storedPinnedPaths: Set<String>
+        if let cachedPinned = state.pinnedPaths {
+            storedPinnedPaths = cachedPinned
+        } else {
+            let loaded = try loadPinnedPaths(root: root)
+            state.pinnedPaths = loaded
+            storedPinnedPaths = loaded
+        }
         let activePaths = Set(state.markdownFiles.map(\.relativePath))
         if state.isComplete {
             listMetadataCache = listMetadataCache.filter { activePaths.contains($0.key) }
@@ -417,16 +421,27 @@ actor MarkdownFileStore {
                 state.markdownFiles[index].relativePath
             )
         }
-        let recentFiles = state.markdownFiles
-            .sorted(by: Self.notesOrder)
-            .prefix(24)
-            .map { $0 }
         let allFiles = state.markdownFiles.sorted(by: Self.notesOrder)
-        let trashedFiles = try loadTrashedFiles(root: root)
+        let recentFiles = Array(allFiles.prefix(24))
+        let trashedFiles: [TrashedMarkdownFile]
+        if let cachedTrashed = state.trashedFiles {
+            trashedFiles = cachedTrashed
+        } else {
+            let loaded = try loadTrashedFiles(root: root)
+            state.trashedFiles = loaded
+            trashedFiles = loaded
+        }
         // Smart Folders are optional metadata. A damaged configuration must not
         // make the Markdown library unavailable; mutations still use the strict
         // loader below and preserve the unreadable file until the user repairs it.
-        let smartFolders = (try? loadSmartFolders(root: root)) ?? []
+        let smartFolders: [SmartFolderDefinition]
+        if let cachedSmartFolders = state.smartFolders {
+            smartFolders = cachedSmartFolders
+        } else {
+            let loaded = (try? loadSmartFolders(root: root)) ?? []
+            state.smartFolders = loaded
+            smartFolders = loaded
+        }
         let snapshot = MarkdownLibrarySnapshot(
             inboxItems: [],
             allFiles: allFiles,
@@ -651,11 +666,7 @@ actor MarkdownFileStore {
 
     func backlinks(to targetPath: String) throws -> [RecentMarkdownFile] {
         guard let root else { throw FolderAccessError.missingFolder }
-        var snapshot = try cachedLibrarySnapshot ?? loadLibrarySnapshot()
-        while snapshot.hasMoreFiles {
-            try Task.checkCancellation()
-            snapshot = try loadNextLibraryPage()
-        }
+        let snapshot = try cachedLibrarySnapshot ?? loadLibrarySnapshot()
         let accessed = root.startAccessingSecurityScopedResource()
         defer { if accessed { root.stopAccessingSecurityScopedResource() } }
         var matches: [RecentMarkdownFile] = []
@@ -800,6 +811,7 @@ actor MarkdownFileStore {
                 }
             }
         }
+        await attachmentTextIndex.flushCacheIfNeeded()
         searchCache = searchCache.filter { activePaths.contains($0.key) }
 
         return matches
@@ -842,7 +854,9 @@ actor MarkdownFileStore {
         guard let root else { throw FolderAccessError.missingFolder }
         let accessed = root.startAccessingSecurityScopedResource()
         defer { if accessed { root.stopAccessingSecurityScopedResource() } }
-        return try await searchableAttachmentDocuments(in: markdown, root: root)
+        let documents = try await searchableAttachmentDocuments(in: markdown, root: root)
+        await attachmentTextIndex.flushCacheIfNeeded()
+        return documents
     }
 
     func prepareAttachmentPreview(relativePath: String) throws -> PreparedAttachmentPreview {
@@ -1089,8 +1103,13 @@ actor MarkdownFileStore {
                 enumerator.skipDescendants()
                 continue
             }
-            guard values.isDirectory != true,
-                  values.isRegularFile == true,
+            if values.isDirectory == true {
+                if url.lastPathComponent == "Attachments" {
+                    enumerator.skipDescendants()
+                }
+                continue
+            }
+            guard values.isRegularFile == true,
                   url.pathExtension.lowercased() == "md" else { continue }
             let original = try Data(contentsOf: url, options: .mappedIfSafe)
             guard let markdown = String(data: original, encoding: .utf8),
@@ -1170,8 +1189,9 @@ actor MarkdownFileStore {
             now: now,
             operationID: pendingID
         )
+        let preferredStem = Self.captureNoteFilenameStem(for: draft)
         let markdown = Self.markdownBlock(
-            body: Self.captureBodyExcludingTitle(from: draft.body),
+            body: Self.captureBodyPreservingContent(from: draft.body, filenameStem: preferredStem),
             tags: draft.tags,
             attachmentReferences: zip(attachmentWrites, draft.attachments).map {
                 MarkdownAttachmentReference(relativePath: $0.0.relativePath, kind: $0.1.referenceKind)
@@ -1188,20 +1208,6 @@ actor MarkdownFileStore {
             root: root,
             allowRoot: true
         )
-        let titleSource = draft.body
-            .split(separator: "\n", omittingEmptySubsequences: true)
-            .map { $0.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines) }
-            .first { !$0.isEmpty }
-            ?? draft.attachments.first.map {
-                switch $0 {
-                case .audio: return "Audio Note"
-                case .image: return "Image Note"
-                case .video: return "Video Note"
-                case .file: return "Attachment Note"
-                }
-            }
-            ?? "Untitled Note"
-        let preferredStem = Self.portableNoteFilenameStem(from: "# \(titleSource)")
         let target = uniquePendingNoteURL(
             for: directory.appendingPathComponent("\(preferredStem).md")
         )
@@ -2203,11 +2209,12 @@ actor MarkdownFileStore {
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         )
+        let decoder = JSONDecoder.mudsnote
         return urls
             .filter { $0.pathExtension.lowercased() == "json" }
             .compactMap { metadataURL -> TrashedMarkdownFile? in
                 guard let data = try? Data(contentsOf: metadataURL),
-                      let metadata = try? JSONDecoder.mudsnote.decode(
+                      let metadata = try? decoder.decode(
                         TrashedMarkdownMetadata.self,
                         from: data
                       ),
@@ -2644,8 +2651,13 @@ actor MarkdownFileStore {
                 enumerator.skipDescendants()
                 continue
             }
-            guard values.isDirectory != true,
-                  values.isRegularFile == true,
+            if values.isDirectory == true {
+                if url.lastPathComponent == "Attachments" {
+                    enumerator.skipDescendants()
+                }
+                continue
+            }
+            guard values.isRegularFile == true,
                   url.pathExtension.lowercased() == "md" else { continue }
             let currentPath = Self.relativePath(for: url, root: root)
             let sourceBefore = originalPathByCurrentPath[currentPath] ?? currentPath
@@ -2938,7 +2950,9 @@ actor MarkdownFileStore {
         url: URL,
         modifiedAt: Date,
         byteCount: Int,
-        fileIdentity: String
+        fileIdentity: String,
+        sqliteRecordsBatch: UnsafeMutablePointer<[SQLiteNoteIndexRecord]>? = nil,
+        payloadEncoder: JSONEncoder = JSONEncoder()
     ) throws -> MarkdownListMetadata {
         if let root {
             hydrateListMetadataFromSQLiteIfNeeded(root: root)
@@ -2983,13 +2997,17 @@ actor MarkdownFileStore {
                 body: markdown,
                 snippet: metadata.preview,
                 tags: metadata.tags,
-                extraJSON: try? JSONEncoder().encode(payload)
+                extraJSON: try? payloadEncoder.encode(payload)
             )
-            _ = sqliteMetadataIndex.applyIncrementalChanges(
-                rootsKey: [root.standardizedFileURL.path],
-                upserts: [record],
-                deletes: []
-            )
+            if let sqliteRecordsBatch {
+                sqliteRecordsBatch.pointee.append(record)
+            } else {
+                _ = sqliteMetadataIndex.applyIncrementalChanges(
+                    rootsKey: [root.standardizedFileURL.path],
+                    upserts: [record],
+                    deletes: []
+                )
+            }
         }
         trimListMetadataCacheIfNeeded()
         return metadata
@@ -3214,14 +3232,35 @@ actor MarkdownFileStore {
         documentRelativePath: String,
         root: URL
     ) throws -> Bool {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
         guard let enumerator = fileManager.enumerator(
             at: root,
-            includingPropertiesForKeys: [.isRegularFileKey],
+            includingPropertiesForKeys: Array(keys),
             options: [.skipsHiddenFiles]
         ) else { return false }
         let encodedAttachmentPath = MarkdownAttachmentContract.encodePathForMarkdown(attachmentPath)
-        for case let url as URL in enumerator where url.pathExtension.lowercased() == "md" {
-            guard Self.relativePath(for: url, root: root) != documentRelativePath else { continue }
+        for case let url as URL in enumerator {
+            guard let values = try? url.resourceValues(forKeys: keys) else { continue }
+            if values.isSymbolicLink == true {
+                enumerator.skipDescendants()
+                continue
+            }
+            if values.isDirectory == true {
+                if url.lastPathComponent == "Attachments" {
+                    enumerator.skipDescendants()
+                }
+                continue
+            }
+            guard values.isRegularFile == true,
+                  url.pathExtension.lowercased() == "md" else { continue }
+            let relativePath = Self.relativePath(for: url, root: root)
+            guard relativePath != documentRelativePath else { continue }
+            if let cached = searchCache[relativePath] {
+                if cached.markdown.contains(attachmentPath) || cached.markdown.contains(encodedAttachmentPath) {
+                    return true
+                }
+                continue
+            }
             let contents = try String(contentsOf: url, encoding: .utf8)
             if contents.contains(attachmentPath) || contents.contains(encodedAttachmentPath) {
                 return true

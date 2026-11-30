@@ -37,24 +37,30 @@ struct AttachmentLibraryView: View {
     @State private var attachmentPreview: PreparedAttachmentPreview?
     @State private var category = Category.all
 
-    private var images: [LibraryAttachment] {
-        appModel.attachments.filter { $0.kind == .image }
-    }
-
-    private var audio: [LibraryAttachment] {
-        appModel.attachments.filter { $0.kind == .audio }
-    }
-
-    private var videos: [LibraryAttachment] {
-        appModel.attachments.filter { $0.kind == .video }
-    }
-
-    private var documents: [LibraryAttachment] {
-        appModel.attachments.filter { $0.kind == .other }
+    private func partitionedAttachments() -> (
+        images: [LibraryAttachment],
+        videos: [LibraryAttachment],
+        audio: [LibraryAttachment],
+        documents: [LibraryAttachment]
+    ) {
+        var images: [LibraryAttachment] = []
+        var videos: [LibraryAttachment] = []
+        var audio: [LibraryAttachment] = []
+        var documents: [LibraryAttachment] = []
+        for attachment in appModel.attachments {
+            switch attachment.kind {
+            case .image: images.append(attachment)
+            case .video: videos.append(attachment)
+            case .audio: audio.append(attachment)
+            case .other: documents.append(attachment)
+            }
+        }
+        return (images, videos, audio, documents)
     }
 
     var body: some View {
-        ScrollView {
+        let grouped = partitionedAttachments()
+        return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 categoryBar
 
@@ -66,12 +72,12 @@ struct AttachmentLibraryView: View {
                 )
             } else {
                     if category == .all || category == .photos {
-                        attachmentImageSection
+                        attachmentImageSection(images: grouped.images)
                     }
                     if category == .all || category == .videos {
                         attachmentListSection(
                             title: String(localized: "Videos"),
-                            attachments: videos,
+                            attachments: grouped.videos,
                             emptyTitle: String(localized: "No Videos"),
                             emptyImage: "video"
                         )
@@ -79,7 +85,7 @@ struct AttachmentLibraryView: View {
                     if category == .all || category == .audio {
                         attachmentListSection(
                             title: String(localized: "Audio"),
-                            attachments: audio,
+                            attachments: grouped.audio,
                             emptyTitle: String(localized: "No Audio"),
                             emptyImage: "waveform"
                         )
@@ -87,7 +93,7 @@ struct AttachmentLibraryView: View {
                     if category == .all || category == .documents {
                         attachmentListSection(
                             title: String(localized: "Documents"),
-                            attachments: documents,
+                            attachments: grouped.documents,
                             emptyTitle: String(localized: "No Documents"),
                             emptyImage: "doc"
                         )
@@ -150,7 +156,7 @@ struct AttachmentLibraryView: View {
     }
 
     @ViewBuilder
-    private var attachmentImageSection: some View {
+    private func attachmentImageSection(images: [LibraryAttachment]) -> some View {
         if !images.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Photos")
@@ -186,7 +192,7 @@ struct AttachmentLibraryView: View {
                 Text(title)
                     .font(.title3.bold())
                     .foregroundStyle(MudsnoteColors.text)
-                VStack(spacing: 1) {
+                LazyVStack(spacing: 1) {
                     ForEach(attachments) { attachment in
                         attachmentRow(attachment)
                     }
@@ -356,6 +362,7 @@ struct AttachmentImageThumbnail: View {
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceThumbnailMaxPixelSize: 640,
+                    kCGImageSourceShouldCacheImmediately: true,
                 ] as CFDictionary
               ) else { return nil }
         return UIImage(cgImage: image)

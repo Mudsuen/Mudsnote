@@ -1,11 +1,5 @@
 import SwiftUI
-import AVFoundation
-import AVKit
-import PencilKit
-import PhotosUI
 import UIKit
-import UniformTypeIdentifiers
-import VisionKit
 
 enum ReaderInsertionPosition {
     static func offset(at point: CGPoint, width: CGFloat, text: AttributedString, font: UIFont) -> Int {
@@ -579,10 +573,7 @@ enum MarkdownLineStyle: Equatable {
         let indentation = min(line.prefix { $0 == " " || $0 == "\t" }.reduce(0) {
             $0 + ($1 == "\t" ? 2 : 1)
         } / 2, 3)
-        if let captures = Self.captures(
-            in: line,
-            pattern: #"^\s*[-*+]\s+\[([ xX])\]\s*(.*)$"#
-        ) {
+        if let captures = Self.captures(in: line, regex: Self.taskRegex) {
             self = .task(
                 isChecked: captures[0].lowercased() == "x",
                 text: captures[1],
@@ -590,18 +581,16 @@ enum MarkdownLineStyle: Equatable {
             )
             return
         }
-        if line.range(
-            of: #"^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$"#,
-            options: .regularExpression
-        ) != nil {
+        if let nsLine = line as NSString?,
+           Self.thematicBreakRegex.firstMatch(in: line, range: NSRange(location: 0, length: nsLine.length)) != nil {
             self = .thematicBreak
             return
         }
-        if let captures = Self.captures(in: line, pattern: #"^\s*[-*+]\s+(.*)$"#) {
+        if let captures = Self.captures(in: line, regex: Self.unorderedRegex) {
             self = .unordered(text: captures[0], indentation: indentation)
             return
         }
-        if let captures = Self.captures(in: line, pattern: #"^\s*(\d+[.)])\s+(.*)$"#) {
+        if let captures = Self.captures(in: line, regex: Self.orderedRegex) {
             self = .ordered(
                 marker: captures[0],
                 text: captures[1],
@@ -609,7 +598,7 @@ enum MarkdownLineStyle: Equatable {
             )
             return
         }
-        if let captures = Self.captures(in: line, pattern: #"^\s*>\s?(.*)$"#) {
+        if let captures = Self.captures(in: line, regex: Self.quoteRegex) {
             self = .quote(captures[0])
             return
         }
@@ -625,32 +614,22 @@ enum MarkdownLineStyle: Equatable {
         }
     }
 
-    private static let regexCacheLock = NSLock()
-    private static var compiledRegexCache: [String: NSRegularExpression] = [:]
+    private static let taskRegex = try! NSRegularExpression(pattern: #"^\s*[-*+]\s+\[([ xX])\]\s*(.*)$"#)
+    private static let thematicBreakRegex = try! NSRegularExpression(pattern: #"^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$"#)
+    private static let unorderedRegex = try! NSRegularExpression(pattern: #"^\s*[-*+]\s+(.*)$"#)
+    private static let orderedRegex = try! NSRegularExpression(pattern: #"^\s*(\d+[.)])\s+(.*)$"#)
+    private static let quoteRegex = try! NSRegularExpression(pattern: #"^\s*>\s?(.*)$"#)
 
-    private static func cachedRegex(for pattern: String) -> NSRegularExpression? {
-        regexCacheLock.lock()
-        if let cached = compiledRegexCache[pattern] {
-            regexCacheLock.unlock()
-            return cached
-        }
-        regexCacheLock.unlock()
-        guard let compiled = try? NSRegularExpression(pattern: pattern) else { return nil }
-        regexCacheLock.lock()
-        compiledRegexCache[pattern] = compiled
-        regexCacheLock.unlock()
-        return compiled
-    }
-
-    private static func captures(in value: String, pattern: String) -> [String]? {
-        guard let expression = cachedRegex(for: pattern),
-              let match = expression.firstMatch(
-                in: value,
-                range: NSRange(value.startIndex..., in: value)
-              ) else { return nil }
+    private static func captures(in value: String, regex: NSRegularExpression) -> [String]? {
+        let nsValue = value as NSString
+        guard let match = regex.firstMatch(
+            in: value,
+            range: NSRange(location: 0, length: nsValue.length)
+        ) else { return nil }
         return (1..<match.numberOfRanges).compactMap { index in
-            guard let range = Range(match.range(at: index), in: value) else { return nil }
-            return String(value[range])
+            let range = match.range(at: index)
+            guard range.location != NSNotFound else { return nil }
+            return nsValue.substring(with: range)
         }
     }
 }
@@ -798,7 +777,7 @@ enum NoteFindIndex {
 
     static func visibleText(for markdown: String) -> String {
         let source = MarkdownLineStyle(markdown).visibleText
-        return String(MarkdownInlineRendering.attributedText(for: source).characters)
+        return String(MarkdownInlineRendering.attributedText(for: source, detectsData: false).characters)
     }
 
     static func highlightedText(
@@ -806,10 +785,11 @@ enum NoteFindIndex {
         query: String,
         location: NoteFindLocation,
         activeMatch: NoteFindMatch?,
-        rendersInlineMarkdown: Bool = true
+        rendersInlineMarkdown: Bool = true,
+        cachedInlineAttributedText: AttributedString? = nil
     ) -> AttributedString {
         let rendered = rendersInlineMarkdown
-            ? MarkdownInlineRendering.attributedText(for: markdown)
+            ? (cachedInlineAttributedText ?? MarkdownInlineRendering.attributedText(for: markdown))
             : AttributedString(markdown)
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return rendered }
@@ -984,7 +964,7 @@ enum MarkdownInlineRendering {
     private static let highlightStart = "\u{E002}"
     private static let highlightEnd = "\u{E003}"
 
-    static func attributedText(for markdown: String) -> AttributedString {
+    static func attributedText(for markdown: String, detectsData: Bool = true) -> AttributedString {
         let prepared = markdown
             .replacingOccurrences(of: "<u>", with: underlineStart)
             .replacingOccurrences(of: "</u>", with: underlineEnd)
@@ -992,32 +972,43 @@ enum MarkdownInlineRendering {
             .replacingOccurrences(of: "</mark>", with: highlightEnd)
         let parsed = (try? AttributedString(markdown: prepared))
             ?? AttributedString(prepared)
+        let hasUnderline = prepared.contains(underlineStart)
+        let hasHighlight = prepared.contains(highlightStart)
+        if !detectsData && !hasUnderline && !hasHighlight {
+            return parsed
+        }
         let attributed = NSMutableAttributedString(
             attributedString: NSAttributedString(parsed)
         )
-        applyDelimitedStyle(
-            in: attributed,
-            start: underlineStart,
-            end: underlineEnd,
-            attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue]
-        )
-        applyDelimitedStyle(
-            in: attributed,
-            start: highlightStart,
-            end: highlightEnd,
-            attributes: [.backgroundColor: UIColor.systemYellow.withAlphaComponent(0.48)]
-        )
-        MarkdownDataDetection.apply(to: attributed)
-        attributed.enumerateAttribute(
-            .link,
-            in: NSRange(location: 0, length: attributed.length)
-        ) { value, range, _ in
-            guard value != nil else { return }
-            attributed.addAttribute(
-                .foregroundColor,
-                value: MudsnoteColors.linkAccentUIColor,
-                range: range
+        if hasUnderline {
+            applyDelimitedStyle(
+                in: attributed,
+                start: underlineStart,
+                end: underlineEnd,
+                attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue]
             )
+        }
+        if hasHighlight {
+            applyDelimitedStyle(
+                in: attributed,
+                start: highlightStart,
+                end: highlightEnd,
+                attributes: [.backgroundColor: UIColor.systemYellow.withAlphaComponent(0.48)]
+            )
+        }
+        if detectsData {
+            MarkdownDataDetection.apply(to: attributed)
+            attributed.enumerateAttribute(
+                .link,
+                in: NSRange(location: 0, length: attributed.length)
+            ) { value, range, _ in
+                guard value != nil else { return }
+                attributed.addAttribute(
+                    .foregroundColor,
+                    value: MudsnoteColors.linkAccentUIColor,
+                    range: range
+                )
+            }
         }
         return AttributedString(attributed)
     }

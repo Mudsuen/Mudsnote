@@ -15,7 +15,6 @@ import AppKit
     var invoke: (() -> Void)?
     var beginDrag: ((NSEvent, NSEvent) -> Void)?
     var isNote = false { didSet { if oldValue != isNote { syncAppearance() } } }
-    var collapsed = false
     var dotColor = NSColor.gray { didSet { if oldValue != dotColor { syncAppearance() } } }
     var hoverDotColor = NSColor.labelColor { didSet { if oldValue != hoverDotColor { syncAppearance() } } }
     private(set) var isPointerHovered = false
@@ -268,7 +267,6 @@ import AppKit
             width: Self.outlineIconSize,
             height: Self.outlineIconSize
         )
-        bullet.collapsed = folded
         bullet.dotColor = bullet.isNote ? colors.detail : colors.bullet
         bullet.hoverDotColor = colors.text
         bullet.isHidden = isMap || depth == 0

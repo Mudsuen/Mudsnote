@@ -9,18 +9,32 @@ import UniformTypeIdentifiers
 import VisionKit
 
 enum NoteMetadataPresentation {
+    private static let formatterLock = NSLock()
+    private static var cachedFormatters: [String: DateFormatter] = [:]
+
     static func documentText(
         modifiedAt: Date?,
         fallbackDate: Date = Date(),
         locale: Locale = .autoupdatingCurrent,
         timeZone: TimeZone = .autoupdatingCurrent
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.timeZone = timeZone
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter.string(from: modifiedAt ?? fallbackDate)
+        let key = "\(locale.identifier)|\(timeZone.identifier)"
+        formatterLock.lock()
+        let formatter: DateFormatter
+        if let existing = cachedFormatters[key] {
+            formatter = existing
+        } else {
+            let created = DateFormatter()
+            created.locale = locale
+            created.timeZone = timeZone
+            created.dateStyle = .medium
+            created.timeStyle = .short
+            cachedFormatters[key] = created
+            formatter = created
+        }
+        let formatted = formatter.string(from: modifiedAt ?? fallbackDate)
+        formatterLock.unlock()
+        return formatted
     }
 }
 
@@ -90,6 +104,13 @@ final class MarkdownReaderProjectionCache {
     private var blocks: [MarkdownRenderBlock]?
     private var selectionText: NSAttributedString?
     private var selectionTypeSize: DynamicTypeSize?
+    private var inlineAttributedTextByLine: [String: AttributedString] = [:]
+    private var cachedFindResults: (
+        query: String,
+        includesAttachments: Bool,
+        documents: [AttachmentSearchDocument],
+        results: [NoteFindResult]
+    )?
 
     func projections(for source: String) -> (MarkdownFrontMatterProjection, MarkdownTitleBodyProjection) {
         if markdown != source {
@@ -98,8 +119,53 @@ final class MarkdownReaderProjectionCache {
             titleBody = MarkdownTitleBodyProjection(frontMatter.body)
             blocks = nil
             selectionText = nil
+            inlineAttributedTextByLine.removeAll(keepingCapacity: true)
+            cachedFindResults = nil
         }
         return (frontMatter, titleBody)
+    }
+
+    func inlineAttributedText(for line: String, source: String) -> AttributedString {
+        _ = projections(for: source)
+        if let cached = inlineAttributedTextByLine[line] {
+            return cached
+        }
+        let rendered = MarkdownInlineRendering.attributedText(for: line)
+        inlineAttributedTextByLine[line] = rendered
+        return rendered
+    }
+
+    func findResults(
+        for source: String,
+        query: String,
+        includesAttachments: Bool,
+        documents: [AttachmentSearchDocument]
+    ) -> [NoteFindResult] {
+        let currentBlocks = renderBlocks(for: source)
+        if let cached = cachedFindResults,
+           cached.query == query,
+           cached.includesAttachments == includesAttachments,
+           cached.documents == documents {
+            return cached.results
+        }
+        let textMatches = NoteFindIndex.matches(in: currentBlocks, query: query)
+        let attachmentMatches = includesAttachments
+            ? NoteFindIndex.attachmentMatches(
+                in: currentBlocks,
+                documents: documents,
+                query: query
+            )
+            : []
+        let merged = (textMatches.map(NoteFindResult.text)
+            + attachmentMatches.map(NoteFindResult.attachment))
+            .sorted { lhs, rhs in
+                if lhs.location.blockIndex == rhs.location.blockIndex {
+                    return lhs.sortOrder < rhs.sortOrder
+                }
+                return lhs.location.blockIndex < rhs.location.blockIndex
+            }
+        cachedFindResults = (query, includesAttachments, documents, merged)
+        return merged
     }
 
     func renderBlocks(for source: String) -> [MarkdownRenderBlock] {
@@ -201,11 +267,6 @@ struct MarkdownPreviewView: View {
         case failed
     }
 
-    private enum EditorDisplayMode: String {
-        case rich
-        case source
-    }
-
     private struct AutosaveID: Hashable {
         var markdown: String
         var isEditing: Bool
@@ -264,7 +325,6 @@ struct MarkdownPreviewView: View {
     @State private var attachmentPreview: PreparedAttachmentPreview?
     @State private var attachmentBeingRenamed: MarkdownAttachmentLine?
     @State private var attachmentName = ""
-    @State private var editorDisplayMode: EditorDisplayMode = .rich
     @State private var accessedRoot: URL?
     @State private var accessRevision = 0
     @StateObject private var noteAudioRecorder = AudioCaptureService()
@@ -340,7 +400,7 @@ struct MarkdownPreviewView: View {
                             noteMentionDraft: $noteMentionDraft,
                             contentTopInset: editorHeaderHeight + 8,
                             scrollOffset: $editorScrollOffset,
-                            displaysSource: editorDisplayMode == .source,
+                            displaysSource: false,
                             initialInsertionOffset: readerInsertionOffset,
                             onCommitTag: commitInlineTag
                         )
@@ -361,18 +421,20 @@ struct MarkdownPreviewView: View {
                         VStack {
                             Spacer()
                             if let tagDraft,
-                               !rankedTagSuggestions(for: tagDraft.query).isEmpty {
+                               case let tagSuggestions = rankedTagSuggestions(for: tagDraft.query),
+                               !tagSuggestions.isEmpty {
                                 MarkdownTagSuggestions(
-                                    tags: Array(rankedTagSuggestions(for: tagDraft.query).prefix(6)),
+                                    tags: Array(tagSuggestions.prefix(6)),
                                     knownTags: Set(knownTagSuggestions.map(MarkdownTagSyntax.key)),
                                     select: acceptInlineTag
                                 )
                                 .padding(.bottom, 8)
                             } else if let noteMentionDraft,
-                                      !rankedMentionNotes(for: noteMentionDraft.query).isEmpty {
+                                      case let mentionSuggestions = rankedMentionNotes(for: noteMentionDraft.query),
+                                      !mentionSuggestions.isEmpty {
                                 MarkdownNoteMentionSuggestions(
                                     notes: Array(
-                                        rankedMentionNotes(for: noteMentionDraft.query).prefix(6)
+                                        mentionSuggestions.prefix(6)
                                     ),
                                     select: acceptNoteMention
                                 )
@@ -932,7 +994,6 @@ struct MarkdownPreviewView: View {
 
     private var knownTagSuggestions: [String] {
         appModel.tagSummaries.map(\.name)
-            + appModel.libraryFiles.flatMap(\.tags)
     }
 
     private func rankedTagSuggestions(for query: String) -> [String] {
@@ -1182,28 +1243,13 @@ struct MarkdownPreviewView: View {
         }
     }
 
-    private var textFindMatches: [NoteFindMatch] {
-        NoteFindIndex.matches(in: renderBlocks, query: findQuery)
-    }
-
-    private var attachmentFindMatches: [NoteAttachmentFindMatch] {
-        guard includesAttachmentsInFind else { return [] }
-        return NoteFindIndex.attachmentMatches(
-            in: renderBlocks,
-            documents: findAttachmentDocuments,
-            query: findQuery
-        )
-    }
-
     private var findResults: [NoteFindResult] {
-        (textFindMatches.map(NoteFindResult.text)
-            + attachmentFindMatches.map(NoteFindResult.attachment))
-            .sorted { lhs, rhs in
-                if lhs.location.blockIndex == rhs.location.blockIndex {
-                    return lhs.sortOrder < rhs.sortOrder
-                }
-                return lhs.location.blockIndex < rhs.location.blockIndex
-            }
+        readerProjectionCache.findResults(
+            for: draftMarkdown,
+            query: findQuery,
+            includesAttachments: includesAttachmentsInFind,
+            documents: findAttachmentDocuments
+        )
     }
 
     private var activeFindMatch: NoteFindMatch? {
@@ -1777,65 +1823,68 @@ struct MarkdownPreviewView: View {
     ) -> some View {
         if let attachment = MarkdownAttachmentLine(line) {
             attachmentView(attachment, blockIndex: blockIndex)
-        } else if case .heading(let heading) = MarkdownLineStyle(line) {
-            markdownText(
-                heading.title,
-                location: NoteFindLocation(blockIndex: blockIndex, cellIndex: nil),
-                selectionFont: heading.uiFont
-            )
-            .font(heading.font)
-        } else if case .task(let isChecked, let text, let indentation) = MarkdownLineStyle(line) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(
-                        isChecked ? Color(hex: 0xD7BD68) : MudsnoteColors.muted
+        } else {
+            switch MarkdownLineStyle(line) {
+            case .heading(let heading):
+                markdownText(
+                    heading.title,
+                    location: NoteFindLocation(blockIndex: blockIndex, cellIndex: nil),
+                    selectionFont: heading.uiFont
+                )
+                .font(heading.font)
+            case .task(let isChecked, let text, let indentation):
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(
+                            isChecked ? Color(hex: 0xD7BD68) : MudsnoteColors.muted
+                        )
+                        .accessibilityLabel(isChecked ? "Completed" : "Not completed")
+                    markdownText(
+                        text,
+                        location: NoteFindLocation(blockIndex: blockIndex, cellIndex: nil)
                     )
-                    .accessibilityLabel(isChecked ? "Completed" : "Not completed")
+                    .strikethrough(isChecked, color: MudsnoteColors.muted)
+                }
+                .padding(.leading, CGFloat(indentation) * 16)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("markdown-task-\(blockIndex)")
+            case .unordered(let text, let indentation):
+                markdownListRow(
+                    marker: "•",
+                    text: text,
+                    indentation: indentation,
+                    blockIndex: blockIndex
+                )
+            case .ordered(let marker, let text, let indentation):
+                markdownListRow(
+                    marker: marker,
+                    text: text,
+                    indentation: indentation,
+                    blockIndex: blockIndex
+                )
+            case .quote(let text):
                 markdownText(
                     text,
+                    location: NoteFindLocation(blockIndex: blockIndex, cellIndex: nil),
+                    selectionFont: .preferredFont(forTextStyle: .body).withTraits(.traitItalic)
+                )
+                    .font(.body.italic())
+                    .foregroundStyle(MudsnoteColors.muted)
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(MudsnoteColors.line).frame(width: 3)
+                    }
+            case .thematicBreak:
+                Divider()
+                    .overlay(MudsnoteColors.line)
+                    .accessibilityLabel("Separator")
+            case .paragraph:
+                markdownText(
+                    line,
                     location: NoteFindLocation(blockIndex: blockIndex, cellIndex: nil)
                 )
-                .strikethrough(isChecked, color: MudsnoteColors.muted)
             }
-            .padding(.leading, CGFloat(indentation) * 16)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("markdown-task-\(blockIndex)")
-        } else if case .unordered(let text, let indentation) = MarkdownLineStyle(line) {
-            markdownListRow(
-                marker: "•",
-                text: text,
-                indentation: indentation,
-                blockIndex: blockIndex
-            )
-        } else if case .ordered(let marker, let text, let indentation) = MarkdownLineStyle(line) {
-            markdownListRow(
-                marker: marker,
-                text: text,
-                indentation: indentation,
-                blockIndex: blockIndex
-            )
-        } else if case .quote(let text) = MarkdownLineStyle(line) {
-            markdownText(
-                text,
-                location: NoteFindLocation(blockIndex: blockIndex, cellIndex: nil),
-                selectionFont: .preferredFont(forTextStyle: .body).withTraits(.traitItalic)
-            )
-                .font(.body.italic())
-                .foregroundStyle(MudsnoteColors.muted)
-                .padding(.leading, 12)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(MudsnoteColors.line).frame(width: 3)
-                }
-        } else if case .thematicBreak = MarkdownLineStyle(line) {
-            Divider()
-                .overlay(MudsnoteColors.line)
-                .accessibilityLabel("Separator")
-        } else {
-            markdownText(
-                line,
-                location: NoteFindLocation(blockIndex: blockIndex, cellIndex: nil)
-            )
         }
     }
 
@@ -2085,8 +2134,7 @@ struct MarkdownPreviewView: View {
             HStack(spacing: 12) {
                 Group {
                     if attachment.kind == .image,
-                       let url = localFileURL(for: attachment.path),
-                       FileManager.default.fileExists(atPath: url.path) {
+                       let url = localFileURL(for: attachment.path) {
                         ReaderAsyncImageView(url: url, maxPixelSize: 220, contentMode: .fill) {
                             Image(systemName: attachment.systemImage)
                                 .font(.system(size: 24, weight: .medium))
@@ -2236,18 +2284,24 @@ struct MarkdownPreviewView: View {
         selectionFont: UIFont = .preferredFont(forTextStyle: .body),
         rendersInlineMarkdown: Bool = true
     ) -> some View {
+        let cachedInline = rendersInlineMarkdown
+            ? readerProjectionCache.inlineAttributedText(for: line, source: draftMarkdown)
+            : nil
         let renderedText = NoteFindIndex.highlightedText(
             for: line,
             query: findQuery,
             location: location,
             activeMatch: activeFindMatch,
-            rendersInlineMarkdown: rendersInlineMarkdown
+            rendersInlineMarkdown: rendersInlineMarkdown,
+            cachedInlineAttributedText: cachedInline
         )
         return Text(renderedText)
             .foregroundStyle(MudsnoteColors.text)
             .font(Font(selectionFont))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                readerTextWidths[location] = width
+                if abs((readerTextWidths[location] ?? -1) - width) > 0.5 {
+                    readerTextWidths[location] = width
+                }
             }
             .simultaneousGesture(
                 SpatialTapGesture(count: 2).onEnded { event in
@@ -2444,86 +2498,58 @@ struct MarkdownPreviewView: View {
 
     private func attachPhoto(_ item: PhotosPickerItem?) async {
         defer { selectedPhotoItem = nil }
-        guard case .document = source else { return }
-        await persistDraft(finishEditing: false, announce: false)
-        guard draftMarkdown == originalMarkdown,
-              case .document(let document) = source else { return }
-        saveState = .saving
-        if let updated = await appModel.attachPhoto(
-            item,
-            to: document,
-            markdown: draftMarkdown,
-            expectedMarkdown: originalMarkdown
-        ) {
-            source = .document(updated)
-            draftMarkdown = updated.markdown
-            originalMarkdown = updated.markdown
-            saveState = .saved
-            editorFocused = true
-        } else {
-            saveState = .failed
-            isSaveFailurePresented = true
+        await performDocumentAttachment { document, markdown, expectedMarkdown in
+            await appModel.attachPhoto(
+                item,
+                to: document,
+                markdown: markdown,
+                expectedMarkdown: expectedMarkdown
+            )
         }
     }
 
     private func attachCameraPhoto(_ media: CapturedCameraMedia) async {
-        guard case .document = source else { return }
-        await persistDraft(finishEditing: false, announce: false)
-        guard draftMarkdown == originalMarkdown,
-              case .document(let document) = source else { return }
-        saveState = .saving
-        if let updated = await appModel.attachCameraPhoto(
-            media,
-            to: document,
-            markdown: draftMarkdown,
-            expectedMarkdown: originalMarkdown
-        ) {
-            source = .document(updated)
-            draftMarkdown = updated.markdown
-            originalMarkdown = updated.markdown
-            saveState = .saved
-            editorFocused = true
-        } else {
-            saveState = .failed
-            isSaveFailurePresented = true
+        await performDocumentAttachment { document, markdown, expectedMarkdown in
+            await appModel.attachCameraPhoto(
+                media,
+                to: document,
+                markdown: markdown,
+                expectedMarkdown: expectedMarkdown
+            )
         }
     }
 
     private func attachDrawing(_ data: Data) async {
-        guard case .document = source else { return }
-        await persistDraft(finishEditing: false, announce: false)
-        guard draftMarkdown == originalMarkdown,
-              case .document(let document) = source else { return }
-        saveState = .saving
-        if let updated = await appModel.attachDrawing(
-            data,
-            to: document,
-            markdown: draftMarkdown,
-            expectedMarkdown: originalMarkdown
-        ) {
-            source = .document(updated)
-            draftMarkdown = updated.markdown
-            originalMarkdown = updated.markdown
-            saveState = .saved
-            editorFocused = true
-        } else {
-            saveState = .failed
-            isSaveFailurePresented = true
+        await performDocumentAttachment { document, markdown, expectedMarkdown in
+            await appModel.attachDrawing(
+                data,
+                to: document,
+                markdown: markdown,
+                expectedMarkdown: expectedMarkdown
+            )
         }
     }
 
     private func attachFile(_ url: URL) async {
+        await performDocumentAttachment { document, markdown, expectedMarkdown in
+            await appModel.attachFile(
+                url,
+                to: document,
+                markdown: markdown,
+                expectedMarkdown: expectedMarkdown
+            )
+        }
+    }
+
+    private func performDocumentAttachment(
+        _ operation: (MarkdownDocument, String, String) async -> MarkdownDocument?
+    ) async {
         guard case .document = source else { return }
         await persistDraft(finishEditing: false, announce: false)
         guard draftMarkdown == originalMarkdown,
               case .document(let document) = source else { return }
         saveState = .saving
-        if let updated = await appModel.attachFile(
-            url,
-            to: document,
-            markdown: draftMarkdown,
-            expectedMarkdown: originalMarkdown
-        ) {
+        if let updated = await operation(document, draftMarkdown, originalMarkdown) {
             source = .document(updated)
             draftMarkdown = updated.markdown
             originalMarkdown = updated.markdown
@@ -2725,6 +2751,14 @@ struct MarkdownPreviewView: View {
 struct MarkdownDocumentSelectionOverlay: UIViewRepresentable {
     var attributedText: NSAttributedString
 
+    final class Coordinator {
+        var lastAttributedText: NSAttributedString?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeUIView(context: Context) -> UITextView {
         let textView = UITextView()
         textView.backgroundColor = .clear
@@ -2739,15 +2773,20 @@ struct MarkdownDocumentSelectionOverlay: UIViewRepresentable {
         textView.clipsToBounds = false
         textView.isAccessibilityElement = false
         textView.accessibilityElementsHidden = true
-        update(textView)
+        update(textView, coordinator: context.coordinator)
         return textView
     }
 
     func updateUIView(_ textView: UITextView, context: Context) {
-        update(textView)
+        update(textView, coordinator: context.coordinator)
     }
 
-    private func update(_ textView: UITextView) {
+    private func update(_ textView: UITextView, coordinator: Coordinator) {
+        if let last = coordinator.lastAttributedText,
+           last.isEqual(to: attributedText) {
+            return
+        }
+        coordinator.lastAttributedText = attributedText.copy() as? NSAttributedString ?? attributedText
         let invisibleText = NSMutableAttributedString(attributedString: attributedText)
         let range = NSRange(location: 0, length: invisibleText.length)
         invisibleText.addAttribute(.foregroundColor, value: UIColor.clear, range: range)

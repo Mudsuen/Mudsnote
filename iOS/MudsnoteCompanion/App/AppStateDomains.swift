@@ -40,7 +40,6 @@ final class CaptureDomainState {
 @MainActor
 @Observable
 final class SearchDomainState {
-    var query = ""
     var searchResults: [MarkdownSearchResult] = []
     var isSearching = false
     var completedSearchQuery = ""
@@ -86,13 +85,5 @@ struct WidgetSharedSnapshot: Codable, Equatable {
             sharedDefaults.set(data, forKey: defaultsKey)
         }
         WidgetCenter.shared.reloadAllTimelines()
-    }
-
-    static func load() -> WidgetSharedSnapshot? {
-        guard let sharedDefaults = UserDefaults(suiteName: appGroupIdentifier),
-              let data = sharedDefaults.data(forKey: defaultsKey) else {
-            return nil
-        }
-        return try? JSONDecoder().decode(WidgetSharedSnapshot.self, from: data)
     }
 }

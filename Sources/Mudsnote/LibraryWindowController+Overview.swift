@@ -142,7 +142,6 @@ extension LibraryWindowController {
         if overviewView?.selectedID == nil { regularEditorView?.isHidden = true }
         setSidebarPresentation(.list, animated: false, persists: false)
         selectedScope = .all
-        lastListScope = .all
         reloadNotes(loadFirstIfNeeded: false, refreshCounts: false)
         if overviewState?.seeded != true, !sourceCountSnapshot.isEmpty {
             _ = changeOverview { state in
@@ -202,11 +201,7 @@ extension LibraryWindowController {
 
     func refreshOverview() {
         guard let state = overviewState else { return }
-        guard isShowingOverview else {
-            overviewNeedsRefresh = true
-            return
-        }
-        overviewNeedsRefresh = false
+        guard isShowingOverview else { return }
         overviewView?.update(state, notes: sourceCountSnapshot)
     }
 
@@ -217,10 +212,11 @@ extension LibraryWindowController {
         guard var next = overviewState else { return false }
         let previous = next
         change(&next)
+        guard next != previous else { return true }
         do { try noteStore.saveOverview(next) }
         catch { presentErrorAlert(message: "无法保存总览", details: error.localizedDescription); return false }
         overviewState = next
-        if recordUndo, next != previous { overviewView?.recordChange(from: previous) }
+        if recordUndo { overviewView?.recordChange(from: previous) }
         refreshOverview()
         return true
     }
@@ -338,10 +334,11 @@ extension LibraryWindowController {
             _ = self?.changeOverview { state in if let index = state.cards.firstIndex(where: { $0.id == id }) { state.cards[index].areaID = nil } }
         }
         unassigned.state = currentArea == nil ? .on : .off; areaMenu.addItem(unassigned)
-        let tree = OverviewTree(state)
+        let contentIndex = overviewView?.contentIndex ?? OverviewContentIndex(state)
+        let tree = contentIndex.tree
         for area in state.areas {
             let path = tree.ancestors(of: .area(area.id)).reversed().compactMap { node -> String? in
-                if case .area(let id) = node { return state.areas.first { $0.id == id }?.title }; return nil
+                if case .area(let id) = node { return contentIndex.areas[id]?.title }; return nil
             } + [area.title]
             let item = OverviewMenuItem(path.joined(separator: " / ")) { [weak self] in
                 _ = self?.changeOverview { state in if let index = state.cards.firstIndex(where: { $0.id == id }) { state.cards[index].areaID = area.id } }
@@ -388,7 +385,7 @@ extension LibraryWindowController {
 
     func confirmDeleteOverviewTopic(_ node: OverviewNodeID) {
         guard case .area = node, let state = overviewState else { return }
-        let tree = OverviewTree(state)
+        let tree = overviewView?.contentIndex.tree ?? OverviewTree(state)
         let descendantCardCount = tree.descendants(of: node).reduce(into: 0) { count, child in
             if case .card = child { count += 1 }
         }
@@ -420,7 +417,7 @@ extension LibraryWindowController {
         guard case .area = node,
               let state = overviewState,
               overviewView?.prepareStructureChange() != false else { return false }
-        let tree = OverviewTree(state)
+        let tree = overviewView?.contentIndex.tree ?? OverviewTree(state)
         let removed = Set([node] + tree.descendants(of: node))
         let cardIDs = Set(removed.compactMap { node -> UUID? in
             if case .card(let id) = node { return id }

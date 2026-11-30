@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import MudsnoteSharedCore
 
@@ -156,5 +157,56 @@ struct MudsnoteSharedCoreTests {
         #expect(loaded.pinnedRelativePaths == ["Work/Plan.md", "Inbox.md"])
         #expect(loaded.folderOrder == ["Work", "Personal"])
         #expect(loaded.folderIcons == ["Work": "briefcase"])
+    }
+
+    @Test
+    func sqliteFTSIndexUpgradesV2SchemaAndPrioritizesTitleMatches() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mudsnote-sqlite-upgrade-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dbURL = dir.appendingPathComponent("index.sqlite")
+
+        var rawDB: OpaquePointer?
+        #expect(sqlite3_open_v2(dbURL.path, &rawDB, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        let v2SQL = """
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE notes (path TEXT PRIMARY KEY, modified_at REAL NOT NULL, created_at REAL NOT NULL, file_size INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, snippet TEXT NOT NULL, tags_json TEXT NOT NULL, tags_text TEXT NOT NULL, extra_json BLOB);
+        CREATE VIRTUAL TABLE notes_fts USING fts5(path UNINDEXED, title, tags, body, tokenize='trigram');
+        INSERT INTO meta(key, value) VALUES ('schema_version', '2');
+        INSERT INTO meta(key, value) VALUES ('roots_key', '["/vault"]');
+        """
+        #expect(sqlite3_exec(rawDB, v2SQL, nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(rawDB)
+
+        let index = SQLiteFTSNoteIndex(databaseURL: dbURL)
+        #expect(index.loadAll(expectedRootsKey: ["/vault"]) == nil)
+
+        let bodyOnly = SQLiteNoteIndexRecord(
+            path: "/vault/body.md",
+            modifiedAt: 300,
+            createdAt: 300,
+            fileSize: 40,
+            title: "Weekly Log",
+            body: "Detailed roadmap review for Q4",
+            snippet: "Detailed roadmap review",
+            tags: []
+        )
+        let titleHit = SQLiteNoteIndexRecord(
+            path: "/vault/title.md",
+            modifiedAt: 100,
+            createdAt: 100,
+            fileSize: 20,
+            title: "Roadmap",
+            body: "Overview",
+            snippet: "Overview",
+            tags: []
+        )
+        #expect(index.replaceAll(rootsKey: ["/vault"], records: [bodyOnly, titleHit]))
+        let loaded = try #require(index.loadAll(expectedRootsKey: ["/vault"]))
+        #expect(loaded.map(\.path) == ["/vault/body.md", "/vault/title.md"])
+
+        let hits = try #require(index.search(query: "roadmap"))
+        #expect(hits.first?.path == "/vault/title.md")
     }
 }

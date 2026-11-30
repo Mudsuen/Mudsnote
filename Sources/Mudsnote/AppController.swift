@@ -602,11 +602,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         menu.addItem(quit)
     }
 
-    private func rebuildMenu(recentFiles: [NoteFile]? = nil) {
-        guard let statusMenu else { return }
-        populateStatusMenu(statusMenu)
-    }
-
     private func registerHotKeysIfNeeded() {
         guard !launchArguments.contains("--visual-qa-notes-dir") else { return }
         let quickCaptureRegistered: Bool
@@ -731,7 +726,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
                 in: noteStore.notesDirectory
             )
             openEditor(for: url)
-            rebuildMenu()
         } catch {
             presentErrorAlert(message: "无法新建悬浮笔记", details: error.localizedDescription)
         }
@@ -1120,7 +1114,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         }
 
         registerHotKeysIfNeeded()
-        rebuildMenu()
         updateOpenWindowOpacity(settings.opacity)
         updateOpenEditorPreferences()
         updateFloatingNoteLevel()

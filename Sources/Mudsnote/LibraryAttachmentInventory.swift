@@ -78,7 +78,7 @@ enum LibraryAttachmentInventory {
         let roots = deduplicatedRoots(roots)
         var complete = true
         var noteURLs: [URL] = []
-        var attachmentURLsByPath: [String: URL] = [:]
+        var attachmentURLsByPath: [String: (url: URL, byteCount: Int64?)] = [:]
         for root in roots {
             if cancellationCheck() { return LibraryAttachmentScan(items: [], isComplete: false) }
             collectFiles(under: root, fileManager: fileManager, noteURLs: &noteURLs,
@@ -88,7 +88,7 @@ enum LibraryAttachmentInventory {
         func consume(_ source: AttachmentReferenceSource, _ markdown: String) {
             for reference in MarkdownNoteReferenceParser.destinations(in: markdown, cancellationCheck: cancellationCheck) {
                 let candidates = reference.localFileCandidates(relativeTo: source.resolutionURL).filter { candidate in
-                    candidate.pathComponents.contains { $0.caseInsensitiveCompare(NoteStore.attachmentDirectoryName) == .orderedSame }
+                    candidate.path.range(of: attachmentPathSegment, options: .caseInsensitive) != nil
                         && roots.contains { candidate.path.hasPrefix($0.path + "/") }
                 }
                 // Wiki links can omit a note extension. Protect every existing
@@ -116,32 +116,30 @@ enum LibraryAttachmentInventory {
         }
         if cancellationCheck() { return LibraryAttachmentScan(items: [], isComplete: false) }
         let items = Set(attachmentURLsByPath.keys).union(sourcesByAttachment.keys).map { path in
-            let url = attachmentURLsByPath[path] ?? URL(fileURLWithPath: path)
+            let entry = attachmentURLsByPath[path]
+            let url = entry?.url ?? URL(fileURLWithPath: path)
             let sources = sourcesByAttachment[path, default: []].sorted { $0.identityURL.path < $1.identityURL.path }
-            let exists = attachmentURLsByPath[path] != nil
+            let exists = entry != nil
             let state: LibraryAttachmentState = exists
                 ? (sources.isEmpty ? (complete ? .unreferenced : .unknown) : .referenced)
                 : (complete ? .missing : .unknown)
-            let bytes = exists ? (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0.map(Int64.init) } : nil
-            return LibraryAttachmentItem(url: url, state: state, byteCount: bytes,
+            return LibraryAttachmentItem(url: url, state: state, byteCount: entry?.byteCount,
                 referencingNotes: sources.compactMap(\.openableNoteURL),
                 protectedSources: sources.filter { $0.kind != .note })
         }.sorted(by: attachmentSort)
         return LibraryAttachmentScan(items: items, isComplete: complete)
     }
 
-    static func localAttachmentTargets(in markdown: String) -> [String] {
-        MarkdownNoteReferenceParser.destinations(in: markdown).map(\.destination)
-    }
+    private static let attachmentPathSegment = "/\(NoteStore.attachmentDirectoryName)/"
 
     private static func collectFiles(
         under root: URL, fileManager: FileManager,
-        noteURLs: inout [URL], attachmentURLsByPath: inout [String: URL],
+        noteURLs: inout [URL], attachmentURLsByPath: inout [String: (url: URL, byteCount: Int64?)],
         complete: inout Bool, cancellationCheck: @Sendable () -> Bool
     ) {
         var enumerationFailed = false
         guard let enumerator = fileManager.enumerator(at: root,
-            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants],
             errorHandler: { _, _ in enumerationFailed = true; return true }) else {
             complete = false; return
@@ -149,11 +147,14 @@ enum LibraryAttachmentInventory {
         while let url = enumerator.nextObject() as? URL {
             if cancellationCheck() { complete = false; return }
             do {
-                let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+                let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey])
                 guard values.isRegularFile == true else { continue }
-                if url.pathComponents.contains(where: { $0.caseInsensitiveCompare(NoteStore.attachmentDirectoryName) == .orderedSame }) {
-                    attachmentURLsByPath[url.standardizedFileURL.path] = url.standardizedFileURL
-                } else if noteExtensions.contains(url.pathExtension.lowercased()) { noteURLs.append(url.standardizedFileURL) }
+                let standardized = url.standardizedFileURL
+                if standardized.path.range(of: attachmentPathSegment, options: .caseInsensitive) != nil {
+                    attachmentURLsByPath[standardized.path] = (standardized, values.fileSize.map(Int64.init))
+                } else if noteExtensions.contains(standardized.pathExtension.lowercased()) {
+                    noteURLs.append(standardized)
+                }
             } catch { complete = false }
         }
         if enumerationFailed { complete = false }

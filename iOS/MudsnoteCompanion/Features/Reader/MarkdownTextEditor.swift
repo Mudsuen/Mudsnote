@@ -1,43 +1,61 @@
 import SwiftUI
-import AVFoundation
-import AVKit
-import PencilKit
-import PhotosUI
 import UIKit
-import UniformTypeIdentifiers
-import VisionKit
 
 @MainActor
 final class MarkdownRichTextView: UITextView {
+    private static let checkboxConfiguration = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
+    private static let checkedBoxBaseImage = UIImage(
+        systemName: "checkmark.square.fill",
+        withConfiguration: checkboxConfiguration
+    )
+    private static let uncheckedBoxBaseImage = UIImage(
+        systemName: "square",
+        withConfiguration: checkboxConfiguration
+    )
+
     var checklistMarkers: [MarkdownEditorPresentation.ChecklistMarker] = [] {
-        didSet { setNeedsDisplay() }
+        didSet {
+            guard checklistMarkers != oldValue else { return }
+            setNeedsDisplay()
+        }
     }
     var bulletMarkers: [MarkdownEditorPresentation.BulletMarker] = [] {
-        didSet { setNeedsDisplay() }
+        didSet {
+            guard bulletMarkers != oldValue else { return }
+            setNeedsDisplay()
+        }
     }
 
     override func draw(_ rect: CGRect) {
         super.draw(rect)
-        for marker in checklistMarkers {
-            let symbolRect = checklistSymbolRect(for: marker)
-            let configuration = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
-            let name = marker.checked ? "checkmark.square.fill" : "square"
-            UIColor(MudsnoteColors.primary).set()
-            UIImage(systemName: name, withConfiguration: configuration)?
-                .withTintColor(UIColor(MudsnoteColors.primary), renderingMode: .alwaysOriginal)
-                .draw(in: symbolRect)
+        let primaryColor = UIColor(MudsnoteColors.primary)
+        if !checklistMarkers.isEmpty {
+            let checkedImage = Self.checkedBoxBaseImage?
+                .withTintColor(primaryColor, renderingMode: .alwaysOriginal)
+            let uncheckedImage = Self.uncheckedBoxBaseImage?
+                .withTintColor(primaryColor, renderingMode: .alwaysOriginal)
+            primaryColor.set()
+            for marker in checklistMarkers {
+                let symbolRect = checklistSymbolRect(for: marker)
+                guard symbolRect.intersects(rect) else { continue }
+                let image = marker.checked ? checkedImage : uncheckedImage
+                image?.draw(in: symbolRect)
+            }
         }
-        UIColor(MudsnoteColors.text).setFill()
-        for marker in bulletMarkers {
-            let markerRect = renderedRect(for: marker.range)
+        if !bulletMarkers.isEmpty {
+            UIColor(MudsnoteColors.text).setFill()
             let diameter: CGFloat = 6
-            let bulletRect = CGRect(
-                x: markerRect.minX + 7,
-                y: markerRect.midY - diameter / 2,
-                width: diameter,
-                height: diameter
-            )
-            UIBezierPath(ovalIn: bulletRect).fill()
+            for marker in bulletMarkers {
+                let markerRect = renderedRect(for: marker.range)
+                let bulletRect = CGRect(
+                    x: markerRect.minX + 7,
+                    y: markerRect.midY - diameter / 2,
+                    width: diameter,
+                    height: diameter
+                )
+                guard bulletRect.intersects(rect) else { continue }
+                UIBezierPath(ovalIn: bulletRect).fill()
+            }
         }
     }
 
@@ -446,7 +464,11 @@ struct MarkdownTextEditor: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            parent.scrollOffset = max(scrollView.contentOffset.y, 0)
+            let ceiling = max(parent.contentTopInset + 120, 220)
+            let clamped = min(max(scrollView.contentOffset.y, 0), ceiling)
+            if abs(parent.scrollOffset - clamped) >= 0.5 {
+                parent.scrollOffset = clamped
+            }
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -626,10 +648,15 @@ struct MarkdownTextEditor: UIViewRepresentable {
                 parent.onCommitTag(tag)
             }
             parent.text = textView.text
-            MarkdownEditorPresentation.apply(
-                to: textView,
-                displaysSource: parent.displaysSource
-            )
+            switch kind {
+            case .undo, .redo:
+                MarkdownEditorPresentation.apply(
+                    to: textView,
+                    displaysSource: parent.displaysSource
+                )
+            default:
+                break
+            }
             lastPresentedText = textView.text
             lastDisplaysSource = parent.displaysSource
         }
@@ -658,6 +685,10 @@ struct MarkdownTextEditor: UIViewRepresentable {
             )
         }
 
+        private static let mentionTokenRegex = try! NSRegularExpression(
+            pattern: #"(?:^|\s)(@[^@\n]*)$"#
+        )
+
         private func updateNoteMentionDraft(in textView: UITextView) {
             let selection = textView.selectedRange
             guard selection.length == 0 else {
@@ -674,27 +705,22 @@ struct MarkdownTextEditor: UIViewRepresentable {
                 length: max(caret - paragraphRange.location, 0)
             )
             let prefix = source.substring(with: prefixRange)
-            guard let match = prefix.range(
-                of: #"(^|\s)@([^@\n]*)$"#,
-                options: .regularExpression
-            ) else {
+            guard prefix.utf8.contains(64),
+                  let match = Self.mentionTokenRegex.firstMatch(
+                    in: prefix,
+                    range: NSRange(location: 0, length: (prefix as NSString).length)
+                  ),
+                  match.numberOfRanges >= 2 else {
                 parent.noteMentionDraft = nil
                 return
             }
-            let matched = String(prefix[match])
-            guard let atIndex = matched.firstIndex(of: "@") else {
-                parent.noteMentionDraft = nil
-                return
-            }
-            let token = String(matched[atIndex...])
-            let matchRange = NSRange(match, in: prefix)
+            let tokenRange = match.range(at: 1)
+            let token = (prefix as NSString).substring(with: tokenRange)
             parent.noteMentionDraft = MarkdownNoteMentionDraft(
                 query: String(token.dropFirst()),
                 replacementRange: NSRange(
-                    location: prefixRange.location
-                        + matchRange.location
-                        + matched[..<atIndex].utf16.count,
-                    length: token.utf16.count
+                    location: prefixRange.location + tokenRange.location,
+                    length: tokenRange.length
                 )
             )
         }

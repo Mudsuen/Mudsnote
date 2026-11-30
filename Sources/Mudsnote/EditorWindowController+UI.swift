@@ -168,11 +168,10 @@ extension EditorWindowController {
                 toolbarButtonsByAction[action] = button
                 toolbarStack.addArrangedSubview(button)
             }
+            let toolbarWidth = (CGFloat(ToolbarAction.allCases.count) * toolbarButtonWidth)
+                + (CGFloat(max(ToolbarAction.allCases.count - 1, 0)) * toolbarButtonSpacing)
+            toolbarStack.widthAnchor.constraint(equalToConstant: toolbarWidth).isActive = true
         }
-
-        let toolbarWidth = (CGFloat(ToolbarAction.allCases.count) * toolbarButtonWidth)
-            + (CGFloat(max(ToolbarAction.allCases.count - 1, 0)) * toolbarButtonSpacing)
-        toolbarStack.widthAnchor.constraint(equalToConstant: toolbarWidth).isActive = true
 
         let footerBar: NSView?
         if isFloatingNoteMode {
@@ -237,22 +236,28 @@ extension EditorWindowController {
             }
         }
 
-        let floatingPlaceholderOverlay = PassthroughOverlayView()
-        floatingPlaceholderOverlay.translatesAutoresizingMaskIntoConstraints = false
+        let floatingPlaceholderOverlay: PassthroughOverlayView?
+        if isFloatingNoteMode {
+            let overlay = PassthroughOverlayView()
+            overlay.translatesAutoresizingMaskIntoConstraints = false
 
-        let floatingPlaceholderLabel = NSTextField(labelWithString: "写点什么")
-        floatingPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = false
-        floatingPlaceholderLabel.font = .systemFont(ofSize: 14, weight: .regular)
-        floatingPlaceholderLabel.textColor = panelTertiaryTextColor()
-        floatingPlaceholderOverlay.addSubview(floatingPlaceholderLabel)
-        floatingNotePlaceholderLabel = floatingPlaceholderLabel
+            let floatingPlaceholderLabel = NSTextField(labelWithString: "写点什么")
+            floatingPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = false
+            floatingPlaceholderLabel.font = .systemFont(ofSize: 14, weight: .regular)
+            floatingPlaceholderLabel.textColor = panelTertiaryTextColor()
+            overlay.addSubview(floatingPlaceholderLabel)
+            floatingNotePlaceholderLabel = floatingPlaceholderLabel
+            floatingPlaceholderOverlay = overlay
+        } else {
+            floatingPlaceholderOverlay = nil
+        }
 
         shellContent.addSubview(topDragBar)
         if !isFloatingNoteMode {
             shellContent.addSubview(topDivider)
         }
         shellContent.addSubview(scrollView)
-        if isFloatingNoteMode {
+        if let floatingPlaceholderOverlay {
             shellContent.addSubview(floatingPlaceholderOverlay)
         }
         backdrop.addSubview(overlayScrollIndicator)
@@ -294,7 +299,8 @@ extension EditorWindowController {
             )
         }
 
-        if isFloatingNoteMode {
+        if let floatingPlaceholderOverlay,
+           let floatingPlaceholderLabel = floatingNotePlaceholderLabel {
             constraints.append(contentsOf: [
                 scrollView.topAnchor.constraint(equalTo: topDragBar.bottomAnchor),
 
@@ -568,21 +574,28 @@ extension EditorWindowController {
 
     func configureObservers() {
         let center = NotificationCenter.default
+        let runOnMain: @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void = { block in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated(block)
+            } else {
+                Task { @MainActor in block() }
+            }
+        }
         observers.append(
             center.addObserver(forName: NSText.didChangeNotification, object: editorTextView, queue: nil) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.userDidEdit() }
+                runOnMain { self?.userDidEdit() }
             }
         )
         if let contentView = editorTextView.enclosingScrollView?.contentView {
             observers.append(
                 center.addObserver(forName: NSView.boundsDidChangeNotification, object: contentView, queue: nil) { [weak self] _ in
-                    Task { @MainActor [weak self] in self?.overlayScrollIndicator?.updateIndicator() }
+                    runOnMain { self?.overlayScrollIndicator?.updateIndicator() }
                 }
             )
         }
         observers.append(
             center.addObserver(forName: NSView.frameDidChangeNotification, object: editorTextView, queue: nil) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.overlayScrollIndicator?.updateIndicator() }
+                runOnMain { self?.overlayScrollIndicator?.updateIndicator() }
             }
         )
         observers.append(
@@ -700,17 +713,25 @@ extension EditorWindowController {
         refreshQuickCaptureChrome()
     }
 
+    private var hasNonWhitespaceBodyContent: Bool {
+        guard let mutableString = editorTextView.textStorage?.mutableString else {
+            return editorTextView.string.contains { !$0.isWhitespace }
+        }
+        guard mutableString.length > 0 else { return false }
+        return mutableString.rangeOfCharacter(from: .whitespacesAndNewlines.inverted).location != NSNotFound
+    }
+
     func refreshFloatingNoteChrome() {
         guard isFloatingNoteMode else { return }
 
-        floatingNotePlaceholderLabel?.isHidden = editorTextView.string.contains { !$0.isWhitespace }
+        floatingNotePlaceholderLabel?.isHidden = hasNonWhitespaceBodyContent
             || editorTextView.hasMarkedText()
     }
 
     func refreshQuickCaptureChrome() {
         guard isQuickCaptureMode else { return }
 
-        let hasVisibleContent = editorTextView.string.contains { !$0.isWhitespace }
+        let hasVisibleContent = hasNonWhitespaceBodyContent
         let bodyHasMarkedText = editorTextView.hasMarkedText()
 
         quickCapturePlaceholderBodyLabel?.isHidden = hasVisibleContent || bodyHasMarkedText

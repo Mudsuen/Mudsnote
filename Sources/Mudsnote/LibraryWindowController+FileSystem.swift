@@ -43,8 +43,10 @@ extension LibraryWindowController {
             deferredFileSystemChangesDuringAutosave.formUnion(changes)
             return
         }
+        let now = Date()
+        pruneExpiredInternalFileSystemChanges(now: now)
         let externalChanges = changes.filter {
-            $0.requiresUnconditionalFullRescan || !isSuppressedInternalChange($0)
+            $0.requiresUnconditionalFullRescan || !isSuppressedInternalChange($0, now: now)
         }
         guard !externalChanges.isEmpty else { return }
 
@@ -116,7 +118,6 @@ extension LibraryWindowController {
 
         let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if query.isEmpty {
-            reloadNotesForNavigation(selecting: selectedURL, loadFirstIfNeeded: selectedURL == nil)
             scheduleSourceSnapshotValidation(loadFirstIfNeeded: selectedURL == nil)
         } else {
             performSearchReload()
@@ -147,10 +148,12 @@ extension LibraryWindowController {
         }
     }
 
-    func isSuppressedInternalChange(_ change: LibraryFileSystemChange) -> Bool {
-        let now = Date()
+    private func pruneExpiredInternalFileSystemChanges(now: Date) {
         internallyMutatedPaths = internallyMutatedPaths.filter { $0.value > now }
         internallyMutatedDirectoryPaths = internallyMutatedDirectoryPaths.filter { $0.value > now }
+    }
+
+    func isSuppressedInternalChange(_ change: LibraryFileSystemChange, now: Date = Date()) -> Bool {
         let path = URL(fileURLWithPath: change.path).standardizedFileURL.path
         if internallyMutatedPaths[path].map({ $0 > now }) ?? false {
             return true

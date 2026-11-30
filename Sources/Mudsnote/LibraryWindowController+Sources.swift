@@ -851,8 +851,7 @@ extension LibraryWindowController {
 
     func refreshSourceCounts(
         using allNotes: [NoteSearchResult],
-        countIndex precomputedCountIndex: LibrarySourceCountIndex? = nil,
-        recentCount _: Int? = nil
+        countIndex precomputedCountIndex: LibrarySourceCountIndex? = nil
     ) {
         let recentCount = min(allNotes.count, 80)
         let countIndex = precomputedCountIndex ?? LibrarySourceCountIndex(

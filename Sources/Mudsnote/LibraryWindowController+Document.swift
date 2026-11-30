@@ -115,7 +115,7 @@ extension LibraryWindowController {
 
     func markLoadedUnifiedTitleFormatting() {
         guard let storage = editorTextView.textStorage, storage.length > 0 else { return }
-        let first = (storage.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0))
+        let first = storage.mutableString.paragraphRange(for: NSRange(location: 0, length: 0))
         storage.addAttribute(.qmAutomaticTitleBaseline,
                              value: theme.baseAttributes(for: .paragraph), range: first)
     }
@@ -137,7 +137,8 @@ extension LibraryWindowController {
             return
         }
 
-        let firstParagraph = (storage.string as NSString).paragraphRange(
+        let nsString = storage.mutableString
+        let firstParagraph = nsString.paragraphRange(
             for: NSRange(location: 0, length: 0)
         )
         let bodyStart = NSMaxRange(firstParagraph)
@@ -168,9 +169,8 @@ extension LibraryWindowController {
             }
             storage.endEditing()
         }
-        let hasTrailingNewline = (storage.string as NSString)
-            .substring(with: firstParagraph)
-            .hasSuffix("\n")
+        let hasTrailingNewline = firstParagraph.length > 0
+            && nsString.character(at: NSMaxRange(firstParagraph) - 1) == 10
         let titleRange = NSRange(
             location: 0,
             length: max(firstParagraph.length - (hasTrailingNewline ? 1 : 0), 0)
@@ -384,11 +384,15 @@ extension LibraryWindowController {
         guard !trimmedQuery.isEmpty, storage.length > 0 else { return }
 
         let ranges = NoteSearchQuery(trimmedQuery).matchRanges(in: storage.string)
-        for match in ranges {
-            storage.addAttributes([
-                .backgroundColor: NSColor.systemYellow.withAlphaComponent(0.30),
-                .qmSearchHighlight: true
-            ], range: match)
+        if !ranges.isEmpty {
+            storage.beginEditing()
+            for match in ranges {
+                storage.addAttributes([
+                    .backgroundColor: NSColor.systemYellow.withAlphaComponent(0.30),
+                    .qmSearchHighlight: true
+                ], range: match)
+            }
+            storage.endEditing()
         }
         hasEditorSearchHighlights = !ranges.isEmpty
     }
@@ -411,28 +415,32 @@ extension LibraryWindowController {
                 highlightedRanges.append(range)
             }
         }
-        for range in highlightedRanges {
-            storage.removeAttribute(.qmSearchHighlight, range: range)
-            var location = range.location
-            while location < NSMaxRange(range) {
-                var effectiveRange = NSRange(location: 0, length: 0)
-                let isDocumentHighlight = (storage.attribute(
-                    .qmHighlight,
-                    at: location,
-                    effectiveRange: &effectiveRange
-                ) as? Bool) == true
-                let clippedRange = NSIntersectionRange(range, effectiveRange)
-                if isDocumentHighlight {
-                    storage.addAttribute(
-                        .backgroundColor,
-                        value: NSColor.systemYellow.withAlphaComponent(0.38),
-                        range: clippedRange
-                    )
-                } else {
-                    storage.removeAttribute(.backgroundColor, range: clippedRange)
+        if !highlightedRanges.isEmpty {
+            storage.beginEditing()
+            for range in highlightedRanges {
+                storage.removeAttribute(.qmSearchHighlight, range: range)
+                var location = range.location
+                while location < NSMaxRange(range) {
+                    var effectiveRange = NSRange(location: 0, length: 0)
+                    let isDocumentHighlight = (storage.attribute(
+                        .qmHighlight,
+                        at: location,
+                        effectiveRange: &effectiveRange
+                    ) as? Bool) == true
+                    let clippedRange = NSIntersectionRange(range, effectiveRange)
+                    if isDocumentHighlight {
+                        storage.addAttribute(
+                            .backgroundColor,
+                            value: NSColor.systemYellow.withAlphaComponent(0.38),
+                            range: clippedRange
+                        )
+                    } else {
+                        storage.removeAttribute(.backgroundColor, range: clippedRange)
+                    }
+                    location = NSMaxRange(clippedRange)
                 }
-                location = NSMaxRange(clippedRange)
             }
+            storage.endEditing()
         }
         hasEditorSearchHighlights = false
     }

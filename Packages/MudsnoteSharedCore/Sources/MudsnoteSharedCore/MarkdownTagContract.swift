@@ -28,11 +28,15 @@ public enum MarkdownTagContract: Sendable {
     private static let digitsOnlyRegex = try! NSRegularExpression(
         pattern: #"^[0-9]+$"#
     )
+    private static let trailingWhitespaceRegex = try! NSRegularExpression(pattern: #"[ \t]+$"#)
+    private static let multiSpaceRegex = try! NSRegularExpression(pattern: #" {2,}"#)
+    private static let spaceBeforePunctuationRegex = try! NSRegularExpression(pattern: #" +([,.;:!?，。；：！？])"#)
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
 
     public static func tagKey(_ tag: String) -> String {
         stripSingleLeadingHash(tag).folding(
             options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-            locale: Locale(identifier: "en_US_POSIX")
+            locale: posixLocale
         )
     }
 
@@ -61,12 +65,6 @@ public enum MarkdownTagContract: Sendable {
             return nil
         }
         return name
-    }
-
-    /// Validates a canonical hierarchical tag formatted with leading `#`.
-    public static func normalizedHashTag(_ input: String) -> String? {
-        guard let bare = normalizedBareTag(input) else { return nil }
-        return "#\(bare)"
     }
 
     /// Returns true for `#123`, `#fff`, `#ff00aa`, `#11223344` so inline body
@@ -249,6 +247,7 @@ public enum MarkdownTagContract: Sendable {
                 }
             }
             guard activeFence == nil else { return line }
+            guard line.utf8.contains(UInt8(ascii: "#")) else { return line }
 
             let source = line as NSString
             let fullRange = NSRange(location: 0, length: source.length)
@@ -315,11 +314,25 @@ public enum MarkdownTagContract: Sendable {
     }
 
     private static func cleanedLineAfterInlineTagRemoval(_ line: String) -> String {
-        let trimmedTrailing = line.replacingOccurrences(of: #"[ \t]+$"#, with: "", options: .regularExpression)
-        if trimmedTrailing.trimmingCharacters(in: .whitespaces).isEmpty {
+        let mutable = NSMutableString(string: line)
+        trailingWhitespaceRegex.replaceMatches(
+            in: mutable,
+            range: NSRange(location: 0, length: mutable.length),
+            withTemplate: ""
+        )
+        if (mutable as String).trimmingCharacters(in: .whitespaces).isEmpty {
             return ""
         }
-        let collapsed = trimmedTrailing.replacingOccurrences(of: #" {2,}"#, with: " ", options: .regularExpression)
-        return collapsed.replacingOccurrences(of: #" +([,.;:!?，。；：！？])"#, with: "$1", options: .regularExpression)
+        multiSpaceRegex.replaceMatches(
+            in: mutable,
+            range: NSRange(location: 0, length: mutable.length),
+            withTemplate: " "
+        )
+        spaceBeforePunctuationRegex.replaceMatches(
+            in: mutable,
+            range: NSRange(location: 0, length: mutable.length),
+            withTemplate: "$1"
+        )
+        return mutable as String
     }
 }

@@ -166,15 +166,18 @@ extension LibraryOverviewView {
         zoomPopover.show(relativeTo: viewportControls.zoomValue.bounds, of: viewportControls.zoomValue, preferredEdge: .minY)
     }
     func changeZoom(by delta: CGFloat) { setZoom(scroll.magnification + delta) }
-    func setZoom(_ value: CGFloat) {
+    func setZoom(_ value: CGFloat, centering worldPoint: CGPoint? = nil) {
         guard presentation == .mindMap else { return }
         let clip = scroll.contentView
         let offset = plan?.worldOffset ?? .zero
-        let worldCenter = CGPoint(x: clip.bounds.midX - offset.x, y: clip.bounds.midY - offset.y)
-        updatingViewport = true
-        scroll.magnification = min(scroll.maxMagnification, max(scroll.minMagnification, value))
-        updatingViewport = false
-        centerWorldPoint(worldCenter)
+        let targetCenter = worldPoint ?? CGPoint(x: clip.bounds.midX - offset.x, y: clip.bounds.midY - offset.y)
+        let clamped = min(scroll.maxMagnification, max(scroll.minMagnification, value))
+        if abs(scroll.magnification - clamped) >= 0.001 {
+            updatingViewport = true
+            scroll.magnification = clamped
+            updatingViewport = false
+        }
+        centerWorldPoint(targetCenter)
     }
     func centerRoot() {
         guard presentation == .mindMap, let root = plan?.frames[focusedRoot] else { return }
@@ -192,8 +195,7 @@ extension LibraryOverviewView {
         let offset = plan?.worldOffset ?? .zero
         let center = CGPoint(x: content.midX - offset.x, y: content.midY - offset.y)
         let viewport = scroll.contentView.frame.size
-        setZoom(min(1, min(viewport.width / (content.width + 96), viewport.height / (content.height + 96))))
-        centerWorldPoint(center)
+        setZoom(min(1, min(viewport.width / (content.width + 96), viewport.height / (content.height + 96))), centering: center)
     }
     func toggleBranch(_ node: OverviewNodeID) {
         guard node != focusedRoot, commitTopicEditing() else { return }
@@ -212,12 +214,14 @@ extension LibraryOverviewView {
         if focusedRoot != .root && !ancestors.contains(focusedRoot) { focusedRoot = .root; updateBreadcrumbs() }
         for ancestor in ancestors { collapsed.remove(ancestor) }
         activeNode = .card(id)
-        setZoom(1)
         if selectedID == id, let editor = owner?.regularEditorView { prepareEditorAppearance(editor) }
         needsLayout = true; layoutSubtreeIfNeeded()
         if presentation == .mindMap, let frame = plan?.frames[.card(id)], let offset = plan?.worldOffset {
-            centerWorldPoint(CGPoint(x: frame.midX - offset.x, y: frame.midY - offset.y))
-        } else { cards[id]?.scrollToVisible(cards[id]?.bounds ?? .zero) }
+            setZoom(1, centering: CGPoint(x: frame.midX - offset.x, y: frame.midY - offset.y))
+        } else {
+            if abs(scroll.magnification - 1) >= 0.001 { setZoom(1) }
+            cards[id]?.scrollToVisible(cards[id]?.bounds ?? .zero)
+        }
     }
 
     func showTopicMenu(_ node: OverviewNodeID) {

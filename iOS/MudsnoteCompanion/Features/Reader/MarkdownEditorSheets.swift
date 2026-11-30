@@ -1,11 +1,5 @@
 import SwiftUI
-import AVFoundation
-import AVKit
-import PencilKit
-import PhotosUI
 import UIKit
-import UniformTypeIdentifiers
-import VisionKit
 
 extension UIFont {
     func withTraits(_ traits: UIFontDescriptor.SymbolicTraits) -> UIFont {

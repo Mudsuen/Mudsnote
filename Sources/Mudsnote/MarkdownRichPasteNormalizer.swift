@@ -257,7 +257,7 @@ enum MarkdownRichPasteNormalizer {
 
             let escaped = escapedMarkdownText(text)
             if let target = linkTarget(from: attributes[.link]) {
-                result += "[\(escaped)](\(escapedMarkdownURL(target)))"
+                result += "[\(escaped)](\(MarkdownAttachmentStorage.escapedMarkdownURL(target)))"
                 return
             }
 
@@ -310,11 +310,5 @@ enum MarkdownRichPasteNormalizer {
             .replacingOccurrences(of: "_", with: "\\_")
             .replacingOccurrences(of: "[", with: "\\[")
             .replacingOccurrences(of: "]", with: "\\]")
-    }
-
-    private static func escapedMarkdownURL(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: " ", with: "%20")
-            .replacingOccurrences(of: ")", with: "%29")
     }
 }

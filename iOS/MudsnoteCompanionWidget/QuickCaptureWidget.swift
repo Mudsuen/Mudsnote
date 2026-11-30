@@ -182,7 +182,6 @@ private enum CaptureWidgetRoute {
     case search
     case text
     case audio
-    case image
 
     var url: URL {
         switch self {
@@ -192,8 +191,6 @@ private enum CaptureWidgetRoute {
             return URL(string: "mudsnote://capture?mode=text")!
         case .audio:
             return URL(string: "mudsnote://capture?mode=audio")!
-        case .image:
-            return URL(string: "mudsnote://capture?mode=image")!
         }
     }
 }

@@ -160,11 +160,11 @@ enum MarkdownParagraphKind: Equatable {
         if string == "check:1" { return .checklist(checked: true) }
         if string == "check:0" { return .checklist(checked: false) }
         if string.hasPrefix("heading:"),
-           let level = Int(string.replacingOccurrences(of: "heading:", with: "")) {
+           let level = Int(string.dropFirst("heading:".count)) {
             return .heading(level: level)
         }
         if string.hasPrefix("ordered:"),
-           let index = Int(string.replacingOccurrences(of: "ordered:", with: "")) {
+           let index = Int(string.dropFirst("ordered:".count)) {
             return .ordered(index: index)
         }
 
@@ -180,12 +180,90 @@ struct MarkdownEditorTheme {
     let boldFont: NSFont
     let italicFont: NSFont
     let codeFont: NSFont
-    var lineSpacing: CGFloat = 2
-    var paragraphSpacing: CGFloat = 6
+    let lineSpacing: CGFloat
+    let paragraphSpacing: CGFloat
+
+    private let headingFonts: [NSFont]
+    private let bodyParagraphStyle: NSParagraphStyle
+    private let listParagraphStyle: NSParagraphStyle
+    private let paragraphBaseAttributes: [NSAttributedString.Key: Any]
+    private let bulletBaseAttributes: [NSAttributedString.Key: Any]
+    private let uncheckedChecklistBaseAttributes: [NSAttributedString.Key: Any]
+    private let checkedChecklistBaseAttributes: [NSAttributedString.Key: Any]
+
+    init(
+        textColor: NSColor,
+        mutedTextColor: NSColor,
+        accentColor: NSColor,
+        bodyFont: NSFont,
+        boldFont: NSFont,
+        italicFont: NSFont,
+        codeFont: NSFont,
+        lineSpacing: CGFloat = 2,
+        paragraphSpacing: CGFloat = 6
+    ) {
+        self.textColor = textColor
+        self.mutedTextColor = mutedTextColor
+        self.accentColor = accentColor
+        self.bodyFont = bodyFont
+        self.boldFont = boldFont
+        self.italicFont = italicFont
+        self.codeFont = codeFont
+        self.lineSpacing = lineSpacing
+        self.paragraphSpacing = paragraphSpacing
+
+        self.headingFonts = (1...6).map { level in
+            NSFont.systemFont(ofSize: max(24 - CGFloat(level * 2), 16), weight: .bold)
+        }
+
+        let bodyStyle = NSMutableParagraphStyle()
+        bodyStyle.lineSpacing = lineSpacing
+        bodyStyle.paragraphSpacing = paragraphSpacing
+        bodyStyle.firstLineHeadIndent = 0
+        bodyStyle.headIndent = 0
+        self.bodyParagraphStyle = bodyStyle.copy() as? NSParagraphStyle ?? bodyStyle
+
+        let listStyle = NSMutableParagraphStyle()
+        listStyle.lineSpacing = lineSpacing
+        listStyle.paragraphSpacing = paragraphSpacing
+        listStyle.tabStops = [NSTextTab(textAlignment: .left, location: 16, options: [:])]
+        listStyle.defaultTabInterval = 16
+        listStyle.firstLineHeadIndent = 0
+        listStyle.headIndent = 16
+        self.listParagraphStyle = listStyle.copy() as? NSParagraphStyle ?? listStyle
+
+        self.paragraphBaseAttributes = [
+            .font: bodyFont,
+            .foregroundColor: textColor,
+            .paragraphStyle: self.bodyParagraphStyle,
+            .qmParagraphKind: MarkdownParagraphKind.paragraph.encodedValue
+        ]
+        self.bulletBaseAttributes = [
+            .font: bodyFont,
+            .foregroundColor: textColor,
+            .paragraphStyle: self.listParagraphStyle,
+            .qmParagraphKind: MarkdownParagraphKind.bullet.encodedValue
+        ]
+        self.uncheckedChecklistBaseAttributes = [
+            .font: bodyFont,
+            .foregroundColor: textColor,
+            .paragraphStyle: self.listParagraphStyle,
+            .qmParagraphKind: MarkdownParagraphKind.checklist(checked: false).encodedValue
+        ]
+        self.checkedChecklistBaseAttributes = [
+            .font: bodyFont,
+            .foregroundColor: textColor,
+            .paragraphStyle: self.listParagraphStyle,
+            .qmParagraphKind: MarkdownParagraphKind.checklist(checked: true).encodedValue
+        ]
+    }
 
     func font(for paragraphKind: MarkdownParagraphKind) -> NSFont {
         switch paragraphKind {
         case .heading(let level):
+            if (1...6).contains(level) {
+                return headingFonts[level - 1]
+            }
             let size = max(24 - CGFloat(level * 2), 16)
             return NSFont.systemFont(ofSize: size, weight: .bold)
         default:
@@ -194,32 +272,30 @@ struct MarkdownEditorTheme {
     }
 
     func paragraphStyle(for paragraphKind: MarkdownParagraphKind) -> NSParagraphStyle {
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = lineSpacing
-        style.paragraphSpacing = paragraphSpacing
-
         switch paragraphKind {
         case .bullet, .ordered, .checklist:
-            let tab = NSTextTab(textAlignment: .left, location: 16, options: [:])
-            style.tabStops = [tab]
-            style.defaultTabInterval = 16
-            style.firstLineHeadIndent = 0
-            style.headIndent = 16
+            return listParagraphStyle
         default:
-            style.firstLineHeadIndent = 0
-            style.headIndent = 0
+            return bodyParagraphStyle
         }
-
-        return style
     }
 
     func baseAttributes(for paragraphKind: MarkdownParagraphKind) -> [NSAttributedString.Key: Any] {
-        [
-            .font: font(for: paragraphKind),
-            .foregroundColor: textColor,
-            .paragraphStyle: paragraphStyle(for: paragraphKind),
-            .qmParagraphKind: paragraphKind.encodedValue
-        ]
+        switch paragraphKind {
+        case .paragraph:
+            return paragraphBaseAttributes
+        case .bullet:
+            return bulletBaseAttributes
+        case .checklist(let checked):
+            return checked ? checkedChecklistBaseAttributes : uncheckedChecklistBaseAttributes
+        case .heading, .ordered:
+            return [
+                .font: font(for: paragraphKind),
+                .foregroundColor: textColor,
+                .paragraphStyle: paragraphStyle(for: paragraphKind),
+                .qmParagraphKind: paragraphKind.encodedValue
+            ]
+        }
     }
 }
 

@@ -81,14 +81,6 @@ extension LibraryWindowController {
     }
 
     @objc
-    func toggleSourceListPressed() {
-        setSourceListVisibleForLibrary(
-            !isSourceListVisibleForLibrary,
-            animated: window?.isVisible == true && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        )
-    }
-
-    @objc
     func toggleSidebarPresentationPressed() {
         if !searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             _ = clearSearchFromKeyboard()
@@ -210,14 +202,6 @@ extension LibraryWindowController {
     }
 
     @objc
-    func formatPressed(_ sender: Any?) {
-        guard canEditCurrentDocument, !isEditorShowingMarkdownSource else { return }
-        let menu = makeFormatMenuForLibrary()
-        guard !menu.items.isEmpty else { return }
-        popToolbarMenu(menu, from: sender)
-    }
-
-    @objc
     func formatMenuItemPressed(_ sender: NSMenuItem) {
         guard let command = LibraryFormatCommand(rawValue: sender.tag) else { return }
         applyFormatCommand(command)
@@ -330,14 +314,6 @@ extension LibraryWindowController {
         editorTextView.setSelectedRange(NSRange(location: min(selection.location, storage.length), length: 0))
         editorTextView.window?.makeFirstResponder(editorTextView)
         updateToolbarActionState()
-    }
-
-    @objc
-    func moveSelectedNotePressed(_ sender: Any?) {
-        guard canMoveSelectedNote else { return }
-        let menu = makeMoveNoteMenu()
-        guard !menu.items.isEmpty else { return }
-        popToolbarMenu(menu, from: sender)
     }
 
     @objc
