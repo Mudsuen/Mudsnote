@@ -697,12 +697,12 @@ extension LibraryWindowController {
     func updateDocumentTabBar() {
         guard !documentTabs.isEmpty else { return }
         let activeID = activeDocumentTab.id
-        let home = isShowingOverview && overviewView?.selectedID == nil
+        let home = isShowingOverview
         for item in window?.toolbar?.items ?? [] {
             if item.itemIdentifier == Self.pageTitleToolbarItemIdentifier { item.isHidden = !home }
             if item.itemIdentifier == Self.documentTabsToolbarItemIdentifier { item.isHidden = home }
         }
-        let showsActiveDocument = !isShowingOverview || overviewView?.selectedID != nil
+        let showsActiveDocument = !isShowingOverview
         let signature = documentTabs.map {
             "\($0.id):\($0.url?.path ?? ""):\($0.title):\($0.isDirty):\($0.id == activeID && showsActiveDocument)"
         }.joined(separator: "|")
@@ -749,13 +749,6 @@ extension LibraryWindowController {
     }
 
     func activateDocumentTab(_ id: UUID, capturesCurrentDocument: Bool = true) {
-        if isShowingOverview, id == activeDocumentTabID,
-           let url = activeDocumentTab.url {
-            let note = sourceCountSnapshot.first { $0.url.standardizedFileURL == url.standardizedFileURL }
-                ?? NoteSearchResult(url: url, title: activeDocumentTab.title, snippet: "", modifiedAt: Date())
-            openOverviewNote(note)
-            return
-        }
         guard let tab = documentTabs.first(where: { $0.id == id }) else { return }
         if isShowingOverview {
             guard leaveOverview() else { return }

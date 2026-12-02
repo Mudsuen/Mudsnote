@@ -654,6 +654,7 @@ extension LibraryWindowController {
             guard let destinationURL = destinationBySourcePath[note.url.standardizedFileURL.path] else { return note }
             return note.replacingURL(destinationURL)
         }
+        remapOverviewAfterNotesMoved(from: sourceURLs, to: destinationURLs)
         persistCurrentLibraryPresentationCache()
     }
 
@@ -672,6 +673,7 @@ extension LibraryWindowController {
             let relativePath = String(notePath.dropFirst(sourcePath.count + 1))
             return note.replacingURL(destination.appendingPathComponent(relativePath))
         }
+        remapOverviewAfterFolderRename(from: sourceURL, to: destinationURL)
         persistCurrentLibraryPresentationCache()
     }
 

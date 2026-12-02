@@ -14,19 +14,20 @@ struct LibraryPageState: Equatable {
 
 extension LibraryWindowController {
     var currentLibraryPage: LibraryPageState {
-        let url = isShowingOverview
-            ? overviewState?.cards.first(where: { $0.id == overviewView?.selectedID })?.url
-            : selectedURL
-        return LibraryPageState(overview: isShowingOverview, url: url, scope: selectedScope, query: searchField.stringValue,
-            sidebar: sidebarPresentation, sourceListVisible: isSourceListVisibleForLibrary,
+        LibraryPageState(
+            overview: isShowingOverview,
+            url: isShowingOverview ? nil : selectedURL,
+            scope: selectedScope,
+            query: searchField.stringValue,
+            sidebar: sidebarPresentation,
+            sourceListVisible: isSourceListVisibleForLibrary,
             searchesAllNotes: searchScopeControl.selectedSegment == 1,
-            overviewRoot: isShowingOverview ? overviewView?.focusedRoot ?? .root : .root)
+            overviewRoot: isShowingOverview ? (overviewView?.focusedRoot ?? .root) : .root
+        )
     }
 
-    @discardableResult func beginLibraryPageNavigation() -> Bool {
-        // Ordinary note selection already hands matching writes to the
-        // background autosave path. Only an embedded overview editor needs
-        // the synchronous commit before its view is detached.
+    @discardableResult
+    func beginLibraryPageNavigation() -> Bool {
         if isShowingOverview, !commitOverviewEditor() { return false }
         guard !isRestoringLibraryPage, hasRequestedWindowPresentation else { return true }
         let page = currentLibraryPage
@@ -45,53 +46,66 @@ extension LibraryWindowController {
     private func restoreLibraryPage(back: Bool) {
         guard let target = back ? pageBackStack.last : pageForwardStack.last,
               commitOverviewEditor() else { return }
-        do {
-            let loaded = try target.url.map { try noteLoader($0) }
-            let current = currentLibraryPage
-            isRestoringLibraryPage = true
-            defer { isRestoringLibraryPage = false }
-            cancelActiveNoteLoad()
-            cancelPendingSearchReload()
-            if target.overview {
-                showOverview()
-                guard isShowingOverview else { return }
+
+        let current = currentLibraryPage
+        isRestoringLibraryPage = true
+        defer { isRestoringLibraryPage = false }
+        cancelActiveNoteLoad()
+        cancelPendingSearchReload()
+
+        if target.overview {
+            showOverview()
+            guard isShowingOverview else { return }
+            if overviewView?.focusedRoot != target.overviewRoot {
                 overviewView?.focus(target.overviewRoot)
-                if let url = target.url, let loaded {
-                    let note = sourceCountSnapshot.first(where: { $0.url == url })
-                        ?? NoteSearchResult(url: url, title: loaded.title, snippet: loaded.body, modifiedAt: Date())
-                    guard finishOpeningOverviewNote(note, loaded: loaded) else { return }
-                }
-            } else {
-                guard leaveOverview() else { return }
-                selectedScope = target.scope
-                searchField.stringValue = target.query
-                searchScopeControl.selectedSegment = target.searchesAllNotes ? 1 : 0
-                setSidebarPresentation(target.sidebar, animated: false)
-                reloadNotes(selecting: target.url, loadFirstIfNeeded: false, refreshCounts: false)
-                if let url = target.url, let loaded {
-                    let note = sourceCountSnapshot.first(where: { $0.url == url })
-                        ?? NoteSearchResult(url: url, title: loaded.title, snippet: loaded.body, modifiedAt: Date())
-                    isLoadingInitialNote = false; isCreatingNewNote = false
-                    applyLoadedNoteResult(.success(loaded), for: note)
-                } else {
-                    setSelectedURLForLibrary(nil); selectedSourceContents = nil
-                    isCreatingNewNote = true; setEditorEditable(true)
-                    applyDocument(title: "", body: "", tags: []); isDirty = false
-                }
             }
-            _ = setSourceListVisibleForLibrary(target.sourceListVisible)
+        } else {
+            guard leaveOverview() else { return }
+            selectedScope = target.scope
+            searchField.stringValue = target.query
+            searchScopeControl.selectedSegment = target.searchesAllNotes ? 1 : 0
+            setSidebarPresentation(target.sidebar, animated: false)
+            reloadNotes(selecting: target.url, loadFirstIfNeeded: false, refreshCounts: false)
+            if let url = target.url {
+                let note = sourceCountSnapshot.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL })
+                    ?? NoteSearchResult(
+                        url: url,
+                        title: url.deletingPathExtension().lastPathComponent,
+                        snippet: "",
+                        modifiedAt: Date()
+                    )
+                load(note: note)
+            } else {
+                setSelectedURLForLibrary(nil)
+                selectedSourceContents = nil
+                isCreatingNewNote = true
+                setEditorEditable(true)
+                applyDocument(title: "", body: "", tags: [])
+                isDirty = false
+            }
+            _ = setSourceListVisibleForLibrary(target.sourceListVisible, persists: false)
             setSidebarSearchPresented(!target.query.isEmpty)
-            updateSidebarScopeButton()
-            revealSelectedNoteInBrowser()
-            if back { pageBackStack.removeLast(); pageForwardStack.append(current) }
-            else { pageForwardStack.removeLast(); pageBackStack.append(current) }
-            updateToolbarActionState()
-        } catch { presentErrorAlert(message: "无法返回笔记", details: error.localizedDescription) }
+        }
+
+        updateSidebarScopeButton()
+        revealSelectedNoteInBrowser()
+        if back {
+            pageBackStack.removeLast()
+            pageForwardStack.append(current)
+        } else {
+            pageForwardStack.removeLast()
+            pageBackStack.append(current)
+        }
+        updateToolbarActionState()
     }
 
     func remapLibraryPageHistory(from old: URL?, to new: URL) {
         guard let old, old != new else { return }
-        for index in pageBackStack.indices where pageBackStack[index].url == old { pageBackStack[index].url = new }
-        for index in pageForwardStack.indices where pageForwardStack[index].url == old { pageForwardStack[index].url = new }
+        for index in pageBackStack.indices where pageBackStack[index].url == old {
+            pageBackStack[index].url = new
+        }
+        for index in pageForwardStack.indices where pageForwardStack[index].url == old {
+            pageForwardStack[index].url = new
+        }
     }
 }

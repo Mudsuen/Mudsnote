@@ -1,41 +1,48 @@
 import AppKit
 import MudsnoteCore
 
-@MainActor final class LibraryWindow: NSWindow {
+@MainActor
+final class LibraryWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let owner = windowController as? LibraryWindowController,
            owner.isShowingOverview,
-           owner.overviewView?.performKeyEquivalent(with: event) == true { return true }
+           owner.overviewView?.performKeyEquivalent(with: event) == true {
+            return true
+        }
         return super.performKeyEquivalent(with: event)
     }
 }
 
-@MainActor final class OverviewRailView: NSView { override var isFlipped: Bool { true } }
-
-@MainActor final class OverviewContentHost: NSView {
+@MainActor
+final class OverviewContentHost: NSView {
     override var isFlipped: Bool { true }
     weak var owner: LibraryWindowController?
+
     override func layout() {
         super.layout()
         guard let owner else { return }
         if owner.isShowingOverview {
             let inset = safeAreaInsets.top
             owner.overviewView?.frame = NSRect(x: 0, y: inset, width: bounds.width, height: max(0, bounds.height - inset))
+        } else {
+            owner.regularEditorView?.frame = bounds
         }
-        else { owner.regularEditorView?.frame = bounds }
     }
 }
 
-@MainActor final class OverviewMenuItem: NSMenuItem {
+@MainActor
+final class OverviewMenuItem: NSMenuItem {
     var invoke: () -> Void
+
     init(_ title: String, invoke: @escaping () -> Void) {
         self.invoke = invoke
         super.init(title: title, action: #selector(pressed), keyEquivalent: "")
         target = self
     }
+
     required init(coder: NSCoder) { fatalError() }
+
     @objc func pressed() {
-        // Let AppKit finish restoring menu focus before opening an inline editor.
         let action = invoke
         DispatchQueue.main.async { action() }
     }
@@ -74,14 +81,17 @@ extension LibraryWindowController {
         for item in actions {
             let button = LibraryRailButton(title: item.0, symbol: item.1, action: item.2)
             button.identifier = NSUserInterfaceItemIdentifier("OverviewRail-" + item.1)
-            rail.buttons.append((item.0, button)); rail.addSubview(button)
+            rail.buttons.append((item.0, button))
+            rail.addSubview(button)
         }
         let settings = LibraryRailButton(title: "设置", symbol: "ellipsis") {
-            if let item = NSApp.mainMenu?.items.first?.submenu?.items.first(where: { $0.title.hasPrefix("设置") }), let selector = item.action {
+            if let item = NSApp.mainMenu?.items.first?.submenu?.items.first(where: { $0.title.hasPrefix("设置") }),
+               let selector = item.action {
                 NSApp.sendAction(selector, to: item.target, from: item)
             }
         }
-        rail.settings = settings; rail.addSubview(settings)
+        rail.settings = settings
+        rail.addSubview(settings)
         return rail
     }
 
@@ -115,97 +125,94 @@ extension LibraryWindowController {
     }
 
     @objc func showOverview() {
-        if !isShowingOverview, !beginLibraryPageNavigation() { return }
+        if !isShowingOverview {
+            guard beginLibraryPageNavigation() else { return }
+            do {
+                try saveCurrentNoteIfNeeded(allowBackgroundHandoff: true)
+            } catch {
+                presentErrorAlert(message: "无法保存当前笔记", details: error.localizedDescription)
+                return
+            }
+        }
         guard commitOverviewEditor() else { return }
         if overviewState == nil {
             do { overviewState = try noteStore.loadOverview() }
-            catch { presentErrorAlert(message: "无法读取总览", details: error.localizedDescription); return }
+            catch {
+                presentErrorAlert(message: "无法读取总览", details: error.localizedDescription)
+                return
+            }
         }
         if overviewView == nil, let host = overviewHost {
             let overview = LibraryOverviewView(owner: self)
             overviewView = overview
             host.addSubview(overview)
         }
+
         cancelActiveNoteLoad()
         isLoadingInitialNote = false
         releaseDeferredLaunchWorkIfReady()
-        if let id = overviewView?.selectedID { overviewView?.cards[id]?.embed(nil) }
-        overviewView?.selectedID = nil
-        overviewView?.activeNode = nil
-        if let editor = regularEditorView { overviewHost?.addSubview(editor) }
+
         isShowingOverview = true
         updateDocumentTabBar()
         _ = clearSearchFromKeyboard(reload: false)
         setSidebarSearchPresented(false)
-        _ = setSourceListVisibleForLibrary(false)
+        // Collapse sidebar visually for Overview without overwriting the user's persisted sidebar preference.
+        _ = setSourceListVisibleForLibrary(false, persists: false)
+
+        regularEditorView?.isHidden = true
         overviewView?.isHidden = false
-        if overviewView?.selectedID == nil { regularEditorView?.isHidden = true }
-        setSidebarPresentation(.list, animated: false, persists: false)
-        selectedScope = .all
-        reloadNotes(loadFirstIfNeeded: false, refreshCounts: false)
+
         if overviewState?.seeded != true, !sourceCountSnapshot.isEmpty {
-            _ = changeOverview { state in
+            _ = changeOverview(recordUndo: false) { state in
                 if state.cards.isEmpty {
                     for note in sourceCountSnapshot.sorted(by: { $0.modifiedAt > $1.modifiedAt }).prefix(4) {
-                        _ = state.add(note.url, areaID: state.areas.first(where: { note.tags.contains($0.title) || note.url.deletingLastPathComponent().lastPathComponent == $0.title })?.id)
+                        let matchedArea = state.areas.first {
+                            note.tags.contains($0.title) || note.url.deletingLastPathComponent().lastPathComponent == $0.title
+                        }?.id
+                        _ = state.add(note.url, areaID: matchedArea)
                     }
                 }
                 state.seeded = true
             }
         }
+
         refreshOverview()
+        updateSidebarScopeButton()
         overviewHost?.needsLayout = true
-        window?.contentView?.layoutSubtreeIfNeeded()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.isShowingOverview, let overview = self.overviewView,
-                  overview.activeNode == nil else { return }
-            self.overviewHost?.layoutSubtreeIfNeeded()
-            overview.resetViewport()
-        }
+        overviewHost?.layoutSubtreeIfNeeded()
+        overviewView?.restoreViewportStateIfNeeded()
+        overviewView?.focusFirstResponder()
     }
 
-    @discardableResult func commitOverviewEditor() -> Bool {
-        guard overviewView?.commitTopicEditing() != false else { return false }
-        // A read-only overview has no embedded editor to serialize or drain.
-        guard !isShowingOverview || overviewView?.selectedID != nil else { return true }
-        // End input-method composition before serializing the shared editor.
-        if let responder = window?.firstResponder as? NSView,
-           let editor = regularEditorView,
-           responder === editor || responder.isDescendant(of: editor) {
-            window?.makeFirstResponder(nil)
-        }
-        do { drainBackgroundAutosaves(); try saveCurrentNoteIfNeeded(); return true }
-        catch { presentErrorAlert(message: "无法保存笔记", details: error.localizedDescription); return false }
+    @discardableResult
+    func commitOverviewEditor() -> Bool {
+        overviewView?.commitTopicEditing() ?? true
     }
 
-    @discardableResult func leaveOverview() -> Bool {
+    @discardableResult
+    func leaveOverview() -> Bool {
         guard isShowingOverview else { return true }
         guard commitOverviewEditor() else { return false }
-        overviewView?.restoreEditorAppearance()
-        overviewView?.finishCardTransition()
+        overviewView?.captureViewportState()
         cancelActiveNoteLoad()
         isLoadingInitialNote = false
         releaseDeferredLaunchWorkIfReady()
-        if let id = overviewView?.selectedID { overviewView?.cards[id]?.embed(nil) }
-        overviewView?.selectedID = nil
         isShowingOverview = false
+        overviewView?.isHidden = true
+        regularEditorView?.isHidden = false
         updateSidebarScopeButton()
         updateDocumentTabBar()
-        overviewView?.isHidden = true
-        if let editor = regularEditorView, let host = overviewHost {
-            editor.removeFromSuperview(); host.addSubview(editor); editor.isHidden = false
-        }
         overviewHost?.needsLayout = true
         return true
     }
 
     func refreshOverview() {
-        guard let state = overviewState else { return }
-        guard isShowingOverview else { return }
+        guard isShowingOverview, let state = overviewState else { return }
         overviewView?.update(state, notes: sourceCountSnapshot)
     }
 
-    @discardableResult func changeOverview(
+    @discardableResult
+    func changeOverview(
         recordUndo: Bool = true,
         _ change: (inout NoteOverview) -> Void
     ) -> Bool {
@@ -213,156 +220,138 @@ extension LibraryWindowController {
         let previous = next
         change(&next)
         guard next != previous else { return true }
-        do { try noteStore.saveOverview(next) }
-        catch { presentErrorAlert(message: "无法保存总览", details: error.localizedDescription); return false }
         overviewState = next
+        noteStore.enqueueOverviewSave(next) { [weak self] error in
+            Task { @MainActor [weak self] in
+                self?.presentErrorAlert(message: "无法保存总览", details: error.localizedDescription)
+            }
+        }
         if recordUndo { overviewView?.recordChange(from: previous) }
         refreshOverview()
         return true
     }
 
-    func toggleOverviewCard(_ id: UUID) {
+    /// Opens an Overview card directly in the main full-width editor (Option A).
+    /// Pressing Back or clicking "总览" returns to Overview with focused root & scroll preserved.
+    func openOverviewCard(_ id: UUID) {
         guard let card = overviewState?.cards.first(where: { $0.id == id }) else { return }
-        if overviewView?.selectedID == id {
-            guard commitOverviewEditor() else { return }
-            overviewView?.restoreEditorAppearance()
-            overviewView?.cards[id]?.embed(nil)
-            overviewView?.selectedID = nil
-            updateDocumentTabBar()
-            regularEditorView?.isHidden = true
-            if let editor = regularEditorView { overviewHost?.addSubview(editor) }
-            overviewView?.invalidatePreview(id)
-            refreshOverview()
+        let standardized = card.url.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: standardized.path) else {
+            presentErrorAlert(message: "无法打开笔记", details: "原笔记文件已被移动或删除：\(standardized.lastPathComponent)")
             return
         }
-        let note = sourceCountSnapshot.first { $0.url.standardizedFileURL == card.url.standardizedFileURL }
-            ?? NoteSearchResult(url: card.url, title: card.url.deletingPathExtension().lastPathComponent, snippet: "", modifiedAt: Date())
-        openOverviewNote(note)
-    }
-
-    func openOverviewNote(_ note: NoteSearchResult) {
-        guard commitOverviewEditor(), regularEditorView != nil else { return }
-        overviewView?.finishCardTransition()
-        cancelActiveNoteLoad()
-        let generation = noteLoadGeneration
-        let revision = editorContentRevision
-        let loader = noteLoader
-        noteLoadTask = Task { [weak self] in
-            let result = await Task.detached { Result { try loader(note.url) } }.value
-            guard !Task.isCancelled, let self, self.isShowingOverview, generation == self.noteLoadGeneration, revision == self.editorContentRevision else { return }
-            self.noteLoadTask = nil
-            switch result {
-            case .failure(let error): self.presentErrorAlert(message: "无法打开笔记", details: error.localizedDescription)
-            case .success(let loaded): _ = self.finishOpeningOverviewNote(note, loaded: loaded)
-            }
+        let note = sourceCountSnapshot.first { $0.url.standardizedFileURL == standardized }
+            ?? NoteSearchResult(
+                url: standardized,
+                title: standardized.deletingPathExtension().lastPathComponent,
+                snippet: "",
+                modifiedAt: Date()
+            )
+        load(note: note)
+        if !isShowingOverview {
+            window?.makeFirstResponder(editorTextView)
         }
     }
 
-    @discardableResult func finishOpeningOverviewNote(_ note: NoteSearchResult, loaded: LoadedLibraryNote) -> Bool {
-        guard let editor = regularEditorView,
-              changeOverview({ _ = $0.add(note.url) }),
-              let id = overviewState?.cards.first(where: { $0.url.standardizedFileURL == note.url.standardizedFileURL })?.id else { return false }
-        if let old = overviewView?.selectedID { overviewView?.cards[old]?.embed(nil) }
-        isLoadingInitialNote = false; isCreatingNewNote = false
-        applyLoadedNoteResult(.success(loaded), for: note)
-        overviewView?.selectedID = id
-        updateDocumentTabBar()
-        editor.isHidden = false
-        overviewView?.cards[id]?.embed(editor)
-        overviewView?.revealCard(id)
-        // The shared editor was measured in the previous pane. Finish its new
-        // card layout before revealing the caret or accepting text input.
-        editor.layoutSubtreeIfNeeded()
-        layoutEditorStatusLabel()
-        editorTextView.scrollRangeToVisible(editorTextView.selectedRange())
-        window?.makeFirstResponder(editorTextView)
-        return true
-    }
-
-    func createNoteInOverview(area: UUID? = nil, position: NoteOverview.MapPosition? = nil) {
-        guard isShowingOverview else { return }
-        guard commitOverviewEditor() else { return }
+    func createNoteInOverview(area: UUID? = nil) {
+        guard isShowingOverview, commitOverviewEditor() else { return }
         do {
             let url = try noteStore.saveNewNote(title: "", body: "", in: noteStore.notesDirectory)
-            if area != nil || position != nil {
-                guard changeOverview({ state in
-                    let id = state.add(url, areaID: area)
-                    if let index = state.cards.firstIndex(where: { $0.id == id }) { state.cards[index].mapPosition = position }
-                }) else { return }
-            }
+            guard changeOverview({ _ = $0.add(url, areaID: area) }) else { return }
             let note = NoteSearchResult(url: url, title: "未命名笔记", snippet: "", modifiedAt: Date())
-            openOverviewNote(note)
-        } catch { presentErrorAlert(message: "无法新建笔记", details: error.localizedDescription) }
-    }
-
-    func pickOverviewNote(area: UUID?, connecting: UUID?, position: NoteOverview.MapPosition? = nil) {
-        let candidates = sourceCountSnapshot.sorted { $0.modifiedAt > $1.modifiedAt }
-        let alert = NSAlert()
-        alert.messageText = connecting == nil ? "添加笔记到总览" : "关联笔记"
-        let picker = NSComboBox(frame: NSRect(x: 0, y: 0, width: 440, height: 28))
-        let labels = candidates.map { $0.title + " — " + $0.url.lastPathComponent }
-        picker.addItems(withObjectValues: labels)
-        picker.completes = true
-        picker.numberOfVisibleItems = 14
-        alert.accessoryView = picker
-        alert.addButton(withTitle: "添加")
-        alert.addButton(withTitle: "取消")
-        alert.window.initialFirstResponder = picker
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let exactLabels = labels.indices.filter { labels[$0] == picker.stringValue }
-        let exactLabel = exactLabels.count == 1 ? exactLabels[0] : nil
-        let matchingTitles = candidates.indices.filter { candidates[$0].title == picker.stringValue }
-        let index = picker.indexOfSelectedItem >= 0 ? picker.indexOfSelectedItem
-            : exactLabel ?? (matchingTitles.count == 1 ? matchingTitles[0] : -1)
-        guard candidates.indices.contains(index) else { presentErrorAlert(message: "请选择一篇笔记", details: "从列表中选择要关联的笔记。"); return }
-        _ = changeOverview {
-            let id = $0.add(candidates[index].url, areaID: area)
-            if let position, let index = $0.cards.firstIndex(where: { $0.id == id }) { $0.cards[index].mapPosition = position }
-            if let connecting { $0.connect(connecting, id) }
+            LibraryNoteListProjection.upsertByModifiedDate(
+                note,
+                into: &sourceCountSnapshot,
+                replacingPaths: [url.standardizedFileURL.path],
+                limit: Self.sourceCountSnapshotLimit
+            )
+            load(note: note)
+            if !isShowingOverview {
+                window?.makeFirstResponder(editorTextView)
+            }
+        } catch {
+            presentErrorAlert(message: "无法新建笔记", details: error.localizedDescription)
         }
     }
 
-    func overviewCardMenu(_ id: UUID) {
-        guard let state = overviewState, let anchor = overviewView?.cards[id] else { return }
+    func pickOverviewNote(area: UUID?) {
+        guard let window else { return }
+        let picker = OverviewNotePickerController(notes: sourceCountSnapshot) { [weak self] selected in
+            _ = self?.changeOverview { _ = $0.add(selected.url, areaID: area) }
+        }
+        let sheetWindow = NSWindow(contentViewController: picker)
+        sheetWindow.styleMask = [.titled, .closable]
+        sheetWindow.setContentSize(NSSize(width: 460, height: 360))
+        window.beginSheet(sheetWindow)
+    }
+
+    func makeOverviewCardContextMenu(_ id: UUID) -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(OverviewMenuItem(overviewView?.selectedID == id ? "收起笔记" : "编辑笔记") { [weak self] in self?.toggleOverviewCard(id) })
-        menu.addItem(OverviewMenuItem("关联笔记…") { [weak self] in self?.pickOverviewNote(area: nil, connecting: id) })
+        guard let state = overviewState else { return menu }
+        menu.addItem(OverviewMenuItem("打开笔记") { [weak self] in self?.openOverviewCard(id) })
+
         let areaItem = NSMenuItem(title: "归属", action: nil, keyEquivalent: "")
         let areaMenu = NSMenu()
         let currentArea = state.cards.first { $0.id == id }?.areaID
         let unassigned = OverviewMenuItem("未归属") { [weak self] in
-            _ = self?.changeOverview { state in if let index = state.cards.firstIndex(where: { $0.id == id }) { state.cards[index].areaID = nil } }
+            _ = self?.changeOverview { state in
+                if let index = state.cards.firstIndex(where: { $0.id == id }) {
+                    state.cards[index].areaID = nil
+                }
+            }
         }
-        unassigned.state = currentArea == nil ? .on : .off; areaMenu.addItem(unassigned)
+        unassigned.state = currentArea == nil ? .on : .off
+        areaMenu.addItem(unassigned)
+
         let contentIndex = overviewView?.contentIndex ?? OverviewContentIndex(state)
         let tree = contentIndex.tree
         for area in state.areas {
             let path = tree.ancestors(of: .area(area.id)).reversed().compactMap { node -> String? in
-                if case .area(let id) = node { return contentIndex.areas[id]?.title }; return nil
+                if case .area(let areaID) = node { return contentIndex.areas[areaID]?.title }
+                return nil
             } + [area.title]
             let item = OverviewMenuItem(path.joined(separator: " / ")) { [weak self] in
-                _ = self?.changeOverview { state in if let index = state.cards.firstIndex(where: { $0.id == id }) { state.cards[index].areaID = area.id } }
+                _ = self?.changeOverview { state in
+                    if let index = state.cards.firstIndex(where: { $0.id == id }) {
+                        state.cards[index].areaID = area.id
+                    }
+                }
             }
-            item.state = currentArea == area.id ? .on : .off; areaMenu.addItem(item)
+            item.state = currentArea == area.id ? .on : .off
+            areaMenu.addItem(item)
         }
-        areaItem.submenu = areaMenu; menu.addItem(areaItem)
-        for edge in state.connections where edge.from == id || edge.to == id {
-            let other = edge.from == id ? edge.to : edge.from
-            let name = state.cards.first { $0.id == other }?.url.deletingPathExtension().lastPathComponent ?? "笔记"
-            menu.addItem(OverviewMenuItem("取消关联：" + name) { [weak self] in _ = self?.changeOverview { $0.connections.removeAll { $0 == edge } } })
-        }
+        areaItem.submenu = areaMenu
+        menu.addItem(areaItem)
+
         menu.addItem(.separator())
-        menu.addItem(OverviewMenuItem("仅从总览移出") { [weak self] in
-            guard let self, self.commitOverviewEditor() else { return }
-            if self.overviewView?.selectedID == id { self.toggleOverviewCard(id) }
-            _ = self.changeOverview { $0.removeCard(id) }
+        menu.addItem(OverviewMenuItem("从总览移出") { [weak self] in
+            self?.overviewView?.removeFromOverview(.card(id))
         })
-        menu.addItem(OverviewMenuItem("删除笔记") { [weak self] in
-            _ = self?.deleteOverviewCard(id)
+        menu.addItem(OverviewMenuItem("将笔记移到废纸篓…") { [weak self] in
+            self?.confirmDeleteOverviewCard(id)
         })
-        if let event = NSApp.currentEvent, event.type == .rightMouseDown {
-            NSMenu.popUpContextMenu(menu, with: event, for: anchor)
-        } else { menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.width - 130, y: anchor.bounds.height - 32), in: anchor) }
+        return menu
+    }
+
+    func confirmDeleteOverviewCard(_ id: UUID) {
+        guard let card = overviewState?.cards.first(where: { $0.id == id }) else { return }
+        let title = overviewView?.nodeTitle(.card(id)) ?? card.url.deletingPathExtension().lastPathComponent
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "将笔记“\(title)”移到废纸篓？"
+        alert.informativeText = "该操作会将原 Markdown 笔记移入“最近删除”，并从总览中移除。"
+        let trashButton = alert.addButton(withTitle: "移到废纸篓")
+        trashButton.hasDestructiveAction = true
+        alert.addButton(withTitle: "仅从总览移出")
+        alert.addButton(withTitle: "取消")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            _ = deleteOverviewCard(id)
+        case .alertSecondButtonReturn:
+            overviewView?.removeFromOverview(.card(id))
+        default:
+            break
+        }
     }
 
     @discardableResult
@@ -370,15 +359,12 @@ extension LibraryWindowController {
         guard let card = overviewState?.cards.first(where: { $0.id == id }),
               commitOverviewEditor() else { return false }
         let parentNode = overviewView?.contentIndex.tree.parents[.card(id)] ?? .root
-        if overviewView?.selectedID == id {
-            toggleOverviewCard(id)
-            guard overviewView?.selectedID == nil else { return false }
-        }
         guard trashOverviewNoteURLs([card.url]) else { return false }
         let changed = changeOverview(recordUndo: false) { $0.removeCard(id) }
         if changed {
             overviewView?.structuralUndo.removeAllActions()
             overviewView?.activeNode = parentNode
+            overviewView?.reloadActivePresentation()
         }
         return changed
     }
@@ -387,7 +373,7 @@ extension LibraryWindowController {
         guard case .area = node, let state = overviewState else { return }
         let tree = overviewView?.contentIndex.tree ?? OverviewTree(state)
         let descendantCardCount = tree.descendants(of: node).reduce(into: 0) { count, child in
-            if case .card = child { count += 1 }
+            if child.isCard { count += 1 }
         }
         if descendantCardCount == 0 {
             _ = deleteOverviewTopic(node, deleteContainedNotes: false)
@@ -416,13 +402,10 @@ extension LibraryWindowController {
     func deleteOverviewTopic(_ node: OverviewNodeID, deleteContainedNotes: Bool) -> Bool {
         guard case .area = node,
               let state = overviewState,
-              overviewView?.prepareStructureChange() != false else { return false }
+              commitOverviewEditor() else { return false }
         let tree = overviewView?.contentIndex.tree ?? OverviewTree(state)
         let removed = Set([node] + tree.descendants(of: node))
-        let cardIDs = Set(removed.compactMap { node -> UUID? in
-            if case .card(let id) = node { return id }
-            return nil
-        })
+        let cardIDs = Set(removed.compactMap(\.cardID))
         let parentNode = tree.parents[node] ?? .root
         if deleteContainedNotes, !cardIDs.isEmpty {
             let urls = state.cards.filter { cardIDs.contains($0.id) }.map(\.url)
@@ -436,6 +419,7 @@ extension LibraryWindowController {
         if changed {
             if deleteContainedNotes { overviewView?.structuralUndo.removeAllActions() }
             overviewView?.activeNode = parentNode
+            overviewView?.reloadActivePresentation()
         }
         return changed
     }
@@ -517,15 +501,49 @@ extension LibraryWindowController {
         return true
     }
 
+    // MARK: - Vault -> Overview URL Synchronization
+
+    private func ensureOverviewLoadedForSync() -> Bool {
+        if overviewState != nil { return true }
+        overviewState = try? noteStore.loadOverview()
+        return overviewState != nil
+    }
+
     func remapOverviewAfterSave(previousURL: URL?, savedURL: URL) {
-        guard let previousURL, var state = overviewState,
-              let id = state.cards.first(where: { $0.url.standardizedFileURL == previousURL.standardizedFileURL })?.id else { return }
-        if previousURL.standardizedFileURL != savedURL.standardizedFileURL {
-            state.remap(previousURL, to: savedURL)
-            do { try noteStore.saveOverview(state); overviewState = state }
-            catch { presentErrorAlert(message: "笔记已保存，总览位置未更新", details: error.localizedDescription) }
+        guard let previousURL,
+              previousURL.standardizedFileURL != savedURL.standardizedFileURL,
+              ensureOverviewLoadedForSync() else {
+            refreshOverview()
+            return
         }
-        overviewView?.invalidatePreview(id)
-        refreshOverview()
+        let oldPath = previousURL.standardizedFileURL.path
+        guard overviewState?.cards.contains(where: { $0.url.standardizedFileURL.path == oldPath }) == true else {
+            return
+        }
+        _ = changeOverview(recordUndo: false) { $0.remap(previousURL, to: savedURL) }
+    }
+
+    func remapOverviewAfterNotesMoved(from sourceURLs: [URL], to destinationURLs: [URL]) {
+        guard !sourceURLs.isEmpty, ensureOverviewLoadedForSync() else { return }
+        let sourcePaths = Set(sourceURLs.map { $0.standardizedFileURL.path })
+        guard overviewState?.cards.contains(where: { sourcePaths.contains($0.url.standardizedFileURL.path) }) == true else {
+            return
+        }
+        _ = changeOverview(recordUndo: false) { state in
+            for (oldURL, newURL) in zip(sourceURLs, destinationURLs) {
+                state.remap(oldURL, to: newURL)
+            }
+        }
+    }
+
+    func remapOverviewAfterFolderRename(from sourceURL: URL, to destinationURL: URL) {
+        guard ensureOverviewLoadedForSync() else { return }
+        let prefix = sourceURL.standardizedFileURL.path + "/"
+        guard overviewState?.cards.contains(where: { $0.url.standardizedFileURL.path.hasPrefix(prefix) }) == true else {
+            return
+        }
+        _ = changeOverview(recordUndo: false) { state in
+            _ = state.remapFolder(sourceURL, to: destinationURL)
+        }
     }
 }

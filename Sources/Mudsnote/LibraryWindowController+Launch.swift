@@ -60,7 +60,7 @@ extension LibraryWindowController {
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
         if startsInOverview {
-            if let overviewView { window.makeFirstResponder(overviewView) }
+            overviewView?.focusFirstResponder()
         } else if noteListViewMode == .gallery {
             window.makeFirstResponder(galleryCollectionView)
         } else if selectedURL == nil {
@@ -401,6 +401,7 @@ extension LibraryWindowController {
         internallyMutatedDirectoryPaths.removeAll()
         deferredFileSystemChangesDuringAutosave.removeAll()
         overviewView?.cancelPendingWork()
+        noteStore.flushPendingOverviewSaves()
         editorTextView.dismissSelectionFormattingPanel()
         editorTextView.undoManager?.removeAllActions()
         attachmentQuickLookController.dismiss()

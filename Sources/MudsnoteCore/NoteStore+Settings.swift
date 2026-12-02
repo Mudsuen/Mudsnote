@@ -164,10 +164,6 @@ extension NoteStore {
         set { defaults.set(newValue, forKey: NoteStoreDefaultsKey.libraryOverviewMode) }
     }
 
-    public var libraryOverviewAppearanceRawValue: Int {
-        get { defaults.integer(forKey: NoteStoreDefaultsKey.libraryOverviewAppearance) }
-        set { defaults.set(newValue, forKey: NoteStoreDefaultsKey.libraryOverviewAppearance) }
-    }
     public var libraryOverviewMapStructureRawValue: Int {
         get { defaults.integer(forKey: NoteStoreDefaultsKey.libraryOverviewMapStructure) }
         set { defaults.set(newValue, forKey: NoteStoreDefaultsKey.libraryOverviewMapStructure) }

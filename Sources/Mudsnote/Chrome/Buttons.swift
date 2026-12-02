@@ -391,3 +391,69 @@ final class FocusAwareGhostButton: NSButton {
         )
     }
 }
+
+/// Lightweight hoverable chrome button used by toolbar, sidebar, and overview header controls.
+@MainActor
+final class OverviewActionButton: NSButton {
+    var invoke: (() -> Void)?
+    var drawsHoverBackground = true
+    private var hoverTrackingArea: NSTrackingArea?
+    private(set) var isPointerHovered = false
+
+    init(_ title: String, symbol: String? = nil, action: @escaping () -> Void) {
+        super.init(frame: .zero)
+        self.title = title
+        self.invoke = action
+        bezelStyle = .rounded
+        isBordered = false
+        font = .systemFont(ofSize: 12)
+        target = self
+        self.action = #selector(pressed)
+        if let symbol {
+            image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+                .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+            imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+        }
+        setAccessibilityLabel(title)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func pressed() { invoke?() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+        setPointerHovered(LibraryPointerTracking.containsPointer(in: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        setPointerHovered(LibraryPointerTracking.contains(self, event: event))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setPointerHovered(false)
+    }
+
+    func setPointerHovered(_ hovered: Bool) {
+        guard isPointerHovered != hovered else { return }
+        isPointerHovered = hovered
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if drawsHoverBackground && isEnabled && isPointerHovered {
+            NSColor.labelColor.withAlphaComponent(0.10).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
+        }
+        super.draw(dirtyRect)
+    }
+}

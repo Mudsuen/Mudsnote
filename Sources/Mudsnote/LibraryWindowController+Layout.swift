@@ -110,10 +110,12 @@ extension LibraryWindowController {
     }
 
     @discardableResult
-    func setSourceListVisibleForLibrary(_ isVisible: Bool) -> Bool {
+    func setSourceListVisibleForLibrary(_ isVisible: Bool, persists: Bool = true) -> Bool {
         guard let sourceListView else { return false }
         guard isSourceListVisibleForLibrary != isVisible else { return isVisible }
-        noteStore.librarySourceListVisible = isVisible
+        if persists {
+            noteStore.librarySourceListVisible = isVisible
+        }
         applySourceVisibilityChrome(isVisible)
         if let sourceSplitViewItem {
             sourceSplitViewItem.isCollapsed = !isVisible
