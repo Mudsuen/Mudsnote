@@ -155,7 +155,7 @@ struct MarkdownNoteLinkPicker: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.mudsnotePlain)
             .accessibilityIdentifier("note-link-candidate-\(note.relativePath)")
         }
         .overlay {
@@ -225,7 +225,7 @@ struct MarkdownTagSuggestions: View {
                     .padding(.vertical, 8)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.mudsnotePlain)
                 .accessibilityIdentifier("tag-suggestion-\(tag)")
             }
         }
@@ -268,7 +268,7 @@ struct MarkdownNoteMentionSuggestions: View {
                     .padding(.vertical, 8)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.mudsnotePlain)
                 .accessibilityIdentifier("note-mention-\(note.relativePath)")
             }
         }

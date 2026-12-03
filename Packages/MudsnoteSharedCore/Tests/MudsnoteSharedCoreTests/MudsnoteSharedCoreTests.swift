@@ -208,5 +208,20 @@ struct MudsnoteSharedCoreTests {
 
         let hits = try #require(index.search(query: "roadmap"))
         #expect(hits.first?.path == "/vault/title.md")
+
+        let accented = SQLiteNoteIndexRecord(
+            path: "/vault/accented.md",
+            modifiedAt: 400,
+            createdAt: 400,
+            fileSize: 30,
+            title: "Café ＫＮＯＣＫ",
+            body: "Résumé 短密码",
+            snippet: "Résumé",
+            tags: ["工具"]
+        )
+        #expect(index.applyIncrementalChanges(rootsKey: ["/vault"], upserts: [accented], deletes: []))
+        #expect(index.search(query: "cafe resume")?.map(\.path) == ["/vault/accented.md"])
+        #expect(index.search(query: "knock短密码")?.map(\.path) == ["/vault/accented.md"])
+        #expect(index.search(query: "工具 knock")?.map(\.path) == ["/vault/accented.md"])
     }
 }

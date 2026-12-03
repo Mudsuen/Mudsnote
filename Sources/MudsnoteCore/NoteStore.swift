@@ -11,7 +11,7 @@ public final class NoteStore: @unchecked Sendable {
     public static let maximumPanelOpacity = 0.96
     public static let defaultPanelOpacity = 0.78
     public static let attachmentDirectoryName = "Attachments"
-    static let searchIndexSchemaVersion = 12
+    static let searchIndexSchemaVersion = 13
     static let maximumSearchIndexedFileSize: UInt64 = 8 * 1_024 * 1_024
     static let maximumSearchIndexDiskCacheSize: UInt64 = 64 * 1_024 * 1_024
 
@@ -43,6 +43,7 @@ public final class NoteStore: @unchecked Sendable {
     var dirtySearchIndexPaths = Set<String>()
     var searchIndexRequiresFullRefresh = false
     var searchIndexRevision: UInt64 = 0
+    var sqliteIndexedRevision: UInt64?
     var searchIndexEntryReadCountForTesting = 0
     var searchIndexSignatureReadCountForTesting = 0
     var searchIndexBuildWillReadForTesting: (() -> Void)?

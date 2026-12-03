@@ -20,7 +20,7 @@ struct NoteFileButton: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("markdown-file-row-\(file.id)")
         .modifier(NoteLifecycleActions(file: file))
     }
@@ -276,7 +276,7 @@ struct NoteMovePicker: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .disabled(movingDestination != nil)
         .accessibilityIdentifier("move-note-destination-\(destinationID)")
     }

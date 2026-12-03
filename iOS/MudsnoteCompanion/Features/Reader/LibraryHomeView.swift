@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import UIKit
 
@@ -416,8 +417,24 @@ extension View {
     }
 }
 
+@MainActor
+@Observable
+final class HomeTitleScrollState {
+    var collapseProgress: CGFloat = 0
+
+    func updateCollapseProgress(_ nextProgress: CGFloat) {
+        guard abs(collapseProgress - nextProgress) > 0.001 else { return }
+        collapseProgress = nextProgress
+    }
+
+    func reset() {
+        guard collapseProgress != 0 else { return }
+        collapseProgress = 0
+    }
+}
+
 struct HomeTitleTransitionModifier: ViewModifier {
-    @Binding var progress: CGFloat
+    let scrollState: HomeTitleScrollState
 
     func body(content: Content) -> some View {
         content.onGeometryChange(for: CGFloat.self) { proxy in
@@ -425,9 +442,75 @@ struct HomeTitleTransitionModifier: ViewModifier {
             guard frame.height > 0 else { return 0 }
             return min(1, max(0, 1 - (frame.maxY / frame.height)))
         } action: { nextProgress in
-            guard abs(progress - nextProgress) > 0.001 else { return }
-            progress = nextProgress
+            scrollState.updateCollapseProgress(nextProgress)
         }
+    }
+}
+
+private struct HomeLargeTitleHeaderView: View {
+    let title: String
+    let countText: String
+    let scrollState: HomeTitleScrollState
+
+    var body: some View {
+        let progress = scrollState.collapseProgress
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: 34, weight: .bold))
+                .foregroundStyle(MudsnoteColors.text)
+            Text(countText)
+                .font(.caption)
+                .foregroundStyle(MudsnoteColors.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .opacity(1 - progress)
+        .scaleEffect(
+            1 - (0.34 * progress),
+            anchor: .topLeading
+        )
+        .offset(y: -8 * progress)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(countText)
+        .accessibilityIdentifier("home-large-title")
+        .accessibilityHidden(progress >= 0.99)
+        .allowsHitTesting(progress < 0.99)
+        .modifier(
+            HomeTitleTransitionModifier(
+                scrollState: scrollState
+            )
+        )
+    }
+}
+
+private struct HomeCompactTitleView: View {
+    let title: String
+    let countText: String
+    let scrollState: HomeTitleScrollState
+
+    var body: some View {
+        let progress = scrollState.collapseProgress
+        VStack(spacing: -2) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(MudsnoteColors.text)
+            Text(countText)
+                .font(.caption)
+                .foregroundStyle(MudsnoteColors.muted)
+        }
+        .opacity(progress)
+        .scaleEffect(0.9 + (0.1 * progress))
+        .offset(y: 4 * (1 - progress))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(countText)
+        .accessibilityIdentifier(
+            progress >= 0.99
+                ? "home-compact-title"
+                : "home-compact-title-hidden"
+        )
+        .accessibilityHidden(progress < 0.99)
+        .allowsHitTesting(false)
     }
 }
 
@@ -465,7 +548,7 @@ struct LibraryHomeView: View {
     @State private var selectedHomeFolderPath = ""
     @State private var homeTimelineProjection = HomeTimelineProjection()
     @State private var homePageWindow = NoteListPageWindow()
-    @State private var homeTitleCollapseProgress: CGFloat = 0
+    @State private var homeTitleScrollState = HomeTitleScrollState()
     @AppStorage("mudsnote.ios.homeNoteViewStyle") private var viewStyleRawValue = NoteViewStyle.gallery.rawValue
     @AppStorage("mudsnote.ios.homeNoteSortOrder") private var sortOrderRawValue = NoteSortOrder.modified.rawValue
     @AppStorage("mudsnote.ios.homeNoteSortDirection") private var sortDirectionRawValue = NoteSortDirection.standard.rawValue
@@ -1040,56 +1123,19 @@ struct LibraryHomeView: View {
     }
 
     private var homeLargeTitleHeader: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(homeDisplayTitle)
-                .font(.system(size: 34, weight: .bold))
-                .foregroundStyle(MudsnoteColors.text)
-            Text(homeNoteCountText)
-                .font(.caption)
-                .foregroundStyle(MudsnoteColors.muted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .opacity(1 - homeTitleCollapseProgress)
-        .scaleEffect(
-            1 - (0.34 * homeTitleCollapseProgress),
-            anchor: .topLeading
-        )
-        .offset(y: -8 * homeTitleCollapseProgress)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(homeDisplayTitle)
-        .accessibilityValue(homeNoteCountText)
-        .accessibilityIdentifier("home-large-title")
-        .accessibilityHidden(homeTitleCollapseProgress >= 0.99)
-        .allowsHitTesting(homeTitleCollapseProgress < 0.99)
-        .modifier(
-            HomeTitleTransitionModifier(
-                progress: $homeTitleCollapseProgress
-            )
+        HomeLargeTitleHeaderView(
+            title: homeDisplayTitle,
+            countText: homeNoteCountText,
+            scrollState: homeTitleScrollState
         )
     }
 
     private var homeCompactTitle: some View {
-        VStack(spacing: -2) {
-            Text(homeDisplayTitle)
-                .font(.headline)
-                .foregroundStyle(MudsnoteColors.text)
-            Text(homeNoteCountText)
-                .font(.caption)
-                .foregroundStyle(MudsnoteColors.muted)
-        }
-        .opacity(homeTitleCollapseProgress)
-        .scaleEffect(0.9 + (0.1 * homeTitleCollapseProgress))
-        .offset(y: 4 * (1 - homeTitleCollapseProgress))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(homeDisplayTitle)
-        .accessibilityValue(homeNoteCountText)
-        .accessibilityIdentifier(
-            homeTitleCollapseProgress >= 0.99
-                ? "home-compact-title"
-                : "home-compact-title-hidden"
+        HomeCompactTitleView(
+            title: homeDisplayTitle,
+            countText: homeNoteCountText,
+            scrollState: homeTitleScrollState
         )
-        .accessibilityHidden(homeTitleCollapseProgress < 0.99)
-        .allowsHitTesting(false)
     }
 
     private var homeNoteCountText: String {
@@ -1291,7 +1337,7 @@ struct LibraryHomeView: View {
         searchFolderPath = ""
         persistLibraryFolderSelection()
         selectedHomeEntryIDs.removeAll()
-        homeTitleCollapseProgress = 0
+        homeTitleScrollState.reset()
         Task { @MainActor in
             await Task.yield()
             refreshHomeTimelineProjection(resetPagination: true)
@@ -1304,7 +1350,7 @@ struct LibraryHomeView: View {
         searchFolderPath = folder.relativePath
         persistLibraryFolderSelection()
         selectedHomeEntryIDs.removeAll()
-        homeTitleCollapseProgress = 0
+        homeTitleScrollState.reset()
         Task { @MainActor in
             await Task.yield()
             refreshHomeTimelineProjection(resetPagination: true)
@@ -1414,7 +1460,7 @@ struct LibraryHomeView: View {
                             isSelected: selectedHomeFolderPath.isEmpty
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.mudsnotePlain)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAddTraits(
                         selectedHomeFolderPath.isEmpty ? .isSelected : []
@@ -1578,7 +1624,7 @@ struct LibraryHomeView: View {
                     Image(systemName: compactDirectoryTags ? "list.bullet" : "square.grid.2x2")
                         .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.mudsnotePlain)
                 .accessibilityLabel(
                     compactDirectoryTags
                         ? String(localized: "Show tag list")
@@ -1619,7 +1665,7 @@ struct LibraryHomeView: View {
                                 .padding(.vertical, 8)
                                 .background(MudsnoteColors.card, in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.mudsnotePlain)
                         .accessibilityLabel(tag.name)
                         .accessibilityIdentifier("tag-link-\(tag.name)")
                     }
@@ -1633,7 +1679,7 @@ struct LibraryHomeView: View {
                         } label: {
                             TagDirectoryRow(tag: tag)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.mudsnotePlain)
                         .accessibilityLabel(tag.name)
                         .accessibilityValue("\(tag.count)")
                         .accessibilityIdentifier("tag-link-\(tag.name)")
@@ -1776,7 +1822,7 @@ struct LibraryHomeView: View {
                                     Capsule().stroke(MudsnoteColors.line, lineWidth: 1)
                                 }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.mudsnotePlain)
                         .accessibilityIdentifier("search-suggestion-\(suggestion.id)")
                     }
                 }
@@ -1798,7 +1844,7 @@ struct LibraryHomeView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("search-result-\(result.id)")
     }
 
@@ -1913,7 +1959,7 @@ struct DirectoryFolderTree: View {
                             .frame(width: 44, height: 58)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.mudsnotePlain)
                     .padding(.trailing, isManaging ? 88 : 0)
                     .accessibilityLabel(isExpanded ? "Collapse \(folder.name)" : "Expand \(folder.name)")
                     .accessibilityIdentifier("folder-disclosure-\(folder.relativePath)")

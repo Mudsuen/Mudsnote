@@ -533,4 +533,51 @@ struct SearchPerformanceTests {
         )
         #expect(relaunchLatency < .seconds(3))
     }
+
+    @Test
+    func sqliteFTSPrefiltersSelectiveQueriesBeforeScoring() throws {
+        let suiteName = "mudsnote.fts-prefilter-tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mudsnote-fts-prefilter-tests-\(UUID().uuidString)", isDirectory: true)
+        let notesDirectory = root.appendingPathComponent("Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: notesDirectory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        for index in 0..<80 {
+            let body = index < 2
+                ? "# Café Needle \(index)\n\nquasar résumé body \(index)\n"
+                : "# Filler \(index)\n\nordinary body text \(index)\n"
+            try body.write(
+                to: notesDirectory.appendingPathComponent("note-\(index).md"),
+                atomically: true,
+                encoding: .utf8
+            )
+        }
+
+        let store = NoteStore(
+            defaults: defaults,
+            legacyDefaults: nil,
+            appSupportDirectory: root.appendingPathComponent("AppSupport", isDirectory: true)
+        )
+        store.configurePreferredDirectories([notesDirectory], defaultDirectory: notesDirectory)
+        let session = store.makeSearchSession(roots: [notesDirectory])
+
+        let scoredCount = LockedSearchReadCounter()
+        store.searchIndexEntryWillMatchForTesting = {
+            _ = scoredCount.increment()
+        }
+
+        let results = session.searchNotes(query: "quasar resume", limit: 10)
+        #expect(results.count == 2)
+        #expect(scoredCount.snapshot() == 2)
+
+        let emptyResults = session.searchNotes(query: "nonexistenttoken", limit: 10)
+        #expect(emptyResults.isEmpty)
+        #expect(scoredCount.snapshot() == 2)
+    }
 }

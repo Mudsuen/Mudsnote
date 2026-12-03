@@ -78,6 +78,7 @@ enum LibraryNotesLayout {
     static let editorTopInset: CGFloat = 6.25
     static let editorHorizontalInset: CGFloat = 23
     static let editorTextContainerHorizontalInset: CGFloat = 2
+    static let editorMaxReadingWidth: CGFloat = 760
     static let editorBottomInset: CGFloat = 20
     static let editorDateRowHeight: CGFloat = 16
     static let editorDateToTitleSpacing: CGFloat = 4

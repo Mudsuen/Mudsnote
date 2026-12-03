@@ -811,7 +811,7 @@ struct MarkdownPreviewView: View {
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.mudsnotePlain)
                     .accessibilityLabel("Previous note")
                     .accessibilityIdentifier("reader-back-button")
                 }
@@ -846,7 +846,7 @@ struct MarkdownPreviewView: View {
                                 .frame(minWidth: 28, minHeight: 24)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.mudsnotePlain)
                         .accessibilityLabel("Edit Note")
                         .accessibilityIdentifier("reader-edit-button")
 
@@ -1135,7 +1135,7 @@ struct MarkdownPreviewView: View {
                     .padding(.vertical, 6)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.mudsnotePlain)
                 .accessibilityIdentifier("\(rowIdentifierPrefix)\(note.relativePath)")
             }
         }
@@ -1295,7 +1295,7 @@ struct MarkdownPreviewView: View {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(MudsnoteColors.muted)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.mudsnotePlain)
                     .accessibilityLabel("Clear Find")
                 }
             }
@@ -1682,7 +1682,7 @@ struct MarkdownPreviewView: View {
                 .font(.system(size: 20, weight: .semibold, design: .rounded))
                 .frame(width: 38, height: 44)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier(text == "#" ? "markdown-insert-tag" : "markdown-insert-mention")
     }
@@ -1698,7 +1698,7 @@ struct MarkdownPreviewView: View {
             Image(systemName: systemImage)
                 .frame(width: 38, height: 44)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityLabel(label)
         .accessibilityIdentifier("markdown-format-\(kind.identifier)")
     }
@@ -1871,10 +1871,13 @@ struct MarkdownPreviewView: View {
                 )
                     .font(.body.italic())
                     .foregroundStyle(MudsnoteColors.muted)
-                    .padding(.leading, 12)
-                    .overlay(alignment: .leading) {
-                        Rectangle().fill(MudsnoteColors.line).frame(width: 3)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        MudsnoteColors.well,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
             case .thematicBreak:
                 Divider()
                     .overlay(MudsnoteColors.line)
@@ -2119,7 +2122,7 @@ struct MarkdownPreviewView: View {
                 } label: {
                     attachmentLabel(attachment)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.mudsnotePlain)
                 .accessibilityIdentifier("preview-attachment-\(attachment.path)")
             } else {
                 attachmentLabel(attachment)
@@ -2168,7 +2171,7 @@ struct MarkdownPreviewView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(MudsnoteColors.card, in: RoundedRectangle(cornerRadius: 14))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("preview-attachment-\(attachment.path)")
     }
 
@@ -2187,7 +2190,7 @@ struct MarkdownPreviewView: View {
             .foregroundStyle(MudsnoteColors.primary)
             .padding(.vertical, 4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("preview-attachment-\(attachment.path)")
     }
 

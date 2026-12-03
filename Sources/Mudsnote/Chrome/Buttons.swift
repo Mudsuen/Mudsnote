@@ -49,7 +49,6 @@ final class HoverToolbarButton: NSButton {
         isBordered = false
         bezelStyle = .shadowlessSquare
         focusRingType = .none
-        contentTintColor = NSColor.white.withAlphaComponent(0.74)
         updateAppearance()
     }
 
@@ -135,7 +134,7 @@ final class HoverToolbarButton: NSButton {
         }
         layer?.borderWidth = 0
         layer?.borderColor = NSColor.clear.cgColor
-        alphaValue = isPressing ? 0.72 : (isWindowFocused ? 1.0 : 0.92)
+        alphaValue = isWindowFocused ? 1.0 : 0.92
         layer?.transform = isPressing
             ? CATransform3DMakeScale(0.97, 0.97, 1)
             : CATransform3DIdentity
@@ -268,7 +267,7 @@ final class FocusAwareAccentButton: ModernPillButton {
             background = accent.withAlphaComponent(0.34)
             border = .clear
         } else if isHighlighted {
-            background = accent.withAlphaComponent(isWindowFocused ? 0.80 : 0.62)
+            background = accent.withAlphaComponent(isWindowFocused ? 0.92 : 0.70)
             border = .clear
         } else if isHovered {
             background = accent.withAlphaComponent(isWindowFocused ? 0.96 : 0.72)
@@ -376,7 +375,7 @@ final class FocusAwareGhostButton: NSButton {
         layer?.backgroundColor = background.cgColor
         layer?.borderWidth = 0
         layer?.shadowOpacity = 0
-        alphaValue = isPressing ? 0.72 : (isWindowFocused ? 1.0 : 0.92)
+        alphaValue = isWindowFocused ? 1.0 : 0.92
         layer?.transform = isPressing
             ? CATransform3DMakeScale(0.97, 0.97, 1)
             : CATransform3DIdentity

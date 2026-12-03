@@ -18,6 +18,13 @@ final class OverviewContentHost: NSView {
     override var isFlipped: Bool { true }
     weak var owner: LibraryWindowController?
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = LibraryNotesPalette.windowBackground.cgColor
+        }
+    }
+
     override func layout() {
         super.layout()
         guard let owner else { return }

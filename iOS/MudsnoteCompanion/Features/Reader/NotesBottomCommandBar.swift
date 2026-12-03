@@ -30,7 +30,7 @@ struct NotesBottomCommandBar: ToolbarContent {
                         .background(Color.clear, in: Circle())
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.mudsnotePlain)
                 .tint(MudsnoteColors.text)
                 .accessibilityLabel("Quick note")
                 .accessibilityIdentifier("new-note-button")
@@ -58,7 +58,7 @@ struct NotesBottomCommandBar: ToolbarContent {
                         .background(Color.clear, in: Circle())
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.mudsnotePlain)
                 .tint(MudsnoteColors.text)
                 .accessibilityLabel("Quick note")
                 .accessibilityIdentifier("new-note-button")
@@ -80,7 +80,7 @@ struct NotesVoiceInputButton: View {
                 .background(Color.clear, in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .tint(MudsnoteColors.text)
         .accessibilityLabel("Quick recording")
         .accessibilityHint("Opens quick capture and starts recording")
@@ -130,7 +130,7 @@ struct NotesToolbarSearchField: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 16, weight: .semibold))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.mudsnotePlain)
                 .accessibilityLabel("Clear search")
                 .accessibilityIdentifier("clear-library-search")
             }

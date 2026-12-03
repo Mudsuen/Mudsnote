@@ -235,4 +235,62 @@ struct AuditOptimizationTests {
         #expect(overview.topicEditor.isHidden == true)
         #expect(controller.overviewState?.areas.first(where: { $0.id == targetID })?.title == "Architecture")
     }
+
+    @Test
+    func libraryPaletteAdaptsToLightAndDarkAppearancesAndCapsWideReadingMeasure() throws {
+        let light = try #require(NSAppearance(named: .aqua))
+        let dark = try #require(NSAppearance(named: .darkAqua))
+
+        func srgb(_ color: NSColor, under appearance: NSAppearance) -> (r: Int, g: Int, b: Int) {
+            var resolved = color
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.sRGB) ?? color
+            }
+            return (
+                Int((resolved.redComponent * 255).rounded()),
+                Int((resolved.greenComponent * 255).rounded()),
+                Int((resolved.blueComponent * 255).rounded())
+            )
+        }
+
+        let lightWindow = srgb(LibraryNotesPalette.windowBackground, under: light)
+        let darkWindow = srgb(LibraryNotesPalette.windowBackground, under: dark)
+        #expect(lightWindow == (0xF7, 0xF7, 0xF6))
+        #expect(darkWindow == (0x0A, 0x0A, 0x0A))
+
+        let lightSidebar = srgb(LibraryNotesPalette.sidebarBackground, under: light)
+        let darkSidebar = srgb(LibraryNotesPalette.sidebarBackground, under: dark)
+        #expect(lightSidebar == (0xF1, 0xF1, 0xF0))
+        #expect(darkSidebar == (0x11, 0x11, 0x11))
+
+        let lightCard = srgb(LibraryNotesPalette.cardBackground, under: light)
+        let darkCard = srgb(LibraryNotesPalette.cardBackground, under: dark)
+        #expect(lightCard == (0xFF, 0xFF, 0xFF))
+        #expect(darkCard == (0x16, 0x16, 0x16))
+
+        let ghostButton = FocusAwareGhostButton(frame: NSRect(x: 0, y: 0, width: 64, height: 28))
+        ghostButton.usesSubtlePressFeedback = true
+        ghostButton.highlight(true)
+        #expect(ghostButton.alphaValue == 1)
+        ghostButton.highlight(false)
+
+        let (store, root, suiteName, defaults) = try makeStore()
+        defer { cleanup(root: root, suiteName: suiteName, defaults: defaults) }
+        let controller = LibraryWindowController(
+            noteStore: store,
+            onOpenInSeparateWindow: { _ in },
+            onSave: { _ in },
+            onClose: {}
+        )
+        defer { controller.close() }
+        let window = try #require(controller.window)
+        window.setContentSize(NSSize(width: 1_500, height: 800))
+        window.contentView?.layoutSubtreeIfNeeded()
+        let scrollView = try #require(controller.editorTextView.enclosingScrollView)
+        scrollView.tile()
+        #expect(controller.editorTextView.textContainerInset.width > LibraryNotesLayout.editorTextContainerHorizontalInset)
+        let effectiveColumnWidth = controller.editorTextView.bounds.width
+            - (controller.editorTextView.textContainerInset.width * 2)
+        #expect(abs(effectiveColumnWidth - LibraryNotesLayout.editorMaxReadingWidth) <= 8)
+    }
 }

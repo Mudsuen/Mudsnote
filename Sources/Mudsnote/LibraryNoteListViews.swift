@@ -434,6 +434,8 @@ final class LibraryNoteClipView: NSClipView {
 
 @MainActor
 final class LibraryEditorScrollView: NSScrollView {
+    var onReadingMeasureChanged: (() -> Void)?
+
     override func accessibilityChildren() -> [Any]? {
         var children = super.accessibilityChildren() ?? []
         if let relations = documentView?.subviews.first(where: { $0 is NoteLinksView }) {
@@ -455,11 +457,31 @@ final class LibraryEditorScrollView: NSScrollView {
         super.mouseDown(with: event)
     }
 
+    override func layout() {
+        super.layout()
+        updateCenteredReadingMeasure()
+    }
+
     override func tile() {
         super.tile()
+        updateCenteredReadingMeasure()
         guard let verticalScroller else { return }
         var scrollerFrame = verticalScroller.frame
         scrollerFrame.origin.x = bounds.maxX - scrollerFrame.width
         verticalScroller.frame = scrollerFrame
+    }
+
+    private func updateCenteredReadingMeasure() {
+        guard let textView = documentView as? NSTextView else { return }
+        let availableWidth = max(0, contentView.bounds.width - contentInsets.left - contentInsets.right)
+        let extraMargin = availableWidth > LibraryNotesLayout.editorMaxReadingWidth
+            ? floor((availableWidth - LibraryNotesLayout.editorMaxReadingWidth) / 2)
+            : 0
+        let targetInsetWidth = LibraryNotesLayout.editorTextContainerHorizontalInset + extraMargin
+        guard abs(textView.textContainerInset.width - targetInsetWidth) > 0.5 else { return }
+        var inset = textView.textContainerInset
+        inset.width = targetInsetWidth
+        textView.textContainerInset = inset
+        onReadingMeasureChanged?()
     }
 }

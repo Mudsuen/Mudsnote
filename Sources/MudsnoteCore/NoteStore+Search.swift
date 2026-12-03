@@ -5,13 +5,19 @@ public final class NoteSearchSession: @unchecked Sendable {
     private let noteStore: NoteStore
     private let entries: [NoteSearchIndexEntry]
     private let entriesByPath: [String: NoteSearchIndexEntry]
+    private let sqliteRevision: UInt64?
 
-    fileprivate init(noteStore: NoteStore, entries: [NoteSearchIndexEntry]) {
+    fileprivate init(
+        noteStore: NoteStore,
+        entries: [NoteSearchIndexEntry],
+        sqliteRevision: UInt64? = nil
+    ) {
         self.noteStore = noteStore
         self.entries = entries
         self.entriesByPath = entries.reduce(into: [:]) {
             $0[$1.url.standardizedFileURL.path] = $1
         }
+        self.sqliteRevision = sqliteRevision
     }
 
     public func searchNotes(query: String, limit: Int = 30) -> [NoteSearchResult] {
@@ -36,7 +42,9 @@ public final class NoteSearchSession: @unchecked Sendable {
             query: query,
             limit: limit,
             entries: entries,
+            entriesByPath: entriesByPath,
             filter: filter,
+            sqliteRevision: sqliteRevision,
             cancellationCheck: cancellationCheck
         ) ?? []
     }
@@ -52,6 +60,8 @@ public final class NoteSearchSession: @unchecked Sendable {
             query: trimmedQuery,
             limit: limit,
             entries: entries,
+            entriesByPath: entriesByPath,
+            sqliteRevision: sqliteRevision,
             cancellationCheck: cancellationCheck
         ) ?? []
     }
@@ -76,6 +86,7 @@ public final class NoteSearchSession: @unchecked Sendable {
             query: trimmedQuery,
             limit: limit,
             entries: scopedEntries,
+            sqliteRevision: sqliteRevision,
             cancellationCheck: cancellationCheck
         ) ?? []
     }
@@ -103,6 +114,7 @@ public final class NoteSearchSession: @unchecked Sendable {
             query: trimmedQuery,
             limit: limit,
             entries: recentEntries,
+            sqliteRevision: sqliteRevision,
             cancellationCheck: cancellationCheck
         ) ?? []
     }
@@ -210,6 +222,7 @@ public final class NoteSearchSession: @unchecked Sendable {
             query: trimmedQuery,
             limit: limit,
             entries: scopedEntries,
+            sqliteRevision: sqliteRevision,
             cancellationCheck: cancellationCheck
         ) ?? []
     }
@@ -233,24 +246,38 @@ extension NoteStore {
     }
 
     public func makeSearchSession() -> NoteSearchSession {
-        NoteSearchSession(noteStore: self, entries: searchEligibleEntries(indexedEntries()))
+        let indexed = indexedEntriesWithRevision()
+        return NoteSearchSession(
+            noteStore: self,
+            entries: searchEligibleEntries(indexed.entries),
+            sqliteRevision: indexed.sqliteRevision
+        )
     }
 
     public func makeSearchSession(roots: [URL]) -> NoteSearchSession {
-        NoteSearchSession(noteStore: self, entries: searchEligibleEntries(indexedEntries(roots: roots)))
+        let indexed = indexedEntriesWithRevision(roots: roots)
+        return NoteSearchSession(
+            noteStore: self,
+            entries: searchEligibleEntries(indexed.entries),
+            sqliteRevision: indexed.sqliteRevision
+        )
     }
 
     public func makeSearchSession(
         roots: [URL],
         cancellationCheck: @Sendable () -> Bool
     ) -> NoteSearchSession? {
-        guard let entries = cancellableIndexedEntries(
+        guard let indexed = cancellableIndexedEntriesWithRevision(
             roots: roots,
             cancellationCheck: cancellationCheck
         ) else {
             return nil
         }
-        return NoteSearchSession(noteStore: self, entries: searchEligibleEntries(entries))
+        return NoteSearchSession(
+            noteStore: self,
+            entries: searchEligibleEntries(indexed.entries),
+            sqliteRevision: indexed.sqliteRevision
+        )
     }
 
     public func knownTags(limit: Int = 200) -> [String] {
@@ -349,10 +376,12 @@ extension NoteStore {
                 .filter { includesArchived || !isArchivedNote(at: $0.url, candidateRoots: candidateRoots) }
         }
 
+        let indexed = indexedEntriesWithRevision(roots: roots)
         return rankedSearchResults(
             query: trimmedQuery,
             limit: limit,
-            entries: searchEligibleEntries(indexedEntries(roots: roots))
+            entries: searchEligibleEntries(indexed.entries),
+            sqliteRevision: indexed.sqliteRevision
         )
     }
 
@@ -421,9 +450,15 @@ extension NoteStore {
         }
 
         let recentPaths = Set(listRecentFiles(limit: .max).map { $0.url.standardizedFileURL.path })
-        let recentEntries = searchEligibleEntries(indexedEntries())
+        let indexed = indexedEntriesWithRevision()
+        let recentEntries = searchEligibleEntries(indexed.entries)
             .filter { recentPaths.contains($0.url.standardizedFileURL.path) }
-        return rankedSearchResults(query: trimmedQuery, limit: limit, entries: recentEntries)
+        return rankedSearchResults(
+            query: trimmedQuery,
+            limit: limit,
+            entries: recentEntries,
+            sqliteRevision: indexed.sqliteRevision
+        )
     }
 
     private func recentSearchResults(limit: Int) -> [NoteSearchResult] {
@@ -460,12 +495,16 @@ extension NoteStore {
     fileprivate func rankedSearchResults(
         query: String,
         limit: Int,
-        entries: [NoteSearchIndexEntry]
+        entries: [NoteSearchIndexEntry],
+        entriesByPath: [String: NoteSearchIndexEntry]? = nil,
+        sqliteRevision: UInt64? = nil
     ) -> [NoteSearchResult] {
         rankedSearchResults(
             query: query,
             limit: limit,
             entries: entries,
+            entriesByPath: entriesByPath,
+            sqliteRevision: sqliteRevision,
             cancellationCheck: { false }
         ) ?? []
     }
@@ -475,21 +514,77 @@ extension NoteStore {
         let score: Int
     }
 
+    private static let sqliteFTSPrefilterMinimumEntries = 32
+
+    private func prefilteredEntriesUsingSQLiteFTS(
+        query: String,
+        parsedQuery: NoteSearchQuery,
+        entries: [NoteSearchIndexEntry],
+        entriesByPath: [String: NoteSearchIndexEntry]?,
+        sqliteRevision: UInt64?
+    ) -> [NoteSearchIndexEntry]? {
+        guard entries.count >= Self.sqliteFTSPrefilterMinimumEntries,
+              parsedQuery.terms.contains(where: { $0.count >= 3 }),
+              let expectedRevision = sqliteRevision else {
+            return nil
+        }
+
+        searchIndexLock.lock()
+        let isSQLiteSynced = !searchIndexRequiresFullRefresh
+            && dirtySearchIndexPaths.isEmpty
+            && searchIndexRevision == expectedRevision
+            && sqliteIndexedRevision == expectedRevision
+        searchIndexLock.unlock()
+        guard isSQLiteSynced else { return nil }
+
+        guard let hits = searchIndexSQLite.search(query: query, limit: .max) else {
+            return nil
+        }
+        if hits.isEmpty {
+            return []
+        }
+
+        if let entriesByPath {
+            var filtered: [NoteSearchIndexEntry] = []
+            filtered.reserveCapacity(min(hits.count, entries.count))
+            for hit in hits {
+                if let entry = entriesByPath[hit.path] {
+                    filtered.append(entry)
+                }
+            }
+            return filtered
+        }
+
+        let candidatePaths = Set(hits.map(\.path))
+        return entries.filter { candidatePaths.contains($0.url.standardizedFileURL.path) }
+    }
+
     fileprivate func rankedSearchResults(
         query: String,
         limit: Int,
         entries: [NoteSearchIndexEntry],
+        entriesByPath: [String: NoteSearchIndexEntry]? = nil,
         filter: NoteSearchFilter = .all,
+        sqliteRevision: UInt64? = nil,
         cancellationCheck: @Sendable () -> Bool
     ) -> [NoteSearchResult]? {
         guard limit > 0, !cancellationCheck() else { return [] }
         let parsedQuery = NoteSearchQuery(query)
         guard !parsedQuery.terms.isEmpty else { return [] }
-        let retainsEveryEntry = limit >= entries.count
-        var candidates: [RankedSearchCandidate] = []
-        candidates.reserveCapacity(min(limit, entries.count))
 
-        for entry in entries {
+        let scanEntries = prefilteredEntriesUsingSQLiteFTS(
+            query: query,
+            parsedQuery: parsedQuery,
+            entries: entries,
+            entriesByPath: entriesByPath,
+            sqliteRevision: sqliteRevision
+        ) ?? entries
+
+        let retainsEveryEntry = limit >= scanEntries.count
+        var candidates: [RankedSearchCandidate] = []
+        candidates.reserveCapacity(min(limit, scanEntries.count))
+
+        for entry in scanEntries {
             guard !cancellationCheck() else { return nil }
             searchIndexEntryWillMatchForTesting?()
             guard !cancellationCheck(),
@@ -583,7 +678,8 @@ extension NoteStore {
         limit: Int,
         matching predicate: (NoteSearchIndexEntry) -> Bool
     ) -> [NoteSearchResult] {
-        let entries = searchEligibleEntries(indexedEntries()).filter(predicate)
+        let indexed = indexedEntriesWithRevision()
+        let entries = searchEligibleEntries(indexed.entries).filter(predicate)
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedQuery.isEmpty else {
             return entries
@@ -591,7 +687,12 @@ extension NoteStore {
                 .prefix(limit)
                 .map(\.result)
         }
-        return rankedSearchResults(query: trimmedQuery, limit: limit, entries: entries)
+        return rankedSearchResults(
+            query: trimmedQuery,
+            limit: limit,
+            entries: entries,
+            sqliteRevision: indexed.sqliteRevision
+        )
     }
 
     private func matchScore(for entry: NoteSearchIndexEntry, query: NoteSearchQuery,
@@ -629,28 +730,51 @@ extension NoteStore {
         roots: [URL]? = nil,
         validatesMemorySnapshot: Bool = false
     ) -> [NoteSearchIndexEntry] {
-        cancellableIndexedEntries(
+        cancellableIndexedEntriesWithRevision(
             roots: roots,
             validatesMemorySnapshot: validatesMemorySnapshot,
             cancellationCheck: { false }
-        ) ?? []
+        )?.entries ?? []
     }
 
     func indexedEntries(
         roots: [URL]? = nil,
         cancellationCheck: @Sendable () -> Bool
     ) -> [NoteSearchIndexEntry]? {
-        cancellableIndexedEntries(
+        cancellableIndexedEntriesWithRevision(
             roots: roots,
             cancellationCheck: cancellationCheck
-        )
+        )?.entries
     }
 
-    private func cancellableIndexedEntries(
+    private func indexedEntriesWithRevision(
+        roots: [URL]? = nil,
+        validatesMemorySnapshot: Bool = false
+    ) -> (entries: [NoteSearchIndexEntry], sqliteRevision: UInt64?) {
+        cancellableIndexedEntriesWithRevision(
+            roots: roots,
+            validatesMemorySnapshot: validatesMemorySnapshot,
+            cancellationCheck: { false }
+        ) ?? ([], nil)
+    }
+
+    private func currentSyncedSQLiteRevision() -> UInt64? {
+        searchIndexLock.lock()
+        defer { searchIndexLock.unlock() }
+        guard !searchIndexRequiresFullRefresh,
+              dirtySearchIndexPaths.isEmpty,
+              let revision = sqliteIndexedRevision,
+              revision == searchIndexRevision else {
+            return nil
+        }
+        return revision
+    }
+
+    private func cancellableIndexedEntriesWithRevision(
         roots: [URL]? = nil,
         validatesMemorySnapshot: Bool = false,
         cancellationCheck: @Sendable () -> Bool
-    ) -> [NoteSearchIndexEntry]? {
+    ) -> (entries: [NoteSearchIndexEntry], sqliteRevision: UInt64?)? {
         guard !cancellationCheck() else { return nil }
         let searchRoots = canonicalSearchRoots(roots ?? knownSearchRoots())
         let rootsKey = searchRoots.map { $0.standardizedFileURL.path }
@@ -660,13 +784,16 @@ extension NoteStore {
             let snapshot = !searchIndexRequiresFullRefresh && dirtySearchIndexPaths.isEmpty
                 ? searchIndexSnapshot
                 : nil
+            let syncedRevision = (snapshot != nil && sqliteIndexedRevision == searchIndexRevision)
+                ? sqliteIndexedRevision
+                : nil
             searchIndexLock.unlock()
             if let snapshot {
                 if snapshot.rootsKey == rootsKey {
-                    return snapshot.entries
+                    return (snapshot.entries, syncedRevision)
                 }
                 if rootsCover(parentRoots: snapshot.rootsKey, childRoots: rootsKey) {
-                    return filterEntries(snapshot.entries, within: rootsKey)
+                    return (filterEntries(snapshot.entries, within: rootsKey), syncedRevision)
                 }
             }
         }
@@ -690,6 +817,9 @@ extension NoteStore {
             let dirtyPaths = dirtySearchIndexPaths
             let requiresFullRefresh = searchIndexRequiresFullRefresh
             let currentSnapshot = searchIndexSnapshot
+            let syncedRevision = (!requiresFullRefresh && dirtyPaths.isEmpty && sqliteIndexedRevision == stateRevision)
+                ? sqliteIndexedRevision
+                : nil
             let memorySnapshot = currentSnapshot?.rootsKey == rootsKey ? currentSnapshot : nil
             let coveringSnapshot: NoteSearchIndexSnapshot? = (memorySnapshot == nil
                 && currentSnapshot.map { rootsCover(parentRoots: $0.rootsKey, childRoots: rootsKey) } == true)
@@ -705,10 +835,10 @@ extension NoteStore {
                !requiresFullRefresh,
                dirtyPaths.isEmpty {
                 if let memorySnapshot {
-                    return memorySnapshot.entries
+                    return (memorySnapshot.entries, syncedRevision)
                 }
                 if let coveringSnapshot {
-                    return filterEntries(coveringSnapshot.entries, within: rootsKey)
+                    return (filterEntries(coveringSnapshot.entries, within: rootsKey), syncedRevision)
                 }
             }
 
@@ -734,7 +864,7 @@ extension NoteStore {
                     stateRevision: stateRevision,
                     incrementalChanges: (incremental.upserts, incremental.deletes)
                 ) {
-                    return filterEntries(incremental.snapshot.entries, within: rootsKey)
+                    return (filterEntries(incremental.snapshot.entries, within: rootsKey), currentSyncedSQLiteRevision())
                 }
                 continue
             }
@@ -757,7 +887,7 @@ extension NoteStore {
                 }
                 guard !cancellationCheck() else { return nil }
                 if !shouldPersistToSharedCache {
-                    return incremental.snapshot.entries
+                    return (incremental.snapshot.entries, nil)
                 }
                 if publishSearchIndexSnapshot(
                     incremental.snapshot,
@@ -766,7 +896,7 @@ extension NoteStore {
                     stateRevision: stateRevision,
                     incrementalChanges: (incremental.upserts, incremental.deletes)
                 ) {
-                    return incremental.snapshot.entries
+                    return (incremental.snapshot.entries, currentSyncedSQLiteRevision())
                 }
                 continue
             }
@@ -800,7 +930,7 @@ extension NoteStore {
                reusableSnapshot.entries.allSatisfy(\.isContentIndexed),
                reusableSnapshot.fileSignatures == signatures {
                 if !shouldPersistToSharedCache {
-                    return reusableSnapshot.entries
+                    return (reusableSnapshot.entries, nil)
                 }
                 if publishSearchIndexSnapshot(
                     reusableSnapshot,
@@ -810,7 +940,7 @@ extension NoteStore {
                     writesDiskCache: false,
                     incrementalChanges: ([], [])
                 ) {
-                    return reusableSnapshot.entries
+                    return (reusableSnapshot.entries, currentSyncedSQLiteRevision())
                 }
                 continue
             }
@@ -845,7 +975,7 @@ extension NoteStore {
             }
             guard !cancellationCheck() else { return nil }
             if !shouldPersistToSharedCache {
-                return entries
+                return (entries, nil)
             }
             let snapshot = NoteSearchIndexSnapshot(
                 rootsKey: rootsKey,
@@ -867,7 +997,7 @@ extension NoteStore {
                 stateRevision: stateRevision,
                 incrementalChanges: incrementalChanges
             ) {
-                return entries
+                return (entries, currentSyncedSQLiteRevision())
             }
         }
         return nil
@@ -1034,28 +1164,45 @@ extension NoteStore {
             noteLinkIndexLock.unlock()
         }
 
-        if stateIsCurrent, writesDiskCache {
-            if let incrementalChanges,
-               estimatedDiskCacheSize(for: snapshot) <= Self.maximumSearchIndexDiskCacheSize {
-                let encoder = JSONEncoder()
-                let upsertRecords = incrementalChanges.upserts.map { entry in
-                    sqliteRecord(
-                        for: entry,
-                        signature: snapshot.fileSignatures[entry.url.standardizedFileURL.path],
-                        encoder: encoder
+        if stateIsCurrent {
+            if writesDiskCache {
+                let sqliteSynced: Bool
+                if let incrementalChanges,
+                   estimatedDiskCacheSize(for: snapshot) <= Self.maximumSearchIndexDiskCacheSize {
+                    let encoder = JSONEncoder()
+                    let upsertRecords = incrementalChanges.upserts.map { entry in
+                        sqliteRecord(
+                            for: entry,
+                            signature: snapshot.fileSignatures[entry.url.standardizedFileURL.path],
+                            encoder: encoder
+                        )
+                    }
+                    let updated = searchIndexSQLite.applyIncrementalChanges(
+                        rootsKey: snapshot.rootsKey,
+                        upserts: upsertRecords,
+                        deletes: incrementalChanges.deletes,
+                        schemaVersion: Self.searchIndexSchemaVersion
                     )
+                    if updated {
+                        sqliteSynced = true
+                    } else {
+                        sqliteSynced = writeSearchIndexSnapshotToDisk(snapshot)
+                    }
+                } else {
+                    sqliteSynced = writeSearchIndexSnapshotToDisk(snapshot)
                 }
-                let updated = searchIndexSQLite.applyIncrementalChanges(
-                    rootsKey: snapshot.rootsKey,
-                    upserts: upsertRecords,
-                    deletes: incrementalChanges.deletes,
-                    schemaVersion: Self.searchIndexSchemaVersion
-                )
-                if !updated {
-                    writeSearchIndexSnapshotToDisk(snapshot)
+                searchIndexLock.lock()
+                if searchIndexRevision == stateRevision {
+                    sqliteIndexedRevision = sqliteSynced ? stateRevision : nil
                 }
+                searchIndexLock.unlock()
             } else {
-                writeSearchIndexSnapshotToDisk(snapshot)
+                let dbExists = fileManager.fileExists(atPath: searchIndexCacheURL.path)
+                searchIndexLock.lock()
+                if searchIndexRevision == stateRevision {
+                    sqliteIndexedRevision = dbExists ? stateRevision : nil
+                }
+                searchIndexLock.unlock()
             }
         }
         return stateIsCurrent
@@ -1150,10 +1297,14 @@ extension NoteStore {
         )
     }
 
-    func writeSearchIndexSnapshotToDisk(_ snapshot: NoteSearchIndexSnapshot) {
+    @discardableResult
+    func writeSearchIndexSnapshotToDisk(_ snapshot: NoteSearchIndexSnapshot) -> Bool {
         guard estimatedDiskCacheSize(for: snapshot) <= Self.maximumSearchIndexDiskCacheSize else {
             searchIndexSQLite.removeDatabaseFiles()
-            return
+            searchIndexLock.lock()
+            sqliteIndexedRevision = nil
+            searchIndexLock.unlock()
+            return false
         }
 
         let encoder = JSONEncoder()
@@ -1176,8 +1327,13 @@ extension NoteStore {
             if fileManager.fileExists(atPath: legacyJSON.path) {
                 try? fileManager.removeItem(at: legacyJSON)
             }
+            return true
         } else {
             searchIndexSQLite.removeDatabaseFiles()
+            searchIndexLock.lock()
+            sqliteIndexedRevision = nil
+            searchIndexLock.unlock()
+            return false
         }
     }
 

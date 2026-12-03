@@ -95,7 +95,7 @@ struct SmartFolderEditorView: View {
                                         state: tagState(for: tag.name)
                                     )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.mudsnotePlain)
                                 .accessibilityIdentifier("smart-folder-tag-\(tag.name)")
                             }
                         }
@@ -332,7 +332,7 @@ struct TagsBrowserView: View {
                         } primaryAction: {
                             filter.cycle(tag.name)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.mudsnotePlain)
                         .accessibilityIdentifier("tag-filter-\(tag.name)")
                         .id(tag.name)
                     }

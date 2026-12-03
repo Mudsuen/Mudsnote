@@ -609,6 +609,10 @@ final class OverviewMindMapView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func layout() {
         super.layout()
         scrollView.frame = bounds

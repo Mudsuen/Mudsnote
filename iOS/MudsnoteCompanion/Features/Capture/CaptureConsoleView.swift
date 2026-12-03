@@ -344,7 +344,7 @@ struct CaptureConsoleView: View {
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .font(.footnote.weight(.semibold))
-                    .buttonStyle(.plain)
+                    .buttonStyle(.mudsnotePlain)
             }
         }
         .padding(.horizontal, 12)
@@ -566,7 +566,7 @@ struct CaptureConsoleView: View {
                                     )
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.mudsnotePlain)
                             .accessibilityLabel("Remove \(tag)")
                         }
                     }
@@ -651,7 +651,7 @@ struct CaptureConsoleView: View {
                                 systemImage: attachmentIcon(attachment)
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.mudsnotePlain)
                         .accessibilityLabel("Preview attachment")
                         .accessibilityIdentifier("preview-capture-attachment-\(index)")
                         Button {
@@ -659,7 +659,7 @@ struct CaptureConsoleView: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.mudsnotePlain)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                         .accessibilityLabel("Remove attachment")

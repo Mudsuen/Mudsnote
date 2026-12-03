@@ -74,7 +74,7 @@ final class LibraryGalleryCollectionView: NSCollectionView {
 final class LibraryGalleryItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("LibraryGalleryItem")
 
-    let previewSurface = NSView()
+    let previewSurface = LibraryAdaptiveSurfaceView(color: LibraryNotesPalette.cardBackground)
     let previewImageView = NSImageView()
     let previewTextLabel = NSTextField(wrappingLabelWithString: "")
     let titleLabel = NSTextField(labelWithString: "")
@@ -87,11 +87,12 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         root.wantsLayer = true
         root.layer?.cornerRadius = 6
 
-        previewSurface.wantsLayer = true
-        previewSurface.layer?.backgroundColor = LibraryNotesPalette.cardBackground.cgColor
         previewSurface.layer?.cornerRadius = 6
         previewSurface.layer?.masksToBounds = true
         previewSurface.layer?.borderWidth = 0
+        previewSurface.onAppearanceChanged = { [weak self] in
+            self?.updateSelectionAppearance()
+        }
 
         previewImageView.imageScaling = .scaleProportionallyUpOrDown
         previewImageView.wantsLayer = true
@@ -197,10 +198,12 @@ final class LibraryGalleryItem: NSCollectionViewItem {
 
     private func updateSelectionAppearance() {
         guard isViewLoaded else { return }
-        previewSurface.layer?.borderWidth = isSelected ? 2 : 0
-        previewSurface.layer?.borderColor = isSelected
-            ? panelAccentColor().cgColor
-            : LibraryNotesPalette.separator.cgColor
+        previewSurface.effectiveAppearance.performAsCurrentDrawingAppearance {
+            previewSurface.layer?.borderWidth = isSelected ? 2 : 0
+            previewSurface.layer?.borderColor = isSelected
+                ? panelAccentColor().cgColor
+                : LibraryNotesPalette.separator.cgColor
+        }
     }
 }
 

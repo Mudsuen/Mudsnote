@@ -50,7 +50,7 @@ public struct SQLiteFTSSearchHit: Equatable, Sendable {
 /// Embedded WAL-mode SQLite3 + FTS5 trigram incremental cache shared by macOS and iOS.
 /// Updates only changed/deleted rows per transaction instead of rewriting a monolithic JSON snapshot.
 public final class SQLiteFTSNoteIndex: @unchecked Sendable {
-    public static let currentSchemaVersion = 3
+    public static let currentSchemaVersion = 4
 
     public let databaseURL: URL
     private let lock = NSLock()
@@ -269,7 +269,7 @@ public final class SQLiteFTSNoteIndex: @unchecked Sendable {
 
             var whereClauses = ["notes_fts MATCH ?"]
             for _ in shortTerms {
-                whereClauses.append("(instr(lower(notes.title), ?) > 0 OR instr(lower(notes.tags_text), ?) > 0 OR instr(lower(notes.body), ?) > 0)")
+                whereClauses.append("(instr(notes_fts.title, ?) > 0 OR instr(notes_fts.tags, ?) > 0 OR instr(notes_fts.body, ?) > 0)")
             }
             let sql = """
             SELECT notes.path, -bm25(notes_fts, 10.0, 6.0, 1.0) AS rank_score
@@ -289,34 +289,40 @@ public final class SQLiteFTSNoteIndex: @unchecked Sendable {
             sqlite3_bind_text(stmt, bindIndex, matchExpr, -1, sqliteTransient)
             bindIndex += 1
             for shortTerm in shortTerms {
-                let lower = shortTerm.lowercased()
-                sqlite3_bind_text(stmt, bindIndex, lower, -1, sqliteTransient)
+                sqlite3_bind_text(stmt, bindIndex, shortTerm, -1, sqliteTransient)
                 bindIndex += 1
-                sqlite3_bind_text(stmt, bindIndex, lower, -1, sqliteTransient)
+                sqlite3_bind_text(stmt, bindIndex, shortTerm, -1, sqliteTransient)
                 bindIndex += 1
-                sqlite3_bind_text(stmt, bindIndex, lower, -1, sqliteTransient)
+                sqlite3_bind_text(stmt, bindIndex, shortTerm, -1, sqliteTransient)
                 bindIndex += 1
             }
             sqlite3_bind_int(stmt, bindIndex, Int32(max(1, min(limit, Int(Int32.max)))))
 
             var hits: [SQLiteFTSSearchHit] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                if let path = columnText(stmt, 0) {
-                    hits.append(SQLiteFTSSearchHit(path: path, score: sqlite3_column_double(stmt, 1)))
+            while true {
+                let step = sqlite3_step(stmt)
+                if step == SQLITE_ROW {
+                    if let path = columnText(stmt, 0) {
+                        hits.append(SQLiteFTSSearchHit(path: path, score: sqlite3_column_double(stmt, 1)))
+                    }
+                } else if step == SQLITE_DONE {
+                    return hits
+                } else {
+                    return nil
                 }
             }
-            return hits
         } else {
             var whereClauses: [String] = []
             for _ in shortTerms {
-                whereClauses.append("(instr(lower(title), ?) > 0 OR instr(lower(tags_text), ?) > 0 OR instr(lower(body), ?) > 0)")
+                whereClauses.append("(instr(notes_fts.title, ?) > 0 OR instr(notes_fts.tags, ?) > 0 OR instr(notes_fts.body, ?) > 0)")
             }
             let sql = """
-            SELECT path,
-                   CASE WHEN instr(lower(title), ?) > 0 THEN 10.0 ELSE 1.0 END AS rank_score
-            FROM notes
+            SELECT notes.path,
+                   CASE WHEN instr(notes_fts.title, ?) > 0 THEN 10.0 ELSE 1.0 END AS rank_score
+            FROM notes_fts
+            JOIN notes ON notes.rowid = notes_fts.rowid
             WHERE \(whereClauses.joined(separator: " AND "))
-            ORDER BY rank_score DESC, modified_at DESC
+            ORDER BY rank_score DESC, notes.modified_at DESC
             LIMIT ?;
             """
             var stmt: OpaquePointer?
@@ -326,27 +332,32 @@ public final class SQLiteFTSNoteIndex: @unchecked Sendable {
             defer { sqlite3_finalize(stmt) }
 
             var bindIndex: Int32 = 1
-            let primary = shortTerms[0].lowercased()
+            let primary = shortTerms[0]
             sqlite3_bind_text(stmt, bindIndex, primary, -1, sqliteTransient)
             bindIndex += 1
             for shortTerm in shortTerms {
-                let lower = shortTerm.lowercased()
-                sqlite3_bind_text(stmt, bindIndex, lower, -1, sqliteTransient)
+                sqlite3_bind_text(stmt, bindIndex, shortTerm, -1, sqliteTransient)
                 bindIndex += 1
-                sqlite3_bind_text(stmt, bindIndex, lower, -1, sqliteTransient)
+                sqlite3_bind_text(stmt, bindIndex, shortTerm, -1, sqliteTransient)
                 bindIndex += 1
-                sqlite3_bind_text(stmt, bindIndex, lower, -1, sqliteTransient)
+                sqlite3_bind_text(stmt, bindIndex, shortTerm, -1, sqliteTransient)
                 bindIndex += 1
             }
             sqlite3_bind_int(stmt, bindIndex, Int32(max(1, min(limit, Int(Int32.max)))))
 
             var hits: [SQLiteFTSSearchHit] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                if let path = columnText(stmt, 0) {
-                    hits.append(SQLiteFTSSearchHit(path: path, score: sqlite3_column_double(stmt, 1)))
+            while true {
+                let step = sqlite3_step(stmt)
+                if step == SQLITE_ROW {
+                    if let path = columnText(stmt, 0) {
+                        hits.append(SQLiteFTSSearchHit(path: path, score: sqlite3_column_double(stmt, 1)))
+                    }
+                } else if step == SQLITE_DONE {
+                    return hits
+                } else {
+                    return nil
                 }
             }
-            return hits
         }
     }
 
@@ -607,12 +618,15 @@ public final class SQLiteFTSNoteIndex: @unchecked Sendable {
             guard sqlite3_step(noteStmt) == SQLITE_DONE else { return false }
 
             let insertedRowID = sqlite3_last_insert_rowid(db)
+            let normalizedTitle = NoteSearchTokenizer.normalized(record.title)
+            let normalizedTags = NoteSearchTokenizer.normalized(tagsText)
+            let normalizedBody = NoteSearchTokenizer.normalized(record.body)
             sqlite3_reset(insFTSStmt)
             sqlite3_clear_bindings(insFTSStmt)
             sqlite3_bind_int64(insFTSStmt, 1, insertedRowID)
-            sqlite3_bind_text(insFTSStmt, 2, record.title, -1, sqliteTransient)
-            sqlite3_bind_text(insFTSStmt, 3, tagsText, -1, sqliteTransient)
-            sqlite3_bind_text(insFTSStmt, 4, record.body, -1, sqliteTransient)
+            sqlite3_bind_text(insFTSStmt, 2, normalizedTitle, -1, sqliteTransient)
+            sqlite3_bind_text(insFTSStmt, 3, normalizedTags, -1, sqliteTransient)
+            sqlite3_bind_text(insFTSStmt, 4, normalizedBody, -1, sqliteTransient)
             guard sqlite3_step(insFTSStmt) == SQLITE_DONE else { return false }
         }
         return true

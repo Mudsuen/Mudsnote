@@ -212,16 +212,48 @@ struct OverviewContentIndex {
 /// Replaces the legacy 1024-entry cache that wiped itself mid-layout on large overviews.
 @MainActor
 enum OverviewMetrics {
-    private struct MeasureKey: Hashable {
+    private final class MeasureCacheKey: NSObject {
         let text: String
         let fontName: String
         let sizeTenths: Int
         let lineHeightTenths: Int
         let widthBucket: Int
+        private let cachedHash: Int
+
+        init(text: String, fontName: String, sizeTenths: Int, lineHeightTenths: Int, widthBucket: Int) {
+            self.text = text
+            self.fontName = fontName
+            self.sizeTenths = sizeTenths
+            self.lineHeightTenths = lineHeightTenths
+            self.widthBucket = widthBucket
+            var hasher = Hasher()
+            hasher.combine(text)
+            hasher.combine(fontName)
+            hasher.combine(sizeTenths)
+            hasher.combine(lineHeightTenths)
+            hasher.combine(widthBucket)
+            self.cachedHash = hasher.finalize()
+            super.init()
+        }
+
+        override var hash: Int { cachedHash }
+
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? MeasureCacheKey else { return false }
+            return cachedHash == other.cachedHash
+                && widthBucket == other.widthBucket
+                && sizeTenths == other.sizeTenths
+                && lineHeightTenths == other.lineHeightTenths
+                && fontName == other.fontName
+                && text == other.text
+        }
     }
 
-    private static var sizeCache: [MeasureKey: CGSize] = [:]
-    private static let maxSizeCacheEntries = 16_384
+    private static let sizeCache: NSCache<MeasureCacheKey, NSValue> = {
+        let cache = NSCache<MeasureCacheKey, NSValue>()
+        cache.countLimit = 16_384
+        return cache
+    }()
     private static var symbolCache: [String: NSImage] = [:]
 
     private static let sharedStorage = NSTextStorage()
@@ -276,15 +308,15 @@ enum OverviewMetrics {
         guard !text.isEmpty else { return CGSize(width: 0, height: 0) }
         let clampedWidth = max(1, floor(maxWidth))
         let widthBucket = Int((clampedWidth / 4).rounded()) * 4
-        let cacheKey = MeasureKey(
+        let cacheKey = MeasureCacheKey(
             text: text,
             fontName: font.fontName,
             sizeTenths: Int((font.pointSize * 10).rounded()),
             lineHeightTenths: Int((lineHeight * 10).rounded()),
             widthBucket: widthBucket
         )
-        if let cached = sizeCache[cacheKey] {
-            return cached
+        if let cached = sizeCache.object(forKey: cacheKey) {
+            return cached.sizeValue
         }
 
         let result: CGSize
@@ -314,10 +346,7 @@ enum OverviewMetrics {
                 height: CGFloat(max(1, lines)) * lineHeight
             )
         }
-        if sizeCache.count >= maxSizeCacheEntries {
-            sizeCache.removeAll(keepingCapacity: true)
-        }
-        sizeCache[cacheKey] = result
+        sizeCache.setObject(NSValue(size: result), forKey: cacheKey)
         return result
     }
 

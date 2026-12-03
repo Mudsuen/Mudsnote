@@ -222,7 +222,7 @@ struct NoteTagPickerView: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.mudsnotePlain)
                         .disabled(isAdding || isAlreadyAdded)
                         .accessibilityIdentifier("tag-suggestion-\(tag.name)")
                     }

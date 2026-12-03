@@ -67,9 +67,7 @@ extension LibraryWindowController {
         sidebarTreeView = tree
         sidebarNoteListView = list
 
-        let surface = NSView()
-        surface.wantsLayer = true
-        surface.layer?.backgroundColor = LibraryNotesPalette.sidebarBackground.cgColor
+        let surface = LibraryAdaptiveSurfaceView(color: LibraryNotesPalette.sidebarBackground)
         // The native sidebar host already supplies the rounded outer boundary.
         surface.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(surface)
@@ -450,10 +448,8 @@ extension LibraryWindowController {
     }
 
     func buildEditor() -> NSView {
-        let editor = NSView()
+        let editor = LibraryAdaptiveSurfaceView(color: LibraryNotesPalette.editorBackground)
         editor.translatesAutoresizingMaskIntoConstraints = false
-        editor.wantsLayer = true
-        editor.layer?.backgroundColor = LibraryNotesPalette.editorBackground.cgColor
 
         titleField.identifier = NSUserInterfaceItemIdentifier("LibraryNoteTitleField")
         titleField.setAccessibilityLabel("笔记标题")
@@ -509,6 +505,9 @@ extension LibraryWindowController {
         clipView.backgroundColor = LibraryNotesPalette.editorBackground
         scrollView.contentView = clipView
         scrollView.documentView = editorTextView
+        scrollView.onReadingMeasureChanged = { [weak self] in
+            self?.layoutEditorStatusLabel()
+        }
         scrollView.contentInsets = NSEdgeInsets(
             top: 0,
             left: 0,

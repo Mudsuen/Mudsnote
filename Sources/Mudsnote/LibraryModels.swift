@@ -222,25 +222,41 @@ enum LibrarySourceSection: Int {
 }
 
 enum LibraryNotesPalette {
-    // Use the same sRGB surface on every page, including transparent hosts.
-    static let shellBackground = gray(0x24)
-    static let windowBackground = gray(0x19)
-    static let sidebarBackground = windowBackground
-    static let editorBackground = windowBackground
-    static let cardBackground = gray(0x1E)
-    static let hoverBackground = gray(0x2B)
-    static let selectionBackground = gray(0x34)
-    static let separator = gray(0x30)
+    // Adaptive Light/Dark surfaces calibrated to MudsUI v0.3.0 APCA tokens:
+    // Light: bg #F7F7F6, sidebar #F1F1F0, card #FFFFFF, ink #17181A washes/hairlines.
+    // Dark:  bg #0A0A0A, sidebar #111111, card #161616, ink #EAECEF washes/hairlines.
+    static let shellBackground = adaptive(light: 0xF1F1F0, dark: 0x111111)
+    static let windowBackground = adaptive(light: 0xF7F7F6, dark: 0x0A0A0A)
+    static let sidebarBackground = adaptive(light: 0xF1F1F0, dark: 0x111111)
+    static let editorBackground = adaptive(light: 0xF7F7F6, dark: 0x0A0A0A)
+    static let cardBackground = adaptive(light: 0xFFFFFF, dark: 0x161616)
+    static let hoverBackground = adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.05, darkAlpha: 0.07)
+    static let selectionBackground = adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.09, darkAlpha: 0.12)
+    static let separator = adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.08, darkAlpha: 0.09)
 
-    private static func gray(_ value: Int) -> NSColor {
-        let component = CGFloat(value) / 255
-        return NSColor(srgbRed: component, green: component, blue: component, alpha: 1)
+    private static func adaptive(
+        light: UInt32,
+        dark: UInt32,
+        lightAlpha: CGFloat = 1,
+        darkAlpha: CGFloat = 1
+    ) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let hex = isDark ? dark : light
+            let alpha = isDark ? darkAlpha : lightAlpha
+            return NSColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: alpha
+            )
+        }
     }
 }
 
 @MainActor
 enum LibrarySourceSelectionPalette {
-    static let backgroundColor = NSColor(calibratedWhite: 0.20, alpha: 0.86)
+    static let backgroundColor = LibraryNotesPalette.selectionBackground
     static let foregroundColor = MudsnoteThemeColor.ocean.foregroundColor
     static let selectedCountColor = NSColor.labelColor.withAlphaComponent(0.42)
     static let unselectedForegroundColor = NSColor.labelColor.withAlphaComponent(0.92)

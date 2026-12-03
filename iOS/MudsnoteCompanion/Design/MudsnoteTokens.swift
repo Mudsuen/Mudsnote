@@ -33,31 +33,40 @@ enum MudsnoteAppearance: String, CaseIterable, Identifiable {
 }
 
 enum MudsnoteColors {
-    static let canvas = adaptive(light: 0xF4F4F7, dark: 0x000000)
-    static let panel = adaptive(light: 0xFBFBFD, dark: 0x080808)
+    // APCA-calibrated tokens aligned with MudsUI v0.3.0:
+    // Light: bg #F7F7F6, sidebar #F1F1F0, ink #17181A, ink3 #52565E, edge 8%, wash 5%.
+    // Dark:  bg #0A0A0A, sidebar #111111, ink #EAECEF, ink3 #AEB3BC, edge 9%, wash 7%.
+    static let canvas = adaptive(light: 0xF7F7F6, dark: 0x0A0A0A)
+    static let panel = adaptive(light: 0xF1F1F0, dark: 0x111111)
     static let card = adaptive(
-        light: 0x000000,
-        dark: 0xFFFFFF,
-        lightAlpha: 0.055,
-        darkAlpha: 0.10
+        light: 0x17181A,
+        dark: 0xEAECEF,
+        lightAlpha: 0.05,
+        darkAlpha: 0.07
+    )
+    static let well = adaptive(
+        light: 0x17181A,
+        dark: 0xEAECEF,
+        lightAlpha: 0.05,
+        darkAlpha: 0.07
     )
     static let line = adaptive(
-        light: 0x000000,
-        dark: 0xFFFFFF,
-        lightAlpha: 0.13,
-        darkAlpha: 0.22
+        light: 0x17181A,
+        dark: 0xEAECEF,
+        lightAlpha: 0.08,
+        darkAlpha: 0.09
     )
-    static let text = adaptive(light: 0x17171A, dark: 0xF7F7F7)
-    static let muted = adaptive(light: 0x68686F, dark: 0xB8B8BD)
-    static let primary = adaptive(light: 0x17171A, dark: 0xF7F7F7)
-    static let primaryForeground = adaptive(light: 0xFFFFFF, dark: 0x111114)
-    /// WCAG AA (>= 4.5:1) link tint in both Light (#9A6300 on white) and Dark (#E5BF52 on black).
+    static let text = adaptive(light: 0x17181A, dark: 0xEAECEF)
+    static let muted = adaptive(light: 0x52565E, dark: 0xAEB3BC)
+    static let primary = adaptive(light: 0x17181A, dark: 0xEAECEF)
+    static let primaryForeground = adaptive(light: 0xFFFFFF, dark: 0x0A0A0A)
+    /// WCAG AA (>= 4.5:1) link tint in both Light (#9A6300 on light) and Dark (#E5BF52 on dark).
     static let linkAccentUIColor = UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(hex: 0xE5BF52) : UIColor(hex: 0x9A6300)
     }
     static let linkAccent = Color(uiColor: linkAccentUIColor)
 
-    private static func adaptive(
+    fileprivate static func adaptive(
         light: UInt32,
         dark: UInt32,
         lightAlpha: CGFloat = 1,
@@ -70,6 +79,13 @@ enum MudsnoteColors {
             return UIColor(hex: light).withAlphaComponent(lightAlpha)
         })
     }
+}
+
+enum NotesCloneColors {
+    static let background = MudsnoteColors.canvas
+    static let separator = MudsnoteColors.line
+    static let folderYellow = Color(hex: 0xD7BD68)
+    static let chip = MudsnoteColors.adaptive(light: 0xECEBE7, dark: 0x202020)
 }
 
 enum MudsnoteRadius {
@@ -213,8 +229,17 @@ struct CaptureSaveButtonStyle: ButtonStyle {
                 height: CaptureCommandMetrics.minimumHitHeight
             )
             .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.78 : 1)
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
+}
+
+struct MudsnotePlainButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
+extension ButtonStyle where Self == MudsnotePlainButtonStyle {
+    static var mudsnotePlain: MudsnotePlainButtonStyle { MudsnotePlainButtonStyle() }
 }

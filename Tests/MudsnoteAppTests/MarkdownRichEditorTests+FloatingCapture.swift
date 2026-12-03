@@ -414,9 +414,11 @@ extension MarkdownRichEditorTests {
         let saveRestingBackground = saveButton.layer?.backgroundColor
         saveButton.highlight(true)
         #expect(saveButton.layer?.backgroundColor == saveRestingBackground)
-        #expect(saveButton.alphaValue < 1)
+        #expect(saveButton.alphaValue == 1)
+        #expect(!CATransform3DEqualToTransform(saveButton.layer?.transform ?? CATransform3DIdentity, CATransform3DIdentity))
         saveButton.highlight(false)
         #expect(saveButton.alphaValue == 1)
+        #expect(CATransform3DEqualToTransform(saveButton.layer?.transform ?? CATransform3DIdentity, CATransform3DIdentity))
     }
 
     @MainActor

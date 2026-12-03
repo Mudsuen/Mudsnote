@@ -2733,7 +2733,7 @@ extension MarkdownRichEditorTests {
         ) as? LibrarySourceOutlineCellView)
         #expect(rootCell.accessibilityPerformPress())
         #expect(rootCell.textField?.textColor == MudsnoteThemeColor.violet.foregroundColor)
-        let originalSourceBackground = NSColor(calibratedWhite: 0.20, alpha: 0.86)
+        let originalSourceBackground = LibraryNotesPalette.selectionBackground
         let originalSourceHover = NSColor.labelColor.withAlphaComponent(0.10)
         let originalCountColor = NSColor.labelColor.withAlphaComponent(0.42)
         store.themeColorIdentifier = MudsnoteThemeColor.teal.rawValue

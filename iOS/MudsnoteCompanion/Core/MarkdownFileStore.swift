@@ -103,6 +103,7 @@ actor MarkdownFileStore {
     private var searchCache: [String: SearchCacheEntry] = [:]
     private var listMetadataCache: [String: ListMetadataCacheEntry] = [:]
     private var sqliteMetadataIndex: SQLiteFTSNoteIndex?
+    private var sqliteIndexedPaths = Set<String>()
     private var didHydrateSQLiteMetadataCache = false
     private var reservedPendingTargets = Set<String>()
     private let fileManager = FileManager.default
@@ -123,6 +124,7 @@ actor MarkdownFileStore {
         libraryInventoryState = nil
         searchCache = [:]
         listMetadataCache = [:]
+        sqliteIndexedPaths = []
         didHydrateSQLiteMetadataCache = false
         sqliteMetadataIndex?.close()
         sqliteMetadataIndex = Self.makeSQLiteMetadataIndex(for: root)
@@ -146,8 +148,10 @@ actor MarkdownFileStore {
     private func hydrateListMetadataFromSQLiteIfNeeded(root: URL) {
         guard !didHydrateSQLiteMetadataCache else { return }
         didHydrateSQLiteMetadataCache = true
-        guard let sqliteMetadataIndex,
-              let records = sqliteMetadataIndex.loadAll(expectedRootsKey: [root.standardizedFileURL.path]) else {
+        guard let sqliteMetadataIndex else { return }
+        guard let records = sqliteMetadataIndex.loadAll(expectedRootsKey: [root.standardizedFileURL.path]) else {
+            sqliteMetadataIndex.removeDatabaseFiles()
+            sqliteIndexedPaths = []
             return
         }
         let decoder = JSONDecoder()
@@ -173,6 +177,7 @@ actor MarkdownFileStore {
                 fileIdentity: payload.fileIdentity,
                 metadata: metadata
             )
+            sqliteIndexedPaths.insert(record.path)
         }
     }
 
@@ -377,11 +382,16 @@ actor MarkdownFileStore {
                 state.markdownFiles[pending.fileIndex].isContentLoaded = true
             }
             if !pendingSQLiteRecords.isEmpty, let sqliteMetadataIndex {
-                _ = sqliteMetadataIndex.applyIncrementalChanges(
+                let wrote = sqliteMetadataIndex.applyIncrementalChanges(
                     rootsKey: [root.standardizedFileURL.path],
                     upserts: pendingSQLiteRecords,
                     deletes: []
                 )
+                if wrote {
+                    for record in pendingSQLiteRecords {
+                        sqliteIndexedPaths.insert(record.path)
+                    }
+                }
             }
             state.pendingListMetadata.removeSubrange(contentStartIndex..<contentEndIndex)
         }
@@ -414,6 +424,7 @@ actor MarkdownFileStore {
         let activePaths = Set(state.markdownFiles.map(\.relativePath))
         if state.isComplete {
             listMetadataCache = listMetadataCache.filter { activePaths.contains($0.key) }
+            sqliteIndexedPaths.formIntersection(activePaths)
         }
         let pinnedPaths = storedPinnedPaths.intersection(activePaths)
         for index in state.markdownFiles.indices {
@@ -756,6 +767,16 @@ actor MarkdownFileStore {
             if accessed { root.stopAccessingSecurityScopedResource() }
         }
 
+        let ftsHitPaths: Set<String>?
+        if let sqliteMetadataIndex,
+           !sqliteIndexedPaths.isEmpty,
+           terms.contains(where: { $0.count >= 3 }),
+           let hits = sqliteMetadataIndex.search(query: query, limit: .max) {
+            ftsHitPaths = Set(hits.map(\.path))
+        } else {
+            ftsHitPaths = nil
+        }
+
         var matches: [MarkdownSearchResult] = []
         var activePaths = Set<String>()
         for file in files {
@@ -769,6 +790,20 @@ actor MarkdownFileStore {
             let modifiedAt = values?.contentModificationDate ?? file.modifiedAt
             let byteCount = values?.fileSize ?? 0
             let fileIdentity = Self.fileIdentity(values?.fileResourceIdentifier)
+            if let ftsHitPaths,
+               !ftsHitPaths.contains(file.relativePath),
+               sqliteIndexedPaths.contains(file.relativePath),
+               let cachedMeta = listMetadataCache[file.relativePath],
+               cachedMeta.byteCount <= 64 * 1_024,
+               !cachedMeta.metadata.hasAttachments,
+               cachedMeta.modifiedAt == modifiedAt,
+               cachedMeta.byteCount == byteCount,
+               cachedMeta.fileIdentity == fileIdentity {
+                let normalizedPath = NoteSearchTokenizer.normalized(file.relativePath)
+                if !terms.contains(where: { normalizedPath.contains($0) }) {
+                    continue
+                }
+            }
             let markdown: String
             if let cached = searchCache[file.relativePath],
                cached.modifiedAt == modifiedAt,
@@ -1164,6 +1199,7 @@ actor MarkdownFileStore {
         for path in changedPaths {
             searchCache.removeValue(forKey: path)
             listMetadataCache.removeValue(forKey: path)
+            sqliteIndexedPaths.remove(path)
         }
         return MarkdownTagMutationResult(
             sourceTag: sourceTag,
@@ -1289,6 +1325,7 @@ actor MarkdownFileStore {
         cachedLibrarySnapshot = nil
         searchCache.removeValue(forKey: relativePath)
         listMetadataCache.removeValue(forKey: relativePath)
+        sqliteIndexedPaths.remove(relativePath)
         return MarkdownDocument(
             id: relativePath,
             title: fileURL.deletingPathExtension().lastPathComponent,
@@ -2706,6 +2743,9 @@ actor MarkdownFileStore {
         listMetadataCache = listMetadataCache.filter {
             !$0.key.hasPrefix(prefix + "/") && $0.key != prefix
         }
+        sqliteIndexedPaths = sqliteIndexedPaths.filter {
+            !$0.hasPrefix(prefix + "/") && $0 != prefix
+        }
     }
 
     private func loadPinnedPaths(root: URL) throws -> Set<String> {
@@ -2831,6 +2871,7 @@ actor MarkdownFileStore {
         for path in relativePaths {
             searchCache.removeValue(forKey: path)
             listMetadataCache.removeValue(forKey: path)
+            sqliteIndexedPaths.remove(path)
         }
     }
 
@@ -3002,11 +3043,14 @@ actor MarkdownFileStore {
             if let sqliteRecordsBatch {
                 sqliteRecordsBatch.pointee.append(record)
             } else {
-                _ = sqliteMetadataIndex.applyIncrementalChanges(
+                let wrote = sqliteMetadataIndex.applyIncrementalChanges(
                     rootsKey: [root.standardizedFileURL.path],
                     upserts: [record],
                     deletes: []
                 )
+                if wrote {
+                    sqliteIndexedPaths.insert(record.path)
+                }
             }
         }
         trimListMetadataCacheIfNeeded()

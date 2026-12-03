@@ -446,7 +446,7 @@ struct LibraryFolderView: View {
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.mudsnotePlain)
                             .accessibilityIdentifier("folder-row-\(child.relativePath)")
                             .modifier(FolderLifecycleActions(folder: child))
                         }
@@ -722,7 +722,7 @@ struct SelectableNoteFileRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("selectable-note-row-\(file.id)")
     }
 }
@@ -1031,7 +1031,7 @@ struct HomeTimelineGalleryEntryButton: View {
                         selectionIndicator.padding(9)
                     }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.mudsnotePlain)
             .accessibilityIdentifier("selectable-home-note-\(entry.id)")
         } else {
             switch entry {
@@ -1089,7 +1089,7 @@ struct HomeTimelineListEntryButton: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier(
             isSelecting ? "selectable-home-note-\(entry.id)" : "home-list-note-\(entry.id)"
         )
@@ -1124,7 +1124,7 @@ struct HomeMemoCardButton: View {
         } label: {
             HomeMemoCard(memo: memo)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("home-memo-card-\(memo.id)")
         .contextMenu {
             Button {
@@ -1293,7 +1293,7 @@ struct NoteGalleryFileButton: View {
                 .contentShape(Rectangle())
         }
         .contentShape(Rectangle())
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("markdown-file-row-\(file.id)")
         .modifier(NoteLifecycleActions(file: file))
     }
@@ -1318,7 +1318,7 @@ struct SelectableNoteGalleryCard: View {
                         .padding(9)
                 }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("selectable-note-row-\(file.id)")
     }
 }

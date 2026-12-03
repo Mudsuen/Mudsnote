@@ -265,7 +265,7 @@ private struct ConflictResolutionView: View {
                                 }
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.mudsnotePlain)
                             .accessibilityIdentifier("conflict-file-row-\(file.relativePath)")
 
                             Menu {

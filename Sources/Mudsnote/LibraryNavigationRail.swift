@@ -87,7 +87,6 @@ private enum LibraryRailGlyph {
         self.title = ""
         invoke = action
         image = LibraryRailGlyph.image(symbol, selected: false)
-        contentTintColor = .secondaryLabelColor
         imagePosition = .imageOnly
         imageScaling = .scaleNone
         isBordered = false
@@ -98,17 +97,31 @@ private enum LibraryRailGlyph {
         setAccessibilityLabel(title)
         target = self
         self.action = #selector(pressed)
+        updateTint()
     }
     required init?(coder: NSCoder) { fatalError() }
     private func updateTint() {
-        contentTintColor = selected ? NSColor.labelColor.withAlphaComponent(1)
+        let targetTint = selected ? NSColor.labelColor.withAlphaComponent(1)
             : hovered || isHighlighted ? .labelColor : NSColor.secondaryLabelColor.withAlphaComponent(0.5)
+        if contentTintColor != targetTint {
+            contentTintColor = targetTint
+        }
     }
     func setPointerHovered(_ isHovered: Bool) {
         guard hovered != isHovered else { return }
         hovered = isHovered
     }
     @objc private func pressed() { invoke?() }
+    override func highlight(_ flag: Bool) {
+        super.highlight(flag)
+        updateTint()
+        needsDisplay = true
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateTint()
+        needsDisplay = true
+    }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverArea { removeTrackingArea(hoverArea) }
@@ -120,7 +133,6 @@ private enum LibraryRailGlyph {
     override func mouseEntered(with event: NSEvent) { setPointerHovered(LibraryPointerTracking.contains(self, event: event)) }
     override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
     override func draw(_ dirtyRect: NSRect) {
-        updateTint()
         if selected || hovered || isHighlighted {
             (selected ? LibraryNotesPalette.selectionBackground : LibraryNotesPalette.hoverBackground).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
@@ -162,7 +174,7 @@ private enum LibraryRailGlyph {
         rail.translatesAutoresizingMaskIntoConstraints = false
         content.translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.backgroundColor = LibraryNotesPalette.shellBackground.cgColor
+        updateShellBackground()
         content.wantsLayer = true
         content.layer?.cornerRadius = 10
         content.layer?.masksToBounds = true
@@ -182,6 +194,15 @@ private enum LibraryRailGlyph {
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateShellBackground()
+    }
+    private func updateShellBackground() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = LibraryNotesPalette.shellBackground.cgColor
+        }
+    }
     override func layout() {
         super.layout()
         let inset = max(44, window.map { $0.frame.height - $0.contentLayoutRect.height } ?? 44)

@@ -447,7 +447,7 @@ struct NoteListSearchResultsView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
-                        .buttonStyle(.plain)
+                        .buttonStyle(.mudsnotePlain)
                         .accessibilityIdentifier("list-search-result-\(result.id)")
 
                         if result.id != results.last?.id {

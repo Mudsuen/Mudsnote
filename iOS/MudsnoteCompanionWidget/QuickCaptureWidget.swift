@@ -160,7 +160,7 @@ private struct MudsnoteActionsWidgetView: View {
                         .stroke(.white.opacity(0.07), lineWidth: 1)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(WidgetPlainButtonStyle())
 
             HStack(spacing: 10) {
                 MudsnoteActionLink(
@@ -222,12 +222,18 @@ private struct MudsnoteActionLink: View {
                     .stroke(.white.opacity(0.07), lineWidth: 1)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WidgetPlainButtonStyle())
     }
 }
 
 private enum MudsnoteWidgetStyle {
-    static let background = Color(red: 0.035, green: 0.043, blue: 0.055)
-    static let raised = Color.white.opacity(0.075)
+    static let background = Color(red: 0.039, green: 0.039, blue: 0.039)
+    static let raised = Color(red: 0.918, green: 0.925, blue: 0.937).opacity(0.07)
     static let accent = Color(red: 0.94, green: 0.78, blue: 0.28)
+}
+
+private struct WidgetPlainButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
 }

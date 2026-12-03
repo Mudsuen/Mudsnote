@@ -148,7 +148,7 @@ struct AttachmentLibraryView: View {
                                 in: Capsule()
                             )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.mudsnotePlain)
                     .accessibilityIdentifier("attachment-category-\(candidate.rawValue)")
                 }
             }
@@ -225,7 +225,7 @@ struct AttachmentLibraryView: View {
             .padding(8)
             .background(MudsnoteColors.card, in: RoundedRectangle(cornerRadius: 14))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("attachment-row-\(attachment.id)")
         .contextMenu { ownerActions(attachment) }
     }
@@ -261,7 +261,7 @@ struct AttachmentLibraryView: View {
             .padding(12)
             .background(MudsnoteColors.card)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("attachment-row-\(attachment.id)")
         .contextMenu { ownerActions(attachment) }
     }

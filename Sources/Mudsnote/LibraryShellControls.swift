@@ -20,9 +20,42 @@ import AppKit
     }
 }
 
+@MainActor final class LibraryAdaptiveSurfaceView: NSView {
+    private let surfaceColor: NSColor
+    var onAppearanceChanged: (() -> Void)?
+
+    init(color: NSColor) {
+        self.surfaceColor = color
+        super.init(frame: .zero)
+        wantsLayer = true
+        updateLayerBackground()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateLayerBackground()
+        onAppearanceChanged?()
+    }
+
+    private func updateLayerBackground() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = surfaceColor.cgColor
+        }
+    }
+}
+
 @MainActor final class LibraryWorkspaceSplitView: NSSplitView {
     override var dividerColor: NSColor { LibraryNotesPalette.separator }
     private var preferredSidebarWidth: NSLayoutConstraint?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = LibraryNotesPalette.windowBackground.cgColor
+        }
+    }
 
     override func setPosition(_ position: CGFloat, ofDividerAt dividerIndex: Int) {
         super.setPosition(position, ofDividerAt: dividerIndex)

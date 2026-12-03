@@ -404,11 +404,15 @@ extension LibraryWindowController {
         let contentBottom = editorTextView.textContainerInset.height + usedRect.maxY
         let relationsTop = contentBottom + LibraryNotesLayout.editorBottomInset
         var documentHeight = max(viewportHeight, relationsTop)
-        noteLinksView.setFrameSize(NSSize(width: max(0, editorTextView.bounds.width - 20), height: noteLinksView.frame.height))
+        let centeredOffset = max(0, editorTextView.textContainerInset.width - LibraryNotesLayout.editorTextContainerHorizontalInset)
+        let linksWidth = centeredOffset > 0.5
+            ? max(0, editorTextView.bounds.width - centeredOffset * 2)
+            : max(0, editorTextView.bounds.width - 20)
+        noteLinksView.setFrameSize(NSSize(width: linksWidth, height: noteLinksView.frame.height))
         noteLinksView.layoutSubtreeIfNeeded()
         let linksHeight = noteLinksView.fittingSize.height
-        noteLinksView.frame = NSRect(x: 0, y: relationsTop,
-            width: max(0, editorTextView.bounds.width - 20), height: linksHeight)
+        noteLinksView.frame = NSRect(x: centeredOffset, y: relationsTop,
+            width: linksWidth, height: linksHeight)
         documentHeight = max(viewportHeight, noteLinksView.frame.maxY + 16)
         editorTextView.minimumScrollableContentHeight = documentHeight
         editorTextView.minSize = NSSize(width: 0, height: documentHeight)

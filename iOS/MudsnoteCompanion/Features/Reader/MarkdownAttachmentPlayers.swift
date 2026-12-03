@@ -52,7 +52,7 @@ struct AudioAttachmentPlayer: View {
                         .background(MudsnoteColors.primary, in: Circle())
                         .foregroundStyle(MudsnoteColors.primaryForeground)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.mudsnotePlain)
                 .accessibilityLabel(playback.isPlaying ? "Pause audio" : "Play audio")
                 .accessibilityIdentifier("audio-attachment-playback")
 
@@ -76,7 +76,7 @@ struct AudioAttachmentPlayer: View {
                         .font(.system(size: 17, weight: .semibold))
                         .frame(width: 42, height: 42)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.mudsnotePlain)
                 .accessibilityLabel("Save audio locally")
                 .accessibilityIdentifier("audio-attachment-save-local")
             }
