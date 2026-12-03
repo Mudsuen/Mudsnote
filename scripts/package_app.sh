@@ -116,8 +116,12 @@ SIGN_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Ap
 if [[ -z "${SIGN_IDENTITY}" ]]; then
     SIGN_IDENTITY="-"
 fi
-# Record the exact source revision before signing the final bundle.
+# Record the exact source version, build number, and revision before signing the final bundle.
+APP_VERSION="$(tr -d '[:space:]' < "${ROOT_DIR}/VERSION")"
+APP_BUILD="$(git -C "${ROOT_DIR}" rev-list --count HEAD 2>/dev/null || echo 1)"
 REVISION="$(git -C "${ROOT_DIR}" rev-parse HEAD)"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" "${CONTENTS_DIR}/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${APP_BUILD}" "${CONTENTS_DIR}/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :MudsnoteSourceRevision string ${REVISION}" "${CONTENTS_DIR}/Info.plist"
 codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP_DIR}" >/dev/null
 codesign --verify --deep --strict "${APP_DIR}"
