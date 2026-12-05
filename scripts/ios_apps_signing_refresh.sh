@@ -197,14 +197,18 @@ case "$MODE" in
     result=0
     "$MUDSNOTE_REFRESH" "${mudsnote_args[@]}" || result=1
 
-    badge_ready=1
-    if app_requires_refresh "$BADGE_APP"; then
-      refresh_app BadgeAnimation "$BADGE_PROJECT" BadgeAnimation "$BADGE_DERIVED_DATA" "$BADGE_APP" "$BADGE_PENDING_PATH" "$BADGE_BUNDLE_ID" || { badge_ready=0; result=1; }
+    if [[ ! -d "$BADGE_PROJECT" ]]; then
+      echo "BadgeAnimation local checkout absent ($BADGE_PROJECT); skipping."
     else
-      echo "BadgeAnimation signing remains outside the renewal threshold."
-    fi
-    if [[ "$AUTO_INSTALL" == 1 && "$badge_ready" == 1 && -f "$BADGE_PENDING_PATH" ]]; then
-      install_app BadgeAnimation "$BADGE_APP" "$BADGE_BUNDLE_ID" "$BADGE_PENDING_PATH" || result=1
+      badge_ready=1
+      if app_requires_refresh "$BADGE_APP"; then
+        refresh_app BadgeAnimation "$BADGE_PROJECT" BadgeAnimation "$BADGE_DERIVED_DATA" "$BADGE_APP" "$BADGE_PENDING_PATH" "$BADGE_BUNDLE_ID" || { badge_ready=0; result=1; }
+      else
+        echo "BadgeAnimation signing remains outside the renewal threshold."
+      fi
+      if [[ "$AUTO_INSTALL" == 1 && "$badge_ready" == 1 && -f "$BADGE_PENDING_PATH" ]]; then
+        install_app BadgeAnimation "$BADGE_APP" "$BADGE_BUNDLE_ID" "$BADGE_PENDING_PATH" || result=1
+      fi
     fi
 
     exit "$result"

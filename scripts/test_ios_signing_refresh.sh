@@ -83,5 +83,7 @@ grep -Eq 'restore_app_profiles' "$APPS_SCRIPT" \
   || fail "multi-app refresh must restore isolated profiles if secondary renewal fails"
 grep -Eq 'DeviceLocked' "$APPS_SCRIPT" \
   || fail "multi-app install must defer cleanly when the iPhone is locked"
+grep -Eq 'BadgeAnimation local checkout absent' "$APPS_SCRIPT" \
+  || fail "multi-app refresh must skip BadgeAnimation cleanly when its local checkout is absent"
 
 printf 'iOS signing refresh contract tests passed.\n'
