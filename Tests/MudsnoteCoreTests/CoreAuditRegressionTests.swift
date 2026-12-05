@@ -80,6 +80,16 @@ struct CoreAuditRegressionTests {
         #expect(query.matches(title: "测试清单", body: "苹果和香蕉都在这里", tags: []))
     }
 
+    @Test func menuBarIconDefaultsOffAndPersistsToggle() throws {
+        let env = try makeStore()
+        defer { env.cleanup() }
+        #expect(env.store.showMenuBarIcon == false)
+        env.store.showMenuBarIcon = true
+        #expect(env.store.showMenuBarIcon == true)
+        env.store.showMenuBarIcon = false
+        #expect(env.store.showMenuBarIcon == false)
+    }
+
     @Test func aiMemorySyncIgnoresTimestampOnlyDiffAndFencedCodeHeadings() throws {
         let env = try makeStore()
         defer { env.cleanup() }

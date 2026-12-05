@@ -60,6 +60,11 @@ extension NoteStore {
         set { defaults.set(newValue, forKey: NoteStoreDefaultsKey.floatingNoteStaysOnTop) }
     }
 
+    public var showMenuBarIcon: Bool {
+        get { defaults.object(forKey: NoteStoreDefaultsKey.showMenuBarIcon) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: NoteStoreDefaultsKey.showMenuBarIcon) }
+    }
+
     public var spellCheckingEnabled: Bool {
         get { defaults.object(forKey: NoteStoreDefaultsKey.spellCheckingEnabled) as? Bool ?? true }
         set { defaults.set(newValue, forKey: NoteStoreDefaultsKey.spellCheckingEnabled) }

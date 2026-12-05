@@ -11,6 +11,18 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-05 — v1.1.1: Removable opt-in menu bar status item
+
+- Problem: Mudsnote unconditionally created an `NSStatusItem` on launch without
+  `.removalAllowed` or a visibility preference, making the menu bar icon
+  impossible to remove via Command-drag or Settings.
+- Fix: added `showMenuBarIcon` (default `false`) in `NoteStore`, Settings, and
+  the app menu; enabled `NSStatusItem.Behavior.removalAllowed` with `isVisible`
+  observation so Command-dragging off the menu bar persists the hidden state
+  and removes the status item cleanly.
+- Lesson: regular macOS document apps should treat menu bar icons as opt-in and
+  always declare `.removalAllowed` so users retain control over their menu bar.
+
 ## 2026-12-03 — v1.1.0: SQLite FTS5 search prefilter, MudsUI APCA palettes, and dynamic versioning
 
 - Problem: FTS5 trigram indexes incurred write amplification without being wired

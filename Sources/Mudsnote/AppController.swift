@@ -23,6 +23,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
 
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
+    private var statusItemVisibilityObservation: NSKeyValueObservation?
+    private var showMenuBarMenuItem: NSMenuItem?
     private var quickCaptureController: EditorWindowController?
     private var floatingNoteController: EditorWindowController?
     private var editorControllers: [UUID: EditorWindowController] = [:]
@@ -75,7 +77,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         }
 
         setupMainMenu()
-        setupStatusItem()
+        syncStatusItemVisibility()
         registerHotKeysIfNeeded()
         synchronizeAIMemoryIfNeeded()
         // Modal startup alerts can receive new Dock reopen and open-file events.
@@ -83,7 +85,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         let opensExternalMarkdown = !pendingExternalMarkdownURLs.isEmpty
         let opensLibrary = (hasPendingReopen || startsWithLibrary) && !opensExternalMarkdown
         hasPendingReopen = false
-        NSApp.setActivationPolicy(opensLibrary || opensExternalMarkdown ? .regular : .accessory)
+        NSApp.setActivationPolicy(
+            opensLibrary || opensExternalMarkdown || !noteStore.showMenuBarIcon ? .regular : .accessory
+        )
         hasFinishedLaunching = true
         applicationUpdates.check()
 
@@ -153,6 +157,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
             editorControllers: activeEditorControllersForTermination(),
             libraryController: libraryWindowController
         )
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        teardownStatusItem()
     }
 
     static func terminationReply(
@@ -301,8 +309,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         }
     }
 
-    private func setupStatusItem() {
+    private func syncStatusItemVisibility() {
+        showMenuBarMenuItem?.state = noteStore.showMenuBarIcon ? .on : .off
+        if noteStore.showMenuBarIcon {
+            setupStatusItemIfNeeded()
+        } else {
+            teardownStatusItem()
+        }
+    }
+
+    private func setupStatusItemIfNeeded() {
+        guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.autosaveName = "local.codex.mudsnote.statusItem"
+        item.behavior = [.removalAllowed]
+        item.isVisible = true
         if let button = item.button {
             button.image = MudsnoteBrand.statusItemImage()
             button.imageScaling = .scaleProportionallyDown
@@ -313,6 +334,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         item.menu = menu
         statusMenu = menu
         statusItem = item
+        statusItemVisibilityObservation = item.observe(\.isVisible, options: [.new]) { [weak self] observed, _ in
+            let isVisible = observed.isVisible
+            let observedID = ObjectIdentifier(observed)
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let current = self.statusItem,
+                      ObjectIdentifier(current) == observedID,
+                      !isVisible else { return }
+                self.noteStore.showMenuBarIcon = false
+                self.syncStatusItemVisibility()
+            }
+        }
+    }
+
+    private func teardownStatusItem() {
+        statusItemVisibilityObservation?.invalidate()
+        statusItemVisibilityObservation = nil
+        if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+        }
+        statusItem = nil
+        statusMenu = nil
+    }
+
+    @objc
+    private func toggleMenuBarIcon() {
+        noteStore.showMenuBarIcon.toggle()
+        syncStatusItemVisibility()
+        if !noteStore.showMenuBarIcon {
+            NSApp.setActivationPolicy(.regular)
+        }
+    }
+
+    @objc
+    private func hideMenuBarIcon() {
+        noteStore.showMenuBarIcon = false
+        syncStatusItemVisibility()
+        NSApp.setActivationPolicy(.regular)
     }
 
     private func setupMainMenu() {
@@ -355,6 +414,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         settingsItem.target = self
         settingsItem.keyEquivalentModifierMask = [.command]
         appMenu.addItem(settingsItem)
+
+        let menuBarToggle = NSMenuItem(title: "显示菜单栏图标", action: #selector(toggleMenuBarIcon), keyEquivalent: "")
+        menuBarToggle.target = self
+        menuBarToggle.state = noteStore.showMenuBarIcon ? .on : .off
+        showMenuBarMenuItem = menuBarToggle
+        appMenu.addItem(menuBarToggle)
         appMenu.addItem(.separator())
 
         let hideItem = NSMenuItem(title: "隐藏 \(MudsnoteBrand.appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -596,6 +661,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         }
 
         menu.addItem(.separator())
+
+        let hideIcon = NSMenuItem(title: "隐藏菜单栏图标", action: #selector(hideMenuBarIcon), keyEquivalent: "")
+        hideIcon.target = self
+        menu.addItem(hideIcon)
 
         let quit = NSMenuItem(title: "退出 \(MudsnoteBrand.appName)", action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self
@@ -1058,6 +1127,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
             currentFloatingHotKey: noteStore.floatingNoteHotKeyString,
             currentSaveShortcut: noteStore.saveShortcutString,
             floatingNoteStaysOnTop: noteStore.floatingNoteStaysOnTop,
+            showMenuBarIcon: noteStore.showMenuBarIcon,
             spellCheckingEnabled: noteStore.spellCheckingEnabled,
             currentThemeColorIdentifier: noteStore.themeColorIdentifier,
             libraryIncludesSubfolderNotes: noteStore.libraryIncludesSubfolderNotes,
@@ -1096,6 +1166,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         noteStore.floatingNoteHotKeyString = settings.floatingHotKey.displayString
         noteStore.saveShortcutString = settings.saveShortcut.displayString
         noteStore.floatingNoteStaysOnTop = settings.floatingNoteStaysOnTop
+        noteStore.showMenuBarIcon = settings.showMenuBarIcon
         noteStore.spellCheckingEnabled = settings.spellCheckingEnabled
         noteStore.themeColorIdentifier = settings.themeColorIdentifier
         noteStore.libraryIncludesSubfolderNotes = settings.libraryIncludesSubfolderNotes
@@ -1117,6 +1188,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         updateOpenWindowOpacity(settings.opacity)
         updateOpenEditorPreferences()
         updateFloatingNoteLevel()
+        syncStatusItemVisibility()
+        if !noteStore.showMenuBarIcon {
+            NSApp.setActivationPolicy(.regular)
+        }
         libraryWindowController?.refreshAfterPreferencesChange(rootsChanged: rootsChanged)
         searchWindowController?.refreshScopeOptions()
         synchronizeAIMemoryIfNeeded()

@@ -188,6 +188,7 @@ enum NoteStoreDefaultsKey {
     static let panelOpacity = "mudsnote.panelOpacity"
     static let revealSavedNoteInFinder = "mudsnote.revealSavedNoteInFinder"
     static let floatingNoteStaysOnTop = "mudsnote.floatingNoteStaysOnTop"
+    static let showMenuBarIcon = "mudsnote.showMenuBarIcon"
     static let spellCheckingEnabled = "mudsnote.spellCheckingEnabled"
     static let themeColorIdentifier = "mudsnote.themeColorIdentifier"
     static let searchDefaultScope = "mudsnote.search.defaultScope"

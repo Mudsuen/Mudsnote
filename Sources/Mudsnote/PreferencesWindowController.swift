@@ -11,6 +11,7 @@ struct PreferencesSettings {
     let floatingHotKey: HotKeySpec
     let saveShortcut: HotKeySpec
     let floatingNoteStaysOnTop: Bool
+    let showMenuBarIcon: Bool
     let spellCheckingEnabled: Bool
     let themeColorIdentifier: String
     let libraryIncludesSubfolderNotes: Bool
@@ -71,6 +72,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
     private let searchDefaultScopePopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let searchArchivedNotesButton = NSButton(checkboxWithTitle: "搜索和标签建议包含归档笔记", target: nil, action: nil)
     private let floatingNoteStaysOnTopButton = NSButton(checkboxWithTitle: "悬浮笔记保持置顶", target: nil, action: nil)
+    private let showMenuBarIconButton = NSButton(checkboxWithTitle: "显示菜单栏图标", target: nil, action: nil)
     private let spellCheckingButton = NSButton(checkboxWithTitle: "输入时检查拼写", target: nil, action: nil)
     private(set) var themeColorPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let aiEnabledButton = NSButton(checkboxWithTitle: "启用 AI 命令", target: nil, action: nil)
@@ -119,6 +121,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         currentFloatingHotKey: String,
         currentSaveShortcut: String,
         floatingNoteStaysOnTop: Bool,
+        showMenuBarIcon: Bool = false,
         spellCheckingEnabled: Bool,
         currentThemeColorIdentifier: String = "ocean",
         libraryIncludesSubfolderNotes: Bool = true,
@@ -175,6 +178,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             currentFloatingHotKey: currentFloatingHotKey,
             currentSaveShortcut: currentSaveShortcut,
             floatingNoteStaysOnTop: floatingNoteStaysOnTop,
+            showMenuBarIcon: showMenuBarIcon,
             spellCheckingEnabled: spellCheckingEnabled,
             currentThemeColorIdentifier: currentThemeColorIdentifier,
             editorContextMenuOptions: editorContextMenuOptions,
@@ -252,6 +256,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         currentFloatingHotKey: String,
         currentSaveShortcut: String,
         floatingNoteStaysOnTop: Bool,
+        showMenuBarIcon: Bool,
         spellCheckingEnabled: Bool,
         currentThemeColorIdentifier: String,
         editorContextMenuOptions: Set<EditorContextMenuOption>,
@@ -280,6 +285,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         revealDirectoryButton.target = self
         revealDirectoryButton.action = #selector(revealFolderPressed)
         floatingNoteStaysOnTopButton.state = floatingNoteStaysOnTop ? .on : .off
+        showMenuBarIconButton.state = showMenuBarIcon ? .on : .off
         spellCheckingButton.state = spellCheckingEnabled ? .on : .off
         configureThemeColorPopUp(selectedIdentifier: currentThemeColorIdentifier)
         contextMenuOptionButtons = optionButtons(
@@ -556,6 +562,11 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
                 help: "关闭后，悬浮笔记会像普通窗口一样，不再覆盖其他应用。"
             ),
             preferenceRow(
+                label: "",
+                control: showMenuBarIconButton,
+                help: "开启后在顶部菜单栏显示快捷入口，也可按住 ⌘ 将图标拖出菜单栏隐藏。"
+            ),
+            preferenceRow(
                 label: "窗口位置:",
                 control: resetWindowPositionsButton,
                 help: "当快速笔记或悬浮笔记重新打开到异常位置或屏幕外时使用。"
@@ -789,6 +800,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             floatingHotKey: floatingSpec,
             saveShortcut: saveShortcutSpec,
             floatingNoteStaysOnTop: floatingNoteStaysOnTopButton.state == .on,
+            showMenuBarIcon: showMenuBarIconButton.state == .on,
             spellCheckingEnabled: spellCheckingButton.state == .on,
             themeColorIdentifier: selectedThemeColorIdentifier,
             libraryIncludesSubfolderNotes: folderNoteVisibilityPopUp.indexOfSelectedItem == 0,
