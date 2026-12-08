@@ -52,7 +52,7 @@ extension LibraryWindowController {
         }
         window.contentView?.layoutSubtreeIfNeeded()
         applyStoredLibrarySplitLayoutForLibrary()
-        if noteListViewMode == .gallery {
+        if isShowingWaterfallCanvas {
             reloadGalleryData()
             synchronizeGallerySelectionFromTable()
         }
@@ -61,7 +61,7 @@ extension LibraryWindowController {
         window.orderFrontRegardless()
         if startsInOverview {
             overviewView?.focusFirstResponder()
-        } else if noteListViewMode == .gallery {
+        } else if isShowingWaterfallCanvas {
             window.makeFirstResponder(galleryCollectionView)
         } else if selectedURL == nil {
             window.makeFirstResponder(tableView)

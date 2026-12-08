@@ -11,6 +11,33 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-08 — v1.2.1: Persistent Tag filter sidebar, monochrome Waterfall, distinct rail views, MudsUI chrome harmony, and stationary mode switcher
+
+- Problem: In macOS v1.2.0, clicking a tag in 标签 replaced the left tag list
+  with a note list; Waterfall cards and smart category chips displayed colored
+  dots against the minimalist palette; clicking 笔记, 目录, and 标签 on the left
+  rail showed nearly identical all-notes views; toolbar, rail, search, and
+  new-note icons had mismatched weights, hit heights, and macOS 26
+  `alignmentRectInsets` expansion; and switching between 瀑布流 and 列表 in 笔记
+  teleported the toggle control between the Waterfall header and the sidebar.
+- Fix: Kept the 标签 sidebar permanently on `group:tags` with a leading
+  `全部标签` row (tagged notes only) and tag-filtered monochrome cards on the
+  right (re-clicking an active tag or `全部标签` resets the filter); removed
+  all colored dots (`categoryDot` / `●`) and non-neutral selection/pin accents
+  from `LibraryGalleryItem` and `LibrarySmartCategoryChip`; gave every rail
+  section a distinct layout (总览 = MindMap/Outline, 笔记 = full-bleed AI
+  Waterfall or flat List + Editor, 目录 = Folder/Note Tree + Editor with
+  folder-scoped monochrome card grids, 标签 = persistent Tag filter + tagged
+  cards); harmonized all chrome controls to MudsUI v0.3.0 (`28pt` heights,
+  `13.5–14pt .medium` SF Symbols, `34×34` unified SF Symbol rail buttons, `8pt`
+  continuous radii, `NSEdgeInsetsZero` alignment rects, zero pressed darkening);
+  and moved `[瀑布流 | 列表]` into a single stationary trailing toolbar item
+  (`LibraryToolbarViewModeSwitcher`, `<1pt` coordinate delta across toggles).
+- Lesson: Lock shared mode switchers to a single invariant chrome anchor,
+  override `alignmentRectInsets` to `NSEdgeInsetsZero` on borderless SF Symbol
+  `NSButton` controls under macOS 26, and cover coordinate stability and
+  interactive state transitions with real-window AppKit regression tests.
+
 ## 2026-12-08 — v1.2.0: Overview redesign and AI-native Smart Waterfall
 
 - Problem: Overview MindMap and Outline suffered from bottom-corner wire

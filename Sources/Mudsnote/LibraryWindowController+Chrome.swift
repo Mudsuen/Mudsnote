@@ -84,16 +84,6 @@ extension LibraryWindowController {
         sidebarLibraryTitle.setContentHuggingPriority(.defaultLow, for: .horizontal)
         sidebarLibraryTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let waterfallToggle = OverviewActionButton("", symbol: "square.grid.2x2", action: {})
-        sidebarWaterfallToggleButton = waterfallToggle
-        waterfallToggle.invoke = { [weak self] in self?.setNoteListViewModeForLibrary(.gallery) }
-        waterfallToggle.identifier = NSUserInterfaceItemIdentifier("LibrarySidebarWaterfallToggle")
-        waterfallToggle.isBordered = false
-        waterfallToggle.toolTip = "切换为瀑布流视图"
-        waterfallToggle.setAccessibilityLabel("切换为瀑布流视图")
-        waterfallToggle.image = waterfallToggle.image?.withSymbolConfiguration(.init(pointSize: 15, weight: .light))
-        waterfallToggle.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        waterfallToggle.isHidden = noteListViewMode == .gallery
         let searchButton = OverviewActionButton("", symbol: "magnifyingglass", action: {})
         sidebarSearchButton = searchButton
         searchButton.invoke = { [weak self] in self?.focusSearchForLibrary(prefersSidebarField: true) }
@@ -101,12 +91,14 @@ extension LibraryWindowController {
         searchButton.isBordered = false
         searchButton.toolTip = "搜索笔记"
         searchButton.setAccessibilityLabel("搜索笔记")
-        searchButton.image = searchButton.image?.withSymbolConfiguration(.init(pointSize: 18, weight: .light))
+        searchButton.image = searchButton.image?.withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
         searchButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        searchButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
         let newNote = SidebarNewNoteButton { [weak self] in self?.createNewNoteForLibrary() }
         newNote.identifier = NSUserInterfaceItemIdentifier("OverviewRail-square.and.pencil")
         newNote.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        let heading = NSStackView(views: [sidebarLibraryTitle, searchField, waterfallToggle, searchButton, newNote])
+        newNote.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        let heading = NSStackView(views: [sidebarLibraryTitle, searchField, searchButton, newNote])
         searchField.isHidden = true
         heading.orientation = .horizontal; heading.spacing = 4
         heading.distribution = .fill
@@ -175,7 +167,8 @@ extension LibraryWindowController {
 
     var isShowingSidebarTree: Bool {
         sidebarPresentation != .list
-            && searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || isUsingWaterfallInlineSearch)
     }
 
     func applySidebarPresentation(animated: Bool) {
@@ -202,6 +195,7 @@ extension LibraryWindowController {
             refreshSourceSelection()
         }
         updateSidebarScopeButton()
+        updateDocumentTabBar()
         if changed, animated, window?.isVisible == true,
            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             incoming.alphaValue = 0
@@ -240,6 +234,8 @@ extension LibraryWindowController {
         sourceOutlineView.floatsGroupRows = false
         sourceOutlineView.delegate = self
         sourceOutlineView.dataSource = self
+        sourceOutlineView.target = self
+        sourceOutlineView.action = #selector(sourceOutlineViewClicked(_:))
         sourceOutlineView.registerForDraggedTypes([.fileURL])
         sourceOutlineView.setDraggingSourceOperationMask(.move, forLocal: true)
         sourceOutlineView.setDraggingSourceOperationMask(.copy, forLocal: false)
@@ -410,7 +406,9 @@ extension LibraryWindowController {
         else { page = "笔记" }
         navigationRail?.select(page)
         let title: String
-        if !isShowingOverview && sidebarPresentation == .list && selectedScope != .all && selectedScope != .recent {
+        if !isShowingOverview && sidebarPresentation == .tags {
+            title = "标签"
+        } else if !isShowingOverview && sidebarPresentation == .list && selectedScope != .all && selectedScope != .recent {
             title = noteListTitle(for: selectedScope)
         } else if !isShowingOverview && selectedScope == .recent {
             title = "最近笔记"
@@ -596,14 +594,12 @@ extension LibraryWindowController {
         waterfallContainer.translatesAutoresizingMaskIntoConstraints = false
         waterfallContainer.onSearchTextChanged = { [weak self] query in
             guard let self else { return }
+            self.isUsingWaterfallInlineSearch = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             self.searchField.stringValue = query
             self.scheduleSearchReloadFromTyping(fromWaterfallInlineSearch: true)
         }
         waterfallContainer.onSelectCategory = { [weak self] category in
             self?.selectSmartCategory(category)
-        }
-        waterfallContainer.onSelectViewMode = { [weak self] mode in
-            self?.setNoteListViewModeForLibrary(mode)
         }
         waterfallContainer.onCreateNewNote = { [weak self] in
             self?.createNewNoteForLibrary()
@@ -655,7 +651,7 @@ extension LibraryWindowController {
         }
         noteLinksView.onLayoutChanged = { [weak self] in self?.layoutEditorStatusLabel() }
         self.galleryScrollView = galleryScrollView
-        let showsWaterfall = noteListViewMode == .gallery && !isViewingNoteFromWaterfall
+        let showsWaterfall = isShowingWaterfallCanvas
         stack.isHidden = showsWaterfall
         waterfallContainer.isHidden = !showsWaterfall
         galleryScrollView.isHidden = !showsWaterfall
@@ -688,16 +684,14 @@ extension LibraryWindowController {
         preferredWidth.isActive = true
         documentTabsWidthConstraint = preferredWidth
 
-        let addButton = NSButton(
-            image: NSImage(systemSymbolName: "plus", accessibilityDescription: "新标签页")!,
-            target: self,
-            action: #selector(newDocumentTabPressed)
-        )
+        let addButton = OverviewActionButton("", symbol: "plus") { [weak self] in
+            self?.newDocumentTabPressed()
+        }
         addButton.identifier = NSUserInterfaceItemIdentifier("LibraryNewDocumentTab")
         addButton.isBordered = false
-        addButton.contentTintColor = .secondaryLabelColor
-        addButton.image = addButton.image?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+        addButton.image = addButton.image?.withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium))
         addButton.toolTip = "新标签页"
+        addButton.setAccessibilityLabel("新标签页")
         addButton.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             addButton.widthAnchor.constraint(equalToConstant: 28),
@@ -721,9 +715,12 @@ extension LibraryWindowController {
         let activeID = activeDocumentTab.id
         let home = isShowingOverview
         let hidesTabs = home || isShowingWaterfallCanvas
+        let showsViewModeSwitcher = !home && sidebarPresentation == .list
+        toolbarViewModeSwitcher.selection = noteListViewMode
         for item in window?.toolbar?.items ?? [] {
             if item.itemIdentifier == Self.pageTitleToolbarItemIdentifier { item.isHidden = !home }
             if item.itemIdentifier == Self.documentTabsToolbarItemIdentifier { item.isHidden = hidesTabs }
+            if item.itemIdentifier == Self.viewModeSwitcherToolbarItemIdentifier { item.isHidden = !showsViewModeSwitcher }
         }
         let showsActiveDocument = !hidesTabs
         let signature = documentTabs.map {
@@ -736,7 +733,7 @@ extension LibraryWindowController {
         }
         documentTabsWidthConstraint?.constant = min(
             tabWidths.reduce(0, +) + CGFloat(max(0, documentTabs.count - 1)) * documentTabsStack.spacing,
-            480
+            380
         )
         documentTabsStack.arrangedSubviews.forEach {
             documentTabsStack.removeArrangedSubview($0)

@@ -67,33 +67,45 @@ extension LibraryWindowController {
                 ])
             }
             if section == .tags, !cell.subviews.contains(where: { $0.identifier?.rawValue == "CreateLibraryTagButton" }) {
-                let add = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "添加标签")!,
-                                   target: self, action: #selector(addSelectedNoteTagPressed))
+                let add = OverviewMicroIconButton(
+                    symbol: "plus",
+                    pointSize: 12.5,
+                    weight: .medium,
+                    label: "添加标签"
+                ) { [weak self] in
+                    self?.addSelectedNoteTagPressed()
+                }
                 add.identifier = NSUserInterfaceItemIdentifier("CreateLibraryTagButton")
-                add.isBordered = false
+                add.cornerRadius = 6
                 add.toolTip = "为当前笔记添加标签"
-                add.setAccessibilityLabel("添加标签")
                 add.translatesAutoresizingMaskIntoConstraints = false
                 cell.addSubview(add)
-                let manage = NSButton(image: NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "管理标签")!,
-                                      target: self, action: #selector(manageLibraryTagsPressed(_:)))
-                manage.isBordered = false
+                let manage = OverviewMicroIconButton(
+                    symbol: "ellipsis",
+                    pointSize: 12.5,
+                    weight: .medium,
+                    label: "管理标签"
+                )
+                manage.invoke = { [weak self, weak manage] in
+                    guard let self, let manage else { return }
+                    self.manageLibraryTagsPressed(manage)
+                }
                 manage.identifier = NSUserInterfaceItemIdentifier("ManageLibraryTagsButton")
+                manage.cornerRadius = 6
                 manage.toolTip = "管理标签"
-                manage.setAccessibilityLabel("管理标签")
                 manage.translatesAutoresizingMaskIntoConstraints = false
                 cell.addSubview(manage)
                 NSLayoutConstraint.activate([
                     manage.trailingAnchor.constraint(equalTo: add.leadingAnchor, constant: -4),
                     manage.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                    manage.widthAnchor.constraint(equalToConstant: 20),
-                    manage.heightAnchor.constraint(equalToConstant: 20)
+                    manage.widthAnchor.constraint(equalToConstant: 22),
+                    manage.heightAnchor.constraint(equalToConstant: 22)
                 ])
                 NSLayoutConstraint.activate([
                     add.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
                     add.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                    add.widthAnchor.constraint(equalToConstant: 20),
-                    add.heightAnchor.constraint(equalToConstant: 20)
+                    add.widthAnchor.constraint(equalToConstant: 22),
+                    add.heightAnchor.constraint(equalToConstant: 22)
                 ])
             }
             label.stringValue = title
@@ -197,8 +209,13 @@ extension LibraryWindowController {
         for item: LibrarySourceOutlineItem
     ) {
         guard let scope = item.scope else { return }
+        let isAllTagsRow = (sidebarPresentation == .tags && scope == .all)
         let themeColor = selectedThemeColor
-        let title = sourceTitle(for: scope)
+        let title = isAllTagsRow ? "全部标签" : sourceTitle(for: scope)
+        let symbolName = isAllTagsRow ? "tag" : sourceSymbolName(for: scope)
+        let displayedCount: Int? = isAllTagsRow
+            ? (hasLoadedSourceCounts ? sourceCountSnapshot.lazy.filter { !$0.tags.isEmpty }.count : nil)
+            : item.count
         let row = sourceOutlineView.row(forItem: item)
         let isSelected = isSourceOutlineItemVisuallySelected(item)
         let legacyTag = sourceLegacyTag(for: scope)
@@ -219,12 +236,12 @@ extension LibraryWindowController {
             ? themeColor.foregroundColor
             : LibrarySourceSelectionPalette.unselectedForegroundColor
         cell.imageView?.image = cachedSourceSymbolImage(
-            named: sourceSymbolName(for: scope),
+            named: symbolName,
             color: foregroundColor,
             accessibilityDescription: title
         )
         cell.imageView?.contentTintColor = nil
-        cell.countLabel.stringValue = sourceCountText(item.count, for: scope)
+        cell.countLabel.stringValue = sourceCountText(displayedCount, for: scope)
         cell.countLabel.textColor = isSelected
             ? LibrarySourceSelectionPalette.selectedCountColor
             : panelSecondaryTextColor()
@@ -237,7 +254,7 @@ extension LibraryWindowController {
         }
         cell.setAccessibilityLabel(title)
         cell.setAccessibilityValue(
-            item.count.map { "\($0) 条笔记" } ?? "正在载入笔记数量"
+            displayedCount.map { "\($0) 条笔记" } ?? "正在载入笔记数量"
         )
     }
 
@@ -450,6 +467,45 @@ extension LibraryWindowController {
         commitCurrentSourceOutlineSelection()
     }
 
+    @objc func sourceOutlineViewClicked(_ sender: Any?) {
+        let clickedRow = sourceOutlineView.clickedRow
+        guard clickedRow >= 0 else { return }
+        handleSourceOutlineRowClick(at: clickedRow)
+    }
+
+    func handleSourceOutlineRowClick(at row: Int) {
+        guard row >= 0,
+              selectedTreeNoteURL == nil,
+              let item = sourceOutlineView.item(atRow: row) as? LibrarySourceOutlineItem,
+              let scope = item.scope,
+              scope == selectedScope else { return }
+
+        if isViewingNoteFromWaterfall {
+            guard beginLibraryPageNavigation() else { return }
+            let wasRestoring = isRestoringLibraryPage
+            isRestoringLibraryPage = true
+            defer { isRestoringLibraryPage = wasRestoring }
+            selectedTreeNoteURL = nil
+            isViewingNoteFromWaterfall = false
+            applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
+            refreshSourceSelection()
+            return
+        }
+
+        if sidebarPresentation == .tags, case .tag = selectedScope {
+            guard beginLibraryPageNavigation() else { return }
+            let wasRestoring = isRestoringLibraryPage
+            isRestoringLibraryPage = true
+            defer { isRestoringLibraryPage = wasRestoring }
+            selectedTreeNoteURL = nil
+            selectedScope = .all
+            selectedSmartCategory = .all
+            reloadNotesForNavigation(selecting: selectedURL, loadFirstIfNeeded: false)
+            refreshSourceSelection()
+            applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
+        }
+    }
+
     func commitCurrentSourceOutlineSelection() {
         guard sourceOutlineView.selectedRow >= 0,
               let item = sourceOutlineView.item(atRow: sourceOutlineView.selectedRow)
@@ -459,8 +515,9 @@ extension LibraryWindowController {
             selectedTreeNoteURL = note.url
             do {
                 try saveCurrentNoteIfNeeded(allowBackgroundHandoff: true)
-                if noteListViewMode == .gallery {
-                    isViewingNoteFromWaterfall = true
+                let needsChromeUpdate = isShowingWaterfallCanvas || !isViewingNoteFromWaterfall
+                isViewingNoteFromWaterfall = true
+                if needsChromeUpdate {
                     applyNoteListViewModeChrome(animated: false)
                 }
                 load(note: note)
@@ -471,22 +528,74 @@ extension LibraryWindowController {
         }
         guard let scope = item.scope else { return }
         selectedSmartCategory = .all
-        let returnedFromEditor = noteListViewMode == .gallery && isViewingNoteFromWaterfall
-        if returnedFromEditor {
-            isViewingNoteFromWaterfall = false
+        let returnedFromEditor = isViewingNoteFromWaterfall
+
+        if sidebarPresentation == .tags {
+            selectedTreeNoteURL = nil
+            if scope == selectedScope && !returnedFromEditor {
+                return
+            }
+            guard beginLibraryPageNavigation() else { return }
+            let wasRestoring = isRestoringLibraryPage
+            isRestoringLibraryPage = true
+            defer { isRestoringLibraryPage = wasRestoring }
+            if returnedFromEditor {
+                isViewingNoteFromWaterfall = false
+            }
+            if !activateSourceScope(scope, presentation: .tags) {
+                refreshSourceSelection()
+                return
+            }
+            applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
+            return
         }
+
         if case .tag = scope {
             guard beginLibraryPageNavigation() else { return }
             let wasRestoring = isRestoringLibraryPage
             isRestoringLibraryPage = true
             defer { isRestoringLibraryPage = wasRestoring }
-            if !activateSourceScope(scope) { refreshSourceSelection() }
             if returnedFromEditor {
-                applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
+                isViewingNoteFromWaterfall = false
             }
+            if !activateSourceScope(scope, presentation: .tags) { refreshSourceSelection() }
+            applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
             return
         }
+
         selectedTreeNoteURL = nil
+        if sidebarPresentation == .tree {
+            if scope == .recent {
+                if returnedFromEditor {
+                    isViewingNoteFromWaterfall = false
+                }
+                if !activateSourceScope(scope) {
+                    refreshSourceSelection()
+                } else if returnedFromEditor {
+                    applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
+                }
+                return
+            }
+            guard beginLibraryPageNavigation() else { return }
+            let wasRestoring = isRestoringLibraryPage
+            isRestoringLibraryPage = true
+            defer { isRestoringLibraryPage = wasRestoring }
+            if returnedFromEditor {
+                isViewingNoteFromWaterfall = false
+            }
+            selectedScope = scope
+            if scope == .all {
+                rebuildSourceRows(includeTags: sourceTagsLoaded)
+            }
+            reloadNotesForNavigation(selecting: selectedURL, loadFirstIfNeeded: false)
+            applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
+            refreshVisibleSourceOutlinePresentation()
+            return
+        }
+
+        if returnedFromEditor {
+            isViewingNoteFromWaterfall = false
+        }
         if scope == .recent || scope == .favorites {
             if !activateSourceScope(scope) {
                 refreshSourceSelection()
@@ -495,17 +604,8 @@ extension LibraryWindowController {
             }
             return
         }
-        if sidebarPresentation == .tree {
-            selectedScope = scope
-            if scope == .all {
-                rebuildSourceRows(includeTags: sourceTagsLoaded)
-            }
-            reloadNotesForNavigation(selecting: selectedURL, loadFirstIfNeeded: false)
-            if returnedFromEditor {
-                applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
-            }
-            refreshVisibleSourceOutlinePresentation()
-        } else if !activateSourceScope(scope) {
+
+        if !activateSourceScope(scope) {
             refreshSourceSelection()
         } else if returnedFromEditor {
             applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
@@ -517,31 +617,48 @@ extension LibraryWindowController {
         do {
             try saveCurrentNoteIfNeeded(allowBackgroundHandoff: true)
             let previousScope = selectedScope
+            let previousPresentation = sidebarPresentation
             selectedScope = scope
-            let showsTagNotes: Bool = { if case .tag = scope { return true }; return false }()
-            let destination = requestedPresentation
-                ?? (scope == .recent || scope == .favorites || showsTagNotes ? .list : sidebarPresentation)
+            let isTagScope: Bool = { if case .tag = scope { return true }; return false }()
+            let destination: LibrarySidebarPresentation
+            if let requestedPresentation {
+                destination = requestedPresentation
+            } else if isTagScope {
+                destination = .tags
+            } else if scope == .recent {
+                destination = .list
+            } else if scope == .favorites {
+                destination = sidebarPresentation == .tree ? .tree : .list
+            } else {
+                destination = sidebarPresentation
+            }
             if destination != sidebarPresentation {
                 setSidebarPresentation(destination, animated: false)
             } else if isShowingSidebarTree {
                 applySidebarPresentation(animated: false)
             }
-            // Directory and tag pickers browse the cached tree. Do not rebuild
-            // the hidden note table or open an unrelated note on every click.
+            // Directory picker in Tree+Editor mode can skip rebuilding the hidden note table
+            // when scope and presentation stay non-tag and notes are already populated.
             let currentDocumentIsTrashed = selectedURL.map(isTrashURL) ?? false
-            if requestedPresentation != nil, isShowingSidebarTree, !currentDocumentIsTrashed {
-                if noteListViewMode != .gallery || (previousScope == scope && !notes.isEmpty) {
-                    if noteListViewMode == .gallery {
-                        reloadGalleryData()
-                    }
-                    refreshVisibleSourceOutlinePresentation()
-                    resumeSelectedNoteLoadIfNeeded()
-                    updateToolbarActionState()
-                    return true
+            let crossesTagsMode = (previousPresentation == .tags) != (destination == .tags)
+            if requestedPresentation != nil, isShowingSidebarTree, !currentDocumentIsTrashed,
+               !crossesTagsMode, previousScope == scope, !notes.isEmpty {
+                if isShowingWaterfallCanvas {
+                    reloadGalleryData()
                 }
+                refreshVisibleSourceOutlinePresentation()
+                resumeSelectedNoteLoadIfNeeded()
+                updateToolbarActionState()
+                return true
             }
-            reloadNotesForNavigation(selecting: requestedPresentation != nil ? selectedURL : nil,
-                loadFirstIfNeeded: true, preservingCurrentDocument: requestedPresentation != nil)
+            let shouldLoadFirst = requestedPresentation == nil
+                ? true
+                : (currentDocumentIsTrashed || selectedURL == nil)
+            reloadNotesForNavigation(
+                selecting: requestedPresentation != nil ? selectedURL : nil,
+                loadFirstIfNeeded: shouldLoadFirst,
+                preservingCurrentDocument: requestedPresentation != nil
+            )
             if requestedPresentation != nil { resumeSelectedNoteLoadIfNeeded() }
             refreshVisibleSourceOutlinePresentation()
             return true

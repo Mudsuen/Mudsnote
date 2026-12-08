@@ -67,9 +67,11 @@ extension LibraryWindowController {
             searchField.stringValue = target.query
             searchScopeControl.selectedSegment = target.searchesAllNotes ? 1 : 0
             setSidebarPresentation(target.sidebar, animated: false)
-            isViewingNoteFromWaterfall = (noteListViewMode == .gallery) && !target.showingWaterfallCanvas
+            isUsingWaterfallInlineSearch = false
+            isViewingNoteFromWaterfall = !target.showingWaterfallCanvas
+                && (target.sidebar != .list || noteListViewMode == .gallery)
             reloadNotes(selecting: target.url, loadFirstIfNeeded: false, refreshCounts: false)
-            if target.showingWaterfallCanvas && noteListViewMode == .gallery {
+            if target.showingWaterfallCanvas && isShowingWaterfallCanvas {
                 applyNoteListViewModeChrome(animated: false)
             } else if let url = target.url {
                 let note = sourceCountSnapshot.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL })
@@ -90,6 +92,13 @@ extension LibraryWindowController {
                 isDirty = false
                 applyNoteListViewModeChrome(animated: false)
             }
+            if target.sidebar == .tree && !target.showingWaterfallCanvas {
+                selectedTreeNoteURL = target.url
+                expandAncestorsForTreeNoteIfNeeded(target.url)
+            } else {
+                selectedTreeNoteURL = nil
+            }
+            refreshSourceSelection()
             _ = setSourceListVisibleForLibrary(target.sourceListVisible, persists: false)
             setSidebarSearchPresented(!target.query.isEmpty && !target.showingWaterfallCanvas)
         }

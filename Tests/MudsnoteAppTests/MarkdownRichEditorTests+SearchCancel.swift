@@ -22,8 +22,9 @@ extension MarkdownRichEditorTests {
         )
         defer { controller.close() }
         controller.showWindowAndFocus()
-        // 1. Default Waterfall mode: Cmd+F focuses inline Waterfall search directly without forcing sidebar pop-open.
-        for presentation in [LibrarySidebarPresentation.list, .tree, .tags] {
+        // 1. Default Waterfall mode: Cmd+F focuses inline Waterfall search in .list & .tags,
+        //    and focuses sidebar searchField in .tree (Tree + Editor).
+        for presentation in [LibrarySidebarPresentation.list, .tags] {
             controller.showLibraryNavigationPage(presentation, scope: .all)
             controller.focusSearchForLibrary()
             let inlineField = try #require(controller.waterfallContainerView?.inlineSearchField)
@@ -32,9 +33,15 @@ extension MarkdownRichEditorTests {
             #expect(controller.sidebarPresentation == presentation)
             #expect(controller.clearSearchFromKeyboard())
         }
-        // 2. List mode: Cmd+F reveals sidebar search field from every navigation page & Overview.
+        controller.showLibraryNavigationPage(.tree, scope: .all)
+        controller.focusSearchForLibrary()
+        #expect(!controller.searchField.isHiddenOrHasHiddenAncestor)
+        #expect(controller.searchField.currentEditor() === controller.window?.firstResponder)
+        #expect(controller.sidebarPresentation == .tree)
+        #expect(controller.clearSearchFromKeyboard())
+        // 2. List mode: Cmd+F reveals sidebar search field in .list & .tree, and inline search in .tags (Tag-Filtered Grid).
         controller.setNoteListViewModeForLibrary(.list)
-        for presentation in [LibrarySidebarPresentation.list, .tree, .tags] {
+        for presentation in [LibrarySidebarPresentation.list, .tree] {
             controller.showLibraryNavigationPage(presentation, scope: .all)
             _ = controller.setSourceListVisibleForLibrary(false)
             controller.focusSearchForLibrary()
@@ -52,6 +59,16 @@ extension MarkdownRichEditorTests {
             #expect(controller.searchField.isHidden)
             #expect(!controller.sidebarLibraryTitle.isHidden)
         }
+        controller.showLibraryNavigationPage(.tags, scope: .all)
+        controller.focusSearchForLibrary()
+        let tagInlineField = try #require(controller.waterfallContainerView?.inlineSearchField)
+        #expect(!tagInlineField.isHiddenOrHasHiddenAncestor)
+        #expect(tagInlineField.currentEditor() === controller.window?.firstResponder)
+        #expect(controller.clearSearchFromKeyboard())
+        controller.focusSearchForLibrary(prefersSidebarField: true)
+        #expect(!controller.searchField.isHiddenOrHasHiddenAncestor)
+        #expect(controller.searchField.currentEditor() === controller.window?.firstResponder)
+        #expect(controller.clearSearchFromKeyboard())
         controller.showOverview()
         controller.focusSearchForLibrary()
         #expect(!controller.isShowingOverview)

@@ -183,9 +183,12 @@ extension LibraryWindowController {
 
     func updateNoteListHeader(query: String) {
         updateSidebarScopeButton()
-        if !query.isEmpty { setSidebarSearchPresented(true) }
-        sidebarSearchStatusView?.isHidden = query.isEmpty
-        let scopeTitle = noteListTitle(for: selectedScope)
+        let usesInlineSearch = isUsingWaterfallInlineSearch
+        if !query.isEmpty && !usesInlineSearch { setSidebarSearchPresented(true) }
+        sidebarSearchStatusView?.isHidden = query.isEmpty || usesInlineSearch
+        let scopeTitle = sidebarPresentation == .tags && selectedScope == .all
+            ? "全部标签"
+            : noteListTitle(for: selectedScope)
         searchField.placeholderString = "搜索" + (searchScopeControl.selectedSegment == 1 ? "全部笔记" : scopeTitle)
         searchScopeControl.setToolTip("搜索" + scopeTitle, forSegment: 0)
         searchScopeControl.setToolTip("搜索所有笔记", forSegment: 1)
@@ -222,6 +225,10 @@ extension LibraryWindowController {
             message = LibraryCopy.noResults
         } else if selectedScope == .trash {
             message = LibraryCopy.recentlyDeletedIsEmpty
+        } else if sidebarPresentation == .tags, selectedScope == .all {
+            message = "暂无带标签的笔记"
+        } else if case .tag = selectedScope {
+            message = "该标签下暂无笔记"
         } else {
             message = LibraryCopy.noNotes
         }
@@ -242,7 +249,11 @@ extension LibraryWindowController {
         switch selectedScope {
         case .all:
             candidates = allNotes
-            predicate = { _ in true }
+            if sidebarPresentation == .tags {
+                predicate = { !$0.tags.isEmpty }
+            } else {
+                predicate = { _ in true }
+            }
         case .recent:
             candidates = recentNoteResults(limit: 80, allNotes: allNotes)
             predicate = { _ in true }
@@ -290,6 +301,9 @@ extension LibraryWindowController {
     ) -> [NoteSearchResult] {
         switch selectedScope {
         case .all:
+            if sidebarPresentation == .tags {
+                return LibraryNoteListProjection.prefix(allNotes, limit: limit) { !$0.tags.isEmpty }
+            }
             return Array(allNotes.prefix(limit))
         case .recent:
             return recentNoteResults(limit: min(limit, 80), allNotes: allNotes)
@@ -354,7 +368,9 @@ extension LibraryWindowController {
         } else {
             switch selectedScope {
             case .all:
-                candidates = sourceCountSnapshot
+                candidates = sidebarPresentation == .tags
+                    ? sourceCountSnapshot.filter { !$0.tags.isEmpty }
+                    : sourceCountSnapshot
             case .recent:
                 candidates = recentNoteResults(limit: 80, allNotes: sourceCountSnapshot)
             case .favorites:
@@ -403,7 +419,7 @@ extension LibraryWindowController {
         let searchSession = activeSearchSession
             ?? noteStore.makeSearchSession(roots: noteStore.preferredDirectories)
         activeSearchSession = searchSession
-        return librarySearchResults(
+        let rawResults = librarySearchResults(
             noteStore: noteStore,
             searchSession: searchSession,
             scope: scope,
@@ -413,6 +429,10 @@ extension LibraryWindowController {
             includesSubfolderNotes: noteStore.libraryIncludesSubfolderNotes,
             recentlyEditedPaths: Set(recentNoteResults(limit: 80, allNotes: sourceCountSnapshot).map { $0.url.standardizedFileURL.path })
         )
+        if !searchesAllNotes && sidebarPresentation == .tags && scope == .all {
+            return rawResults.filter { !$0.tags.isEmpty }
+        }
+        return rawResults
     }
 
     func allNoteResults(limit: Int) -> [NoteSearchResult] {

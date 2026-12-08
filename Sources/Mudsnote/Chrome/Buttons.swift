@@ -48,6 +48,8 @@ final class HoverToolbarButton: NSButton {
         wantsLayer = true
         isBordered = false
         bezelStyle = .shadowlessSquare
+        setButtonType(.momentaryChange)
+        (cell as? NSButtonCell)?.highlightsBy = []
         focusRingType = .none
         updateAppearance()
     }
@@ -55,6 +57,8 @@ final class HoverToolbarButton: NSButton {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
 
     override var intrinsicContentSize: NSSize {
         preferredSize ?? super.intrinsicContentSize
@@ -101,10 +105,7 @@ final class HoverToolbarButton: NSButton {
     }
 
     override func highlight(_ flag: Bool) {
-        guard usesSubtlePressFeedback else {
-            super.highlight(flag)
-            return
-        }
+        guard usesSubtlePressFeedback else { return }
         isPressing = flag
         updateAppearance()
     }
@@ -115,19 +116,19 @@ final class HoverToolbarButton: NSButton {
     }
 
     private func updateAppearance() {
-        layer?.cornerRadius = 7
+        layer?.cornerRadius = 8
         layer?.cornerCurve = .continuous
         let foregroundColor: NSColor
         let highlightColor: NSColor
         if isActive {
             foregroundColor = panelPrimaryTextColor()
-            highlightColor = NSColor.labelColor.withAlphaComponent(isWindowFocused ? 0.16 : 0.11)
+            highlightColor = OverviewMetrics.selectionFill
         } else if isHovered {
             foregroundColor = panelPrimaryTextColor()
-            highlightColor = NSColor.labelColor.withAlphaComponent(isWindowFocused ? 0.11 : 0.08)
+            highlightColor = OverviewMetrics.hoverFill
         } else {
             foregroundColor = isWindowFocused ? panelSecondaryTextColor() : panelTertiaryTextColor()
-            highlightColor = panelSubtleFillColor().withAlphaComponent(isWindowFocused ? 0.86 : 0.64)
+            highlightColor = .clear
         }
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = (isActive || isHovered) ? highlightColor.cgColor : NSColor.clear.cgColor
@@ -176,6 +177,7 @@ class ModernPillButton: NSButton {
         bezelStyle = .shadowlessSquare
         imageHugsTitle = true
         setButtonType(.momentaryChange)
+        (cell as? NSButtonCell)?.highlightsBy = []
         updateAppearance()
     }
 
@@ -305,12 +307,15 @@ final class FocusAwareGhostButton: NSButton {
         bezelStyle = .shadowlessSquare
         imageHugsTitle = true
         setButtonType(.momentaryChange)
+        (cell as? NSButtonCell)?.highlightsBy = []
         updateAppearance()
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
@@ -344,8 +349,6 @@ final class FocusAwareGhostButton: NSButton {
     override func highlight(_ flag: Bool) {
         if usesSubtlePressFeedback {
             isPressing = flag
-        } else {
-            super.highlight(flag)
         }
         updateAppearance()
     }
@@ -359,20 +362,19 @@ final class FocusAwareGhostButton: NSButton {
         let foreground: NSColor
         let background: NSColor
 
-        if isHighlighted && !usesSubtlePressFeedback {
+        if isHovered {
             foreground = panelPrimaryTextColor()
-            background = NSColor.controlBackgroundColor.withAlphaComponent(isWindowFocused ? 0.72 : 0.56)
-        } else if isHovered {
-            foreground = panelPrimaryTextColor()
-            background = NSColor.controlBackgroundColor.withAlphaComponent(isWindowFocused ? 0.54 : 0.40)
+            background = OverviewMetrics.hoverFill
         } else {
             foreground = isWindowFocused ? panelPrimaryTextColor() : panelSecondaryTextColor()
             background = .clear
         }
 
-        layer?.cornerRadius = 9
+        layer?.cornerRadius = 8
         layer?.cornerCurve = .continuous
-        layer?.backgroundColor = background.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = background.cgColor
+        }
         layer?.borderWidth = 0
         layer?.shadowOpacity = 0
         alphaValue = isWindowFocused ? 1.0 : 0.92
@@ -396,30 +398,70 @@ final class FocusAwareGhostButton: NSButton {
 final class OverviewActionButton: NSButton {
     var invoke: (() -> Void)?
     var drawsHoverBackground = true
+    var cornerRadius: CGFloat = 8
     private var hoverTrackingArea: NSTrackingArea?
     private(set) var isPointerHovered = false
+
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
+    override var isEnabled: Bool {
+        didSet {
+            updateTint()
+            needsDisplay = true
+        }
+    }
 
     init(_ title: String, symbol: String? = nil, action: @escaping () -> Void) {
         super.init(frame: .zero)
         self.title = title
         self.invoke = action
-        bezelStyle = .rounded
+        bezelStyle = .shadowlessSquare
         isBordered = false
         setButtonType(.momentaryChange)
+        (cell as? NSButtonCell)?.highlightsBy = []
+        focusRingType = .none
         font = .systemFont(ofSize: 12)
         target = self
         self.action = #selector(pressed)
         if let symbol {
-            image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
-                .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+            let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+                .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+            icon?.isTemplate = true
+            image = icon
             imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+            if title.isEmpty {
+                imageScaling = .scaleNone
+            }
         }
         setAccessibilityLabel(title)
+        updateTint()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func pressed() { invoke?() }
+
+    override func highlight(_ flag: Bool) {}
+
+    private func updateTint() {
+        let next: NSColor
+        if !isEnabled {
+            next = OverviewMetrics.subtleText.withAlphaComponent(0.55)
+        } else if isPointerHovered {
+            next = OverviewMetrics.primaryText
+        } else {
+            next = OverviewMetrics.controlActiveText
+        }
+        if contentTintColor != next {
+            contentTintColor = next
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateTint()
+        needsDisplay = true
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -446,13 +488,18 @@ final class OverviewActionButton: NSButton {
     func setPointerHovered(_ hovered: Bool) {
         guard isPointerHovered != hovered else { return }
         isPointerHovered = hovered
+        updateTint()
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         if drawsHoverBackground && isEnabled && isPointerHovered {
-            NSColor.labelColor.withAlphaComponent(0.10).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
+            OverviewMetrics.hoverFill.setFill()
+            NSBezierPath(
+                roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                xRadius: cornerRadius,
+                yRadius: cornerRadius
+            ).fill()
         }
         super.draw(dirtyRect)
     }

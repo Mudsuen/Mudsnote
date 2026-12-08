@@ -417,7 +417,7 @@ extension LibraryWindowController {
     func selectNoteForVisualQA(at url: URL) {
         let standardizedURL = url.standardizedFileURL
         visualQASelectedURL = standardizedURL
-        if noteListViewMode == .gallery {
+        if isShowingWaterfallCanvas {
             isViewingNoteFromWaterfall = true
             _ = setSourceListVisibleForLibrary(true, persists: false)
             applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
@@ -653,6 +653,7 @@ extension LibraryWindowController {
     func searchForLibrary(query: String, allNotes: Bool) {
         cancelPendingSearchReload()
         cancelActiveSearchResultReload()
+        isUsingWaterfallInlineSearch = false
         searchField.stringValue = query
         searchScopeControl.selectedSegment = allNotes ? 1 : 0
         reloadNotes(

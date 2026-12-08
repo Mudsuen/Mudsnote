@@ -149,16 +149,27 @@ extension LibraryWindowController {
     }
 
     func setNoteListViewModeForLibrary(_ mode: LibraryNoteViewMode) {
+        toolbarViewModeSwitcher.selection = mode
         if noteListViewMode == mode {
             if mode == .gallery {
                 if isViewingNoteFromWaterfall {
                     isViewingNoteFromWaterfall = false
+                    if sidebarPresentation == .list {
+                        _ = setSourceListVisibleForLibrary(false, persists: false)
+                    }
                     applyNoteListViewModeChrome(animated: window?.isVisible == true)
-                }
-                if sidebarPresentation == .list {
+                } else if sidebarPresentation == .list {
                     _ = setSourceListVisibleForLibrary(false, persists: false)
                 }
                 window?.makeFirstResponder(galleryCollectionView)
+            } else if mode == .list {
+                if sidebarPresentation == .tree && !isViewingNoteFromWaterfall {
+                    isViewingNoteFromWaterfall = true
+                    applyNoteListViewModeChrome(animated: window?.isVisible == true)
+                } else if sidebarPresentation == .list && !isShowingOverview {
+                    _ = setSourceListVisibleForLibrary(true, persists: false)
+                    applyNoteListViewModeChrome(animated: window?.isVisible == true)
+                }
             }
             return
         }
@@ -167,26 +178,31 @@ extension LibraryWindowController {
             try saveCurrentNoteIfNeeded(allowBackgroundHandoff: true)
         } catch {
             presentErrorAlert(message: "无法保存当前笔记", details: error.localizedDescription)
+            toolbarViewModeSwitcher.selection = noteListViewMode
             return
         }
 
         noteListViewMode = mode
         noteStore.libraryNoteViewModeRawValue = mode.rawValue
-        isViewingNoteFromWaterfall = false
-        waterfallContainerView?.viewModeSwitcher.selection = mode
-        if mode == .gallery && sidebarPresentation == .list {
-            _ = setSourceListVisibleForLibrary(false, persists: false)
-        } else if mode == .list && !isShowingOverview {
-            _ = setSourceListVisibleForLibrary(true, persists: false)
+        toolbarViewModeSwitcher.selection = mode
+        if mode == .gallery {
+            isViewingNoteFromWaterfall = false
+            if sidebarPresentation == .list {
+                _ = setSourceListVisibleForLibrary(false, persists: false)
+            }
+        } else {
+            isViewingNoteFromWaterfall = (sidebarPresentation == .tree)
+            if sidebarPresentation == .list && !isShowingOverview {
+                _ = setSourceListVisibleForLibrary(true, persists: false)
+            }
         }
         applyNoteListViewModeChrome(animated: window?.isVisible == true)
     }
 
     func applyNoteListViewModeChrome(animated: Bool, preservesFirstResponder: Bool = false) {
         guard let editorStackView, let galleryScrollView else { return }
-        let showsWaterfall = noteListViewMode == .gallery && !isViewingNoteFromWaterfall
-        waterfallContainerView?.viewModeSwitcher.selection = noteListViewMode
-        sidebarWaterfallToggleButton?.isHidden = showsWaterfall
+        let showsWaterfall = isShowingWaterfallCanvas
+        toolbarViewModeSwitcher.selection = noteListViewMode
 
         if showsWaterfall {
             reloadGalleryData()
@@ -210,7 +226,11 @@ extension LibraryWindowController {
 
     func completeNoteListViewModeTransition(showingGallery: Bool, preservesFirstResponder: Bool = false) {
         if !showingGallery && !isShowingOverview {
-            applyStoredLibrarySplitLayoutForLibrary()
+            if !isSourceListVisibleForLibrary {
+                applyStoredLibrarySplitLayoutForLibrary()
+            } else {
+                restoreStoredPaneWidthsAfterSourceVisibilityChange()
+            }
         }
         guard !preservesFirstResponder else { return }
         if showingGallery {

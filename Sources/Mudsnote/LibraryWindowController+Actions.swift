@@ -98,7 +98,7 @@ extension LibraryWindowController {
         guard beginLibraryPageNavigation(), leaveOverview() else { return }
         do {
             try saveCurrentNoteIfNeeded(allowBackgroundHandoff: true)
-            if noteListViewMode == .gallery {
+            if isShowingWaterfallCanvas {
                 isViewingNoteFromWaterfall = true
                 applyNoteListViewModeChrome(animated: window?.isVisible == true)
             }

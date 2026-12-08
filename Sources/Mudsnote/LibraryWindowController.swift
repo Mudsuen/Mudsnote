@@ -27,7 +27,6 @@ final class LibraryWindowController: NSWindowController,
     var documentIdentity = UUID()
     let noteStore: NoteStore
     let sidebarLibraryTitle = NSTextField(labelWithString: "目录")
-    weak var sidebarWaterfallToggleButton: NSButton?
     weak var sidebarSearchButton: NSButton?
     weak var sidebarSearchStatusView: NSStackView?
     var navigationRail: LibraryNavigationRail?
@@ -96,6 +95,9 @@ final class LibraryWindowController: NSWindowController,
 
     static let documentTabsToolbarItemIdentifier = NSToolbarItem.Identifier("mudsnote.library.toolbar.document-tabs")
 
+    static let viewModeSwitcherToolbarItemIdentifier = NSToolbarItem.Identifier("mudsnote.library.toolbar.view-mode-switcher")
+    let toolbarViewModeSwitcher = LibraryViewModeSwitcher()
+
 
     enum EditorStatusKind {
         case normal
@@ -150,6 +152,8 @@ final class LibraryWindowController: NSWindowController,
 
     var isViewingNoteFromWaterfall = false
 
+    var isUsingWaterfallInlineSearch = false
+
     var waterfallContainerView: LibraryWaterfallContainerView?
 
     var waterfallLayout: LibraryWaterfallLayout?
@@ -161,7 +165,15 @@ final class LibraryWindowController: NSWindowController,
     var lastGalleryReloadSignature: Int?
 
     var isShowingWaterfallCanvas: Bool {
-        !isShowingOverview && noteListViewMode == .gallery && !isViewingNoteFromWaterfall
+        guard !isShowingOverview else { return false }
+        switch sidebarPresentation {
+        case .list:
+            return noteListViewMode == .gallery && !isViewingNoteFromWaterfall
+        case .tags:
+            return !isViewingNoteFromWaterfall
+        case .tree:
+            return !isViewingNoteFromWaterfall
+        }
     }
 
     var isShowingFullBleedWaterfall: Bool {
@@ -535,6 +547,7 @@ final class LibraryWindowController: NSWindowController,
         self.noteListSortOrder = LibraryNoteSortOrder(rawValue: noteStore.libraryNoteSortOrderRawValue) ?? .dateEdited
         self.groupsNoteListByDate = noteStore.libraryGroupsNotesByDate
         self.noteListViewMode = LibraryNoteViewMode(rawValue: noteStore.libraryNoteViewModeRawValue) ?? .gallery
+        self.isViewingNoteFromWaterfall = (self.noteListViewMode == .list)
         self.sidebarPresentation = LibrarySidebarPresentation(
             rawValue: noteStore.librarySidebarPresentationRawValue
         ) ?? .tree

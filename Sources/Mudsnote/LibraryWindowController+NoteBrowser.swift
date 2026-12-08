@@ -11,7 +11,7 @@ extension LibraryWindowController {
     func revealSelectedNoteInBrowser() {
         guard !isShowingSidebarTree, tableView.selectedRow >= 0 else { return }
         window?.contentView?.layoutSubtreeIfNeeded()
-        if noteListViewMode == .gallery {
+        if isShowingWaterfallCanvas {
             let paths = galleryCollectionView.selectionIndexPaths
             if !paths.isEmpty { galleryCollectionView.scrollToItems(at: paths, scrollPosition: .nearestVerticalEdge) }
         } else {
@@ -206,7 +206,7 @@ extension LibraryWindowController {
                 columnIndexes: IndexSet(integer: 0)
             )
         }
-        if noteListViewMode == .gallery,
+        if (noteListViewMode == .gallery || isShowingWaterfallCanvas),
            hasRequestedWindowPresentation,
            !matchingItems.isEmpty {
             // Thumbnail completion changes pixels, not the collection's items.
@@ -414,16 +414,28 @@ extension LibraryWindowController {
             return item
         }
         let rawPreview = note.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
-        let smartCat = smartClassification.category(for: note)
         let isPinned = noteStore.libraryPinnedNotePathSet.contains(note.url.standardizedFileURL.path)
             || floatingNotePaths.contains(note.url.standardizedFileURL.path)
-        let categoryTitle = smartCat?.title ?? noteListFolderText(for: note)
+        let metadataText: String
+        switch sidebarPresentation {
+        case .tags:
+            let formattedTags = note.tags.prefix(3)
+                .map { libraryBareTag($0) }
+                .filter { !$0.isEmpty }
+                .map { "#\($0)" }
+                .joined(separator: " ")
+            metadataText = formattedTags.isEmpty ? noteListFolderText(for: note) : formattedTags
+        case .tree:
+            metadataText = noteListFolderText(for: note)
+        case .list:
+            let smartCat = smartClassification.category(for: note)
+            metadataText = smartCat?.title ?? noteListFolderText(for: note)
+        }
         galleryItem.configure(
             title: noteListDisplayTitle(for: note),
             preview: rawPreview,
             date: LibrarySmartClassifier.relativeDateText(for: noteListDisplayDateForLibrary(note)),
-            metadata: categoryTitle,
-            categoryAccentIndex: smartCat?.accentIndex,
+            metadata: metadataText,
             isPinned: isPinned,
             hasImageSlot: note.thumbnailURL != nil,
             thumbnail: thumbnailImage(for: note, forGallery: true)
@@ -540,12 +552,16 @@ extension LibraryWindowController {
     }
 
     func reloadGalleryData(force: Bool = false) {
-        guard noteListViewMode == .gallery else { return }
+        guard noteListViewMode == .gallery || isShowingWaterfallCanvas else { return }
         guard !isShowingOverview else {
             lastGalleryReloadSignature = nil
             return
         }
         let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let showsSmartCategories = (sidebarPresentation == .list && selectedScope == .all)
+        if !showsSmartCategories {
+            selectedSmartCategory = .all
+        }
         let signature = computeGalleryReloadSignature(query: query)
         if !force, lastGalleryReloadSignature == signature {
             galleryEmptyLabel.isHidden = !gallerySections.isEmpty || !isShowingWaterfallCanvas
@@ -554,31 +570,38 @@ extension LibraryWindowController {
         lastGalleryReloadSignature = signature
 
         // Instant AI-native smart classification over current scope notes (<1ms, zero disk I/O).
-        smartClassification = LibrarySmartClassifier.classify(
-            notes: notes,
-            overview: overviewState
-        )
-        if selectedSmartCategory != .all,
-           !smartClassification.categories.contains(where: { $0.id == selectedSmartCategory }) {
+        if showsSmartCategories {
+            smartClassification = LibrarySmartClassifier.classify(
+                notes: notes,
+                overview: overviewState
+            )
+            if selectedSmartCategory != .all,
+               !smartClassification.categories.contains(where: { $0.id == selectedSmartCategory }) {
+                selectedSmartCategory = .all
+            }
+        } else {
+            smartClassification = .empty
             selectedSmartCategory = .all
         }
 
-        let filteredNotes = selectedSmartCategory == .all
-            ? notes
-            : smartClassification.filter(notes, by: selectedSmartCategory)
+        let filteredNotes = (showsSmartCategories && selectedSmartCategory != .all)
+            ? smartClassification.filter(notes, by: selectedSmartCategory)
+            : notes
 
-        if selectedSmartCategory == .all && groupsNoteListByDate && sidebarPresentation != .list {
+        if sidebarPresentation == .tree && groupsNoteListByDate {
             gallerySections = LibraryGalleryProjection.sections(from: listRows)
         } else {
-            // Fluid continuous AI-native masonry stream (no abrupt date headers breaking column balance).
+            // Fluid continuous masonry stream for 笔记 and 标签 views.
             gallerySections = filteredNotes.isEmpty
                 ? []
                 : [LibraryGallerySection(title: nil, notes: filteredNotes)]
         }
 
         let headerTitle: String
-        if selectedScope == .all && sidebarPresentation == .list {
+        if sidebarPresentation == .list && selectedScope == .all {
             headerTitle = "笔记"
+        } else if sidebarPresentation == .tags && selectedScope == .all {
+            headerTitle = "全部标签"
         } else {
             headerTitle = noteListTitle(for: selectedScope)
         }
@@ -588,8 +611,8 @@ extension LibraryWindowController {
             searchQuery: query
         )
         waterfallContainerView?.updateCategories(
-            smartClassification.categories,
-            selected: selectedSmartCategory
+            showsSmartCategories ? smartClassification.categories : [],
+            selected: showsSmartCategories ? selectedSmartCategory : .all
         )
         galleryEmptyLabel.isHidden = !filteredNotes.isEmpty || !isShowingWaterfallCanvas
 
@@ -640,7 +663,7 @@ extension LibraryWindowController {
         }
 
         reloadGalleryData()
-        if canAnimate, noteListViewMode == .gallery {
+        if canAnimate, isShowingWaterfallCanvas {
             galleryCollectionView.alphaValue = 0.72
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.18
@@ -651,7 +674,7 @@ extension LibraryWindowController {
     }
 
     func synchronizeGallerySelectionFromTable() {
-        guard noteListViewMode == .gallery, hasRequestedWindowPresentation else { return }
+        guard (noteListViewMode == .gallery || isShowingWaterfallCanvas), hasRequestedWindowPresentation else { return }
         let selectedPaths = Set(tableView.selectedRowIndexes.compactMap { row in
             note(at: row)?.url.standardizedFileURL.path
         })
@@ -727,6 +750,11 @@ extension LibraryWindowController {
         isViewingNoteFromWaterfall = true
         applyNoteListViewModeChrome(animated: false)
         loadSelectedRow()
+        if sidebarPresentation == .tree {
+            selectedTreeNoteURL = selectedURL
+            expandAncestorsForTreeNoteIfNeeded(selectedURL)
+            refreshSourceSelection()
+        }
         editorTextView.window?.makeFirstResponder(editorTextView)
     }
 }

@@ -85,13 +85,17 @@ import AppKit
         invoke = action
         title = ""; image = nil; isBordered = false
         setButtonType(.momentaryChange)
+        (cell as? NSButtonCell)?.highlightsBy = []
         imageScaling = .scaleNone
         focusRingType = .exterior
         toolTip = "新建笔记"
         setAccessibilityLabel("新建笔记")
         target = self; self.action = #selector(pressed)
-        glyph.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "新建笔记")?.withSymbolConfiguration(.init(pointSize: 16, weight: .light))
-        glyph.contentTintColor = .labelColor
+        let symbol = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "新建笔记")?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+        symbol?.isTemplate = true
+        glyph.image = symbol
+        glyph.contentTintColor = OverviewMetrics.controlActiveText
         glyph.imageScaling = .scaleNone
         glyph.setAccessibilityElement(false)
         glyph.translatesAutoresizingMaskIntoConstraints = false
@@ -104,11 +108,24 @@ import AppKit
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
     override var intrinsicContentSize: NSSize { NSSize(width: 28, height: 28) }
     @objc private func pressed() { invoke?() }
+    override func highlight(_ flag: Bool) {}
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, alphaValue > 0, bounds.contains(convert(point, from: superview)) else { return nil }
         return self
+    }
+    private func updateGlyphTint() {
+        let next = isPointerHovered ? OverviewMetrics.primaryText : OverviewMetrics.controlActiveText
+        if glyph.contentTintColor != next {
+            glyph.contentTintColor = next
+        }
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateGlyphTint()
+        needsDisplay = true
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -116,19 +133,21 @@ import AppKit
         let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
         addTrackingArea(area); hoverArea = area
         isPointerHovered = LibraryPointerTracking.containsPointer(in: self)
+        updateGlyphTint()
         needsDisplay = true
     }
     override func mouseEntered(with event: NSEvent) { setPointerHovered(LibraryPointerTracking.contains(self, event: event)) }
-    override func mouseExited(with event: NSEvent) { isPointerHovered = false; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { setPointerHovered(false) }
     func setPointerHovered(_ hovered: Bool) {
         guard isPointerHovered != hovered else { return }
         isPointerHovered = hovered
+        updateGlyphTint()
         needsDisplay = true
     }
     override func draw(_ dirtyRect: NSRect) {
-        if isEnabled && (isPointerHovered || isHighlighted) {
-            NSColor.labelColor.withAlphaComponent(0.10).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
+        if isEnabled && isPointerHovered {
+            OverviewMetrics.hoverFill.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
         }
         super.draw(dirtyRect)
     }

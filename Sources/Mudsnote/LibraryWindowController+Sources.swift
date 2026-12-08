@@ -46,7 +46,7 @@ extension LibraryWindowController {
         var roots: [LibrarySourceOutlineItem] = []
 
         // Smart scopes also serve menus and search, even without tree rows.
-        _ = makeSourceOutlineScopeItem(.all)
+        let allScopeItem = makeSourceOutlineScopeItem(.all)
         _ = makeSourceOutlineScopeItem(.recent)
         let previewFolders = externalPreviewFolderURLs()
         let filesGroup = makeSourceOutlineItem(
@@ -82,6 +82,7 @@ extension LibraryWindowController {
             identifier: "group:tags",
             kind: .group(title: LibraryCopy.tags, section: .tags)
         )
+        tagsGroup.append(allScopeItem)
         for tag in sourceTagNames {
             tagsGroup.append(makeSourceOutlineScopeItem(.tag(tag)))
         }
@@ -613,6 +614,28 @@ extension LibraryWindowController {
         }
     }
 
+    func sourceOutlineDisplayTitle(for scope: LibraryScope) -> String {
+        if sidebarPresentation == .tags, scope == .all {
+            return "全部标签"
+        }
+        return sourceTitle(for: scope)
+    }
+
+    func expandAncestorsForTreeNoteIfNeeded(_ url: URL?) {
+        guard let url,
+              let noteItem = sourceOutlineItemsByIdentifier["note:\(url.standardizedFileURL.path)"] else {
+            return
+        }
+        let wasRestoring = isRestoringSourceOutlineExpansion
+        isRestoringSourceOutlineExpansion = true
+        defer { isRestoringSourceOutlineExpansion = wasRestoring }
+        var parent = noteItem.parent
+        while let current = parent {
+            sourceOutlineView.expandItem(current, expandChildren: false)
+            parent = current.parent
+        }
+    }
+
     func noteListTitle(for scope: LibraryScope) -> String {
         switch scope {
         case .tag(let tag):
@@ -726,7 +749,8 @@ extension LibraryWindowController {
     func selectSourceForLibrary(titled title: String) -> Bool {
         guard let item = sourceOutlineItemsByScopeIdentifier.values.first(where: {
             guard let scope = $0.scope else { return false }
-            return sourceTitle(for: scope).localizedCaseInsensitiveCompare(title) == .orderedSame
+            return sourceOutlineDisplayTitle(for: scope).localizedCaseInsensitiveCompare(title) == .orderedSame
+                || sourceTitle(for: scope).localizedCaseInsensitiveCompare(title) == .orderedSame
         }) else { return false }
         var parent = item.parent
         while let current = parent {

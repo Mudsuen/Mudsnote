@@ -102,7 +102,9 @@ extension LibraryWindowController {
     }
 
     func showNotesStream() {
+        let expectsSidebar = noteListViewMode != .gallery
         if !isShowingOverview, sidebarPresentation == .list, selectedScope == .all,
+           isSourceListVisibleForLibrary == expectsSidebar,
            searchField.stringValue.isEmpty,
            (noteListViewMode == .list || !isViewingNoteFromWaterfall) {
             if noteListViewMode == .gallery {
@@ -113,6 +115,7 @@ extension LibraryWindowController {
             } else {
                 resumeSelectedNoteLoadIfNeeded()
             }
+            updateDocumentTabBar()
             return
         }
         guard beginLibraryPageNavigation(), leaveOverview() else { return }
@@ -123,6 +126,7 @@ extension LibraryWindowController {
         setSidebarSearchPresented(false)
         selectedSmartCategory = .all
         isViewingNoteFromWaterfall = false
+        selectedTreeNoteURL = nil
         guard activateSourceScope(.all, presentation: .list) else { return }
         if noteListViewMode == .gallery {
             // Full-bleed AI-native Waterfall stream: hide redundant left list sidebar without overwriting user preference.
@@ -138,11 +142,18 @@ extension LibraryWindowController {
 
     func showLibraryNavigationPage(_ presentation: LibrarySidebarPresentation, scope: LibraryScope) {
         let expectsSidebar = !(presentation == .list && noteListViewMode == .gallery)
+        let targetViewingNoteFromWaterfall = (presentation == .tree && scope == .all)
         if !isShowingOverview, sidebarPresentation == presentation, selectedScope == scope,
            isSourceListVisibleForLibrary == expectsSidebar, searchField.stringValue.isEmpty,
            !(presentation == .tags && sourceTagsSectionCollapsed),
-           !(noteListViewMode == .gallery && isViewingNoteFromWaterfall) {
+           isViewingNoteFromWaterfall == targetViewingNoteFromWaterfall {
+            if presentation == .tree && scope == .all, selectedTreeNoteURL != selectedURL {
+                selectedTreeNoteURL = selectedURL
+                expandAncestorsForTreeNoteIfNeeded(selectedURL)
+                refreshSourceSelection()
+            }
             resumeSelectedNoteLoadIfNeeded()
+            updateDocumentTabBar()
             return
         }
         guard beginLibraryPageNavigation(), leaveOverview() else { return }
@@ -152,10 +163,15 @@ extension LibraryWindowController {
         _ = clearSearchFromKeyboard(reload: false)
         setSidebarSearchPresented(false)
         selectedSmartCategory = .all
-        isViewingNoteFromWaterfall = false
+        isViewingNoteFromWaterfall = targetViewingNoteFromWaterfall
         if presentation == .tags {
             sourceTagsSectionCollapsed = false
             noteStore.libraryTagsSectionCollapsed = false
+        }
+        if presentation == .tree && scope == .all {
+            selectedTreeNoteURL = selectedURL
+        } else {
+            selectedTreeNoteURL = nil
         }
         guard activateSourceScope(scope, presentation: presentation) else { return }
         let shouldShowSidebar = !(presentation == .list && noteListViewMode == .gallery)
@@ -165,6 +181,13 @@ extension LibraryWindowController {
                 sourceOutlineView.expandItem(tags)
             }
             scheduleDeferredSourceTagLoad()
+        } else if presentation == .tree && scope == .all {
+            if selectedURL == nil, let firstNote = notes.first {
+                load(note: firstNote)
+            }
+            selectedTreeNoteURL = selectedURL
+            expandAncestorsForTreeNoteIfNeeded(selectedURL)
+            refreshSourceSelection()
         }
         applyNoteListViewModeChrome(animated: false, preservesFirstResponder: presentation != .list)
         updateSidebarScopeButton()

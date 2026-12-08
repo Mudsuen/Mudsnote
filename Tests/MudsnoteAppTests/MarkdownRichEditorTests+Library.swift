@@ -4619,6 +4619,9 @@ extension MarkdownRichEditorTests {
         #expect(controller.isSourceGroupExpandedForLibrary(titled: "标签") == true)
 
         #expect(controller.selectSourceForLibrary(titled: "library"))
+        #expect(controller.sidebarPresentation == .tags)
+        #expect(controller.isShowingSidebarTree)
+        #expect(controller.sidebarLibraryTitle.stringValue == "标签")
         #expect(controller.noteListTitleLabel.stringValue == "#library")
         #expect(controller.noteListSearchResultsForLibrary().map(\.title) == ["Tagged Seed"])
     }

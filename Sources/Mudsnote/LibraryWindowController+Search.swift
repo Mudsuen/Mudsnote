@@ -29,6 +29,7 @@ extension LibraryWindowController {
             return
         }
         _ = setSourceListVisibleForLibrary(true, persists: !isShowingWaterfallCanvas)
+        isUsingWaterfallInlineSearch = false
         if searchesAllNotes, searchScopeControl.selectedSegment != 1 {
             searchScopeControl.selectedSegment = 1
             if !searchField.stringValue.isEmpty { performSearchReload() }
@@ -63,6 +64,7 @@ extension LibraryWindowController {
             return true
         }
         searchField.stringValue = ""
+        isUsingWaterfallInlineSearch = false
         waterfallContainerView?.inlineSearchField.stringValue = ""
         waterfallContainerView?.clearSearchButton.isHidden = true
         activeSearchSession = nil
@@ -96,6 +98,7 @@ extension LibraryWindowController {
 
         hasPendingSearchReload = true
         if !fromWaterfallInlineSearch {
+            isUsingWaterfallInlineSearch = false
             setSidebarSearchPresented(true)
         }
         searchScopeControl.isHidden = false
@@ -158,6 +161,7 @@ extension LibraryWindowController {
         let generation = searchResultsGeneration
         let scope = selectedScope
         let searchesAllNotes = searchScopeControl.selectedSegment == 1
+        let restrictsToTaggedNotes = !searchesAllNotes && sidebarPresentation == .tags && scope == .all
         let noteStore = noteStore
         let existingSearchSession = activeSearchSession
         let preferredDirectories = noteStore.preferredDirectories
@@ -170,7 +174,7 @@ extension LibraryWindowController {
         updateNoteListHeader(query: query)
         updateNoteListEmptyState(query: query)
 
-        let task = Task.detached(priority: .userInitiated) { [weak self, noteStore, existingSearchSession, preferredDirectories, scope, query, searchesAllNotes, includesSubfolderNotes, recentlyEditedPaths, generation, preferredURL] in
+        let task = Task.detached(priority: .userInitiated) { [weak self, noteStore, existingSearchSession, preferredDirectories, scope, query, searchesAllNotes, restrictsToTaggedNotes, includesSubfolderNotes, recentlyEditedPaths, generation, preferredURL] in
             guard !Task.isCancelled else { return }
             let searchSession: NoteSearchSession
             if let existingSearchSession {
@@ -184,7 +188,7 @@ extension LibraryWindowController {
                 }
                 searchSession = builtSession
             }
-            let results = librarySearchResults(
+            let rawResults = librarySearchResults(
                 noteStore: noteStore,
                 searchSession: searchSession,
                 scope: scope,
@@ -194,6 +198,7 @@ extension LibraryWindowController {
                 includesSubfolderNotes: includesSubfolderNotes,
                 recentlyEditedPaths: recentlyEditedPaths
             )
+            let results = restrictsToTaggedNotes ? rawResults.filter { !$0.tags.isEmpty } : rawResults
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
                 guard let self,
@@ -282,7 +287,7 @@ extension LibraryWindowController {
 
     func loadFocusedNoteListResultFromSearch() -> Bool {
         guard selectNoteListRowIfNeeded() else { return false }
-        if noteListViewMode == .gallery && !isViewingNoteFromWaterfall {
+        if isShowingWaterfallCanvas {
             isViewingNoteFromWaterfall = true
             applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
         }

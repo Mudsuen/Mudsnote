@@ -22,11 +22,11 @@ extension LibraryWindowController {
             x: 0,
             y: 0,
             width: LibraryNotesLayout.toolbarSearchWidth,
-            height: LibraryNotesLayout.toolbarSearchHeight
+            height: 28
         )
         searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        searchField.heightAnchor.constraint(equalToConstant: LibraryNotesLayout.toolbarSearchHeight).isActive = true
+        searchField.heightAnchor.constraint(equalToConstant: 28).isActive = true
 
         let toolbar = NSToolbar(identifier: Self.toolbarIdentifier)
         toolbar.delegate = self
@@ -69,7 +69,8 @@ extension LibraryWindowController {
             Self.sourceTrackingSeparatorToolbarItemIdentifier,
             Self.pageTitleToolbarItemIdentifier,
             Self.documentTabsToolbarItemIdentifier,
-            .flexibleSpace
+            .flexibleSpace,
+            Self.viewModeSwitcherToolbarItemIdentifier
         ]
     }
 
@@ -93,8 +94,8 @@ extension LibraryWindowController {
                 button.isBordered = false
                 button.toolTip = label
                 button.setAccessibilityLabel(label)
-                button.image = button.image?.withSymbolConfiguration(.init(pointSize: 16, weight: .light))
-                button.widthAnchor.constraint(equalToConstant: 34).isActive = true
+                button.image = button.image?.withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+                button.widthAnchor.constraint(equalToConstant: 28).isActive = true
                 button.heightAnchor.constraint(equalToConstant: 28).isActive = true
             }
             pageBackButton = back
@@ -104,7 +105,7 @@ extension LibraryWindowController {
             forward.isEnabled = !pageForwardStack.isEmpty
             let group = NSStackView(views: [back, forward, sidebar])
             group.orientation = .horizontal
-            group.spacing = 0
+            group.spacing = 2
             item.view = group
             item.visibilityPriority = .high
             return item
@@ -130,6 +131,27 @@ extension LibraryWindowController {
             item.visibilityPriority = .high
             item.isBordered = false
             item.view = buildDocumentTabHeader()
+            return item
+        case Self.viewModeSwitcherToolbarItemIdentifier:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.isBordered = false
+            item.autovalidates = false
+            item.isEnabled = true
+            item.visibilityPriority = .high
+            toolbarViewModeSwitcher.identifier = NSUserInterfaceItemIdentifier("LibraryToolbarViewModeSwitcher")
+            toolbarViewModeSwitcher.translatesAutoresizingMaskIntoConstraints = false
+            toolbarViewModeSwitcher.selection = noteListViewMode
+            toolbarViewModeSwitcher.onSelect = { [weak self] mode in
+                self?.setNoteListViewModeForLibrary(mode)
+            }
+            if toolbarViewModeSwitcher.constraints.isEmpty {
+                NSLayoutConstraint.activate([
+                    toolbarViewModeSwitcher.widthAnchor.constraint(equalToConstant: 64),
+                    toolbarViewModeSwitcher.heightAnchor.constraint(equalToConstant: 28)
+                ])
+            }
+            item.view = toolbarViewModeSwitcher
+            item.isHidden = isShowingOverview || sidebarPresentation != .list
             return item
         default:
             return nil
