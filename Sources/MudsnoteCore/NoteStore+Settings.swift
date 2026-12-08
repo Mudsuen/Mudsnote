@@ -160,7 +160,7 @@ extension NoteStore {
     }
 
     public var libraryNoteViewModeRawValue: Int {
-        get { defaults.object(forKey: NoteStoreDefaultsKey.libraryNoteViewMode) as? Int ?? 0 }
+        get { defaults.object(forKey: NoteStoreDefaultsKey.libraryNoteViewMode) as? Int ?? 1 }
         set { defaults.set(newValue, forKey: NoteStoreDefaultsKey.libraryNoteViewMode) }
     }
 

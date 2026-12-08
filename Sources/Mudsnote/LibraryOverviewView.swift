@@ -1,6 +1,281 @@
 import AppKit
 import MudsnoteCore
 
+/// MudsUI-aligned mutually exclusive pill switcher for MindMap vs Outline presentation.
+@MainActor
+final class OverviewModeSwitcher: NSView {
+    override var isFlipped: Bool { true }
+
+    var onSelect: ((OverviewPresentation) -> Void)?
+    var selection: OverviewPresentation = .mindMap {
+        didSet {
+            guard oldValue != selection else { return }
+            updateSegmentVisuals()
+            needsLayout = true
+        }
+    }
+
+    private let trackLayer = CALayer()
+    private let thumbLayer = CALayer()
+    private let mapButton = NSButton()
+    private let outlineButton = NSButton()
+    private var hoverArea: NSTrackingArea?
+    private var hoveredSegment: OverviewPresentation?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+
+        trackLayer.cornerRadius = 9
+        trackLayer.cornerCurve = .continuous
+        trackLayer.borderWidth = 1
+        layer?.addSublayer(trackLayer)
+
+        thumbLayer.cornerRadius = 7
+        thumbLayer.cornerCurve = .continuous
+        thumbLayer.borderWidth = 1
+        thumbLayer.shadowRadius = 4
+        thumbLayer.shadowOffset = CGSize(width: 0, height: -1)
+        thumbLayer.shadowOpacity = 1
+        layer?.addSublayer(thumbLayer)
+
+        configureButton(mapButton, title: "导图", symbol: "point.3.connected.trianglepath.dotted", action: #selector(selectMap))
+        configureButton(outlineButton, title: "大纲", symbol: "list.bullet", action: #selector(selectOutline))
+        mapButton.setAccessibilityLabel("思维导图")
+        outlineButton.setAccessibilityLabel("大纲笔记")
+        addSubview(mapButton)
+        addSubview(outlineButton)
+
+        updateColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func configureButton(_ button: NSButton, title: String, symbol: String, action: Selector) {
+        button.title = title
+        button.isBordered = false
+        button.bezelStyle = .shadowlessSquare
+        button.setButtonType(.momentaryChange)
+        button.imagePosition = .imageLeading
+        button.imageHugsTitle = true
+        button.focusRingType = .none
+        button.image = OverviewMetrics.symbol(symbol, pointSize: 11, weight: .medium)
+        button.target = self
+        button.action = action
+    }
+
+    @objc private func selectMap() {
+        guard selection != .mindMap else { return }
+        selection = .mindMap
+        onSelect?(.mindMap)
+    }
+
+    @objc private func selectOutline() {
+        guard selection != .outline else { return }
+        selection = .outline
+        onSelect?(.outline)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let next: OverviewPresentation? = bounds.contains(p) ? (p.x < bounds.midX ? .mindMap : .outline) : nil
+        if hoveredSegment != next {
+            hoveredSegment = next
+            updateSegmentVisuals()
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoveredSegment != nil {
+            hoveredSegment = nil
+            updateSegmentVisuals()
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
+    func updateColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            trackLayer.backgroundColor = OverviewMetrics.hoverFill.cgColor
+            trackLayer.borderColor = OverviewMetrics.edge.cgColor
+            thumbLayer.backgroundColor = OverviewMetrics.topicFill.cgColor
+            thumbLayer.borderColor = OverviewMetrics.edgeStrong.cgColor
+            thumbLayer.shadowColor = NSColor.black.withAlphaComponent(
+                OverviewMetrics.isDarkAppearance(effectiveAppearance) ? 0.35 : 0.08
+            ).cgColor
+        }
+        updateSegmentVisuals()
+    }
+
+    private func updateSegmentVisuals() {
+        let pairs: [(NSButton, String, OverviewPresentation)] = [
+            (mapButton, "导图", .mindMap),
+            (outlineButton, "大纲", .outline)
+        ]
+        for (button, title, mode) in pairs {
+            let active = selection == mode
+            let hovered = hoveredSegment == mode
+            let color: NSColor = active
+                ? OverviewMetrics.primaryText
+                : (hovered ? OverviewMetrics.controlActiveText : OverviewMetrics.tertiaryText)
+            let font = NSFont.systemFont(ofSize: 11.5, weight: active ? .medium : .regular)
+            button.contentTintColor = color
+            button.attributedTitle = NSAttributedString(
+                string: " " + title,
+                attributes: [.font: font, .foregroundColor: color]
+            )
+            button.setAccessibilityValue(active ? "已选中" : "")
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.frame = bounds
+        let inset: CGFloat = 2
+        let segW = floor((bounds.width - inset * 2) / 2)
+        let segH = max(1, bounds.height - inset * 2)
+        let thumbX = selection == .mindMap ? inset : (bounds.width - inset - segW)
+        thumbLayer.frame = CGRect(x: thumbX, y: inset, width: segW, height: segH)
+        CATransaction.commit()
+
+        mapButton.frame = NSRect(x: inset, y: inset, width: segW, height: segH)
+        outlineButton.frame = NSRect(x: bounds.width - inset - segW, y: inset, width: segW, height: segH)
+    }
+}
+
+/// Floating whisper-quiet in-Overview Quick Find bar (`⌘F`), completely hidden at rest.
+@MainActor
+final class OverviewQuickFindBar: NSView, NSTextFieldDelegate {
+    override var isFlipped: Bool { true }
+
+    let field = NSTextField()
+    let countLabel = NSTextField(labelWithString: "")
+    private let iconView = NSImageView()
+    private let prevButton = OverviewMicroIconButton(symbol: "chevron.up", pointSize: 10, weight: .semibold, label: "上一个匹配")
+    private let nextButton = OverviewMicroIconButton(symbol: "chevron.down", pointSize: 10, weight: .semibold, label: "下一个匹配")
+    private let closeButton = OverviewMicroIconButton(symbol: "xmark", pointSize: 10, weight: .semibold, label: "关闭定位")
+
+    var onQueryChanged: ((String) -> Void)?
+    var onStep: ((Int) -> Void)?
+    var onClose: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+        layer?.masksToBounds = false
+        layer?.shadowRadius = 14
+        layer?.shadowOffset = CGSize(width: 0, height: -4)
+        layer?.shadowOpacity = 1
+
+        iconView.image = OverviewMetrics.symbol("magnifyingglass", pointSize: 12, weight: .medium)
+        iconView.imageScaling = .scaleProportionallyDown
+
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 12.5, weight: .regular)
+        field.placeholderString = "定位主题或笔记…"
+        field.delegate = self
+
+        countLabel.font = OverviewMetrics.outlineMetaFont
+        countLabel.alignment = .right
+
+        prevButton.invoke = { [weak self] in self?.onStep?(-1) }
+        nextButton.invoke = { [weak self] in self?.onStep?(1) }
+        closeButton.invoke = { [weak self] in self?.onClose?() }
+
+        [iconView, field, countLabel, prevButton, nextButton, closeButton].forEach(addSubview)
+        updateColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
+    func updateColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = OverviewMetrics.raisedSurface.cgColor
+            layer?.borderColor = OverviewMetrics.edgeStrong.cgColor
+            layer?.shadowColor = OverviewMetrics.floatingShadow.cgColor
+        }
+        iconView.contentTintColor = OverviewMetrics.tertiaryText
+        field.textColor = OverviewMetrics.primaryText
+        countLabel.textColor = OverviewMetrics.tertiaryText
+    }
+
+    func updateMatchCount(current: Int, total: Int, hasQuery: Bool) {
+        if !hasQuery {
+            countLabel.stringValue = ""
+            prevButton.isEnabled = false
+            nextButton.isEnabled = false
+        } else if total == 0 {
+            countLabel.stringValue = "0/0"
+            countLabel.textColor = OverviewMetrics.warningColor
+            prevButton.isEnabled = false
+            nextButton.isEnabled = false
+        } else {
+            countLabel.stringValue = "\(current + 1)/\(total)"
+            countLabel.textColor = OverviewMetrics.tertiaryText
+            prevButton.isEnabled = total > 1
+            nextButton.isEnabled = total > 1
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        iconView.frame = NSRect(x: 9, y: (h - 14) / 2, width: 14, height: 14)
+        closeButton.frame = NSRect(x: bounds.width - 26, y: (h - 22) / 2, width: 22, height: 22)
+        nextButton.frame = NSRect(x: closeButton.frame.minX - 22, y: (h - 22) / 2, width: 22, height: 22)
+        prevButton.frame = NSRect(x: nextButton.frame.minX - 22, y: (h - 22) / 2, width: 22, height: 22)
+        countLabel.frame = NSRect(x: prevButton.frame.minX - 42, y: (h - 15) / 2, width: 38, height: 15)
+        let fieldX: CGFloat = 28
+        field.frame = NSRect(x: fieldX, y: (h - 18) / 2, width: max(60, countLabel.frame.minX - fieldX - 4), height: 18)
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        onQueryChanged?(field.stringValue)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            onClose?()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            let reverse = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+            onStep?(reverse ? -1 : 1)
+            return true
+        }
+        return false
+    }
+}
+
 @MainActor
 final class LibraryOverviewView: NSView,
     NSTextViewDelegate,
@@ -17,14 +292,20 @@ final class LibraryOverviewView: NSView,
     weak var owner: LibraryWindowController?
 
     let headerBar = NSView()
+    let headerStatsLabel = NSTextField(labelWithString: "")
     let breadcrumbScroll = NSScrollView()
     let breadcrumbContent = NSView()
+    let modeSwitcher = OverviewModeSwitcher()
+    // Retained & synced as an accessible/programmatic toggle proxy for keyboard/test contracts.
     let presentationButton = OverviewActionButton("", symbol: "list.bullet", action: {})
+    private let headerDivider = NSView()
     let addArea = OverviewActionButton("", symbol: "plus", action: {})
     let add = OverviewActionButton("", symbol: "link", action: {})
     let newNote = OverviewActionButton("", symbol: "square.and.pencil", action: {})
+    let findButton = OverviewActionButton("", symbol: "magnifyingglass", action: {})
     let moreButton = OverviewActionButton("", symbol: "ellipsis", action: {})
 
+    let quickFindBar = OverviewQuickFindBar()
     let outlineView = OverviewOutlineView()
     let mindMapView = OverviewMindMapView()
     let topicEditor = NSTextView()
@@ -48,12 +329,17 @@ final class LibraryOverviewView: NSView,
 
     private var lastCardSignature: Int = 0
     private var lastLoadedOverview: NoteOverview?
+    private var cachedFileExistenceByPath: [String: Bool] = [:]
     private var lastBreadcrumbKey: (path: [OverviewNodeID], titles: [String], widthBucket: Int)?
     private var endingTopicEdit = false
     private var replayingHistory = false
     private var needsInitialMindMapFit = true
     private var lastOutlineScrollOrigin: NSPoint = .zero
     private var lastMindMapScrollOrigin: NSPoint?
+
+    // In-Overview quick find state
+    private var quickFindMatches: [OverviewNodeID] = []
+    private var quickFindCursor: Int = 0
 
     var plan: OverviewMapLayout? { mindMapView.mapLayout }
     var viewportControls: OverviewZoomBar { mindMapView.zoomBar }
@@ -74,29 +360,48 @@ final class LibraryOverviewView: NSView,
         topicEditor.isRichText = false
         topicEditor.drawsBackground = true
         topicEditor.backgroundColor = OverviewMetrics.background
-        topicEditor.textContainerInset = NSSize(width: 2, height: 2)
+        topicEditor.textContainerInset = NSSize(width: 4, height: 2)
         topicEditor.textContainer?.lineFragmentPadding = 0
         topicEditor.delegate = self
         topicEditor.isHidden = true
         topicEditor.wantsLayer = true
-        topicEditor.layer?.cornerRadius = 5
+        topicEditor.layer?.cornerRadius = 6
+        topicEditor.layer?.cornerCurve = .continuous
         topicEditor.layer?.borderWidth = 1.5
         topicEditor.layer?.borderColor = OverviewMetrics.accentStroke.cgColor
         topicEditor.setAccessibilityLabel("主题内容")
         topicEditor.setAccessibilityIdentifier("OverviewTopicEditor")
 
         // Header bar.
+        headerStatsLabel.font = OverviewMetrics.outlineMetaFont
+        headerStatsLabel.textColor = OverviewMetrics.tertiaryText
+        headerStatsLabel.lineBreakMode = .byTruncatingTail
+        headerBar.addSubview(headerStatsLabel)
+
         breadcrumbScroll.drawsBackground = false
         breadcrumbScroll.hasHorizontalScroller = false
         breadcrumbScroll.hasVerticalScroller = false
         breadcrumbScroll.documentView = breadcrumbContent
         headerBar.addSubview(breadcrumbScroll)
 
+        modeSwitcher.selection = presentation
+        modeSwitcher.identifier = NSUserInterfaceItemIdentifier("OverviewModeSwitcher")
+        modeSwitcher.onSelect = { [weak self] next in
+            self?.setPresentation(next)
+        }
+        headerBar.addSubview(modeSwitcher)
+
         presentationButton.identifier = NSUserInterfaceItemIdentifier("OverviewPresentation")
+        presentationButton.isHidden = true
         presentationButton.invoke = { [weak self] in
             guard let self else { return }
             self.setPresentation(self.presentation == .mindMap ? .outline : .mindMap)
         }
+        headerBar.addSubview(presentationButton)
+
+        headerDivider.wantsLayer = true
+        headerBar.addSubview(headerDivider)
+
         addArea.invoke = { [weak self] in
             guard let self else { return }
             self.createTopic(parent: self.insertionParent)
@@ -108,25 +413,42 @@ final class LibraryOverviewView: NSView,
         newNote.invoke = { [weak self, weak owner] in
             owner?.createNoteInOverview(area: self?.insertionArea)
         }
+        findButton.identifier = NSUserInterfaceItemIdentifier("OverviewQuickFindButton")
+        findButton.invoke = { [weak self] in
+            self?.presentQuickFind()
+        }
         moreButton.invoke = { [weak self] in self?.showSettingsMenu() }
 
         for (button, label) in [
             (addArea, "添加主题"),
-            (add, "关联笔记"),
+            (add, "关联已有笔记"),
             (newNote, "新建笔记到总览"),
+            (findButton, "在总览中快速定位 (⌘F)"),
             (moreButton, "总览设置与操作")
         ] {
             button.toolTip = label
             button.setAccessibilityLabel(label)
         }
 
-        [presentationButton, addArea, add, newNote, moreButton].forEach(headerBar.addSubview)
+        [addArea, add, newNote, findButton, moreButton].forEach(headerBar.addSubview)
         addSubview(headerBar)
 
         outlineView.delegate = self
         mindMapView.canvas.delegate = self
         addSubview(outlineView)
         addSubview(mindMapView)
+
+        quickFindBar.isHidden = true
+        quickFindBar.onQueryChanged = { [weak self] query in
+            self?.applyQuickFindQuery(query)
+        }
+        quickFindBar.onStep = { [weak self] delta in
+            self?.stepQuickFind(by: delta)
+        }
+        quickFindBar.onClose = { [weak self] in
+            self?.dismissQuickFind()
+        }
+        addSubview(quickFindBar)
 
         applyPresentationVisibility()
         updatePresentationChrome()
@@ -143,43 +465,60 @@ final class LibraryOverviewView: NSView,
     private func applyAdaptiveColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = OverviewMetrics.background.cgColor
-            topicEditor.backgroundColor = OverviewMetrics.background
+            headerDivider.layer?.backgroundColor = OverviewMetrics.edge.cgColor
             topicEditor.layer?.borderColor = OverviewMetrics.accentStroke.cgColor
         }
-        for button in [presentationButton, addArea, add, newNote, moreButton] {
-            button.contentTintColor = OverviewMetrics.secondaryText
+        headerStatsLabel.textColor = OverviewMetrics.tertiaryText
+        modeSwitcher.updateColors()
+        quickFindBar.updateColors()
+        for button in [presentationButton, addArea, add, newNote, findButton, moreButton] {
+            button.contentTintColor = OverviewMetrics.controlActiveText
         }
         mindMapView.zoomBar.updateColors()
-        mindMapView.canvas.needsDisplay = true
+        mindMapView.canvas.invalidateAppearanceCaches()
         outlineView.outlineView.needsDisplay = true
         updateBreadcrumbs(force: true)
     }
 
     override func layout() {
         super.layout()
-        let headerHeight: CGFloat = 44
+        let headerHeight: CGFloat = 46
         let width = max(1, bounds.width)
         headerBar.frame = NSRect(x: 0, y: 0, width: width, height: headerHeight)
 
         let buttonSize: CGFloat = 28
-        let gap: CGFloat = 8
+        let gap: CGFloat = 4
         let rightMargin: CGFloat = 16
-        let buttons = [presentationButton, addArea, add, newNote, moreButton]
+        let actionButtons = [addArea, add, newNote, findButton, moreButton]
         var x = width - rightMargin
-        for button in buttons.reversed() {
+        for button in actionButtons.reversed() {
             x -= buttonSize
             button.frame = NSRect(x: x, y: (headerHeight - buttonSize) / 2, width: buttonSize, height: buttonSize)
             x -= gap
         }
 
-        let crumbLeading: CGFloat = 20
-        let crumbWidth = max(1, x - crumbLeading - 8)
-        breadcrumbScroll.frame = NSRect(x: crumbLeading, y: (headerHeight - 20) / 2, width: crumbWidth, height: 20)
+        x -= 6
+        headerDivider.frame = NSRect(x: x, y: (headerHeight - 16) / 2, width: 1, height: 16)
+        x -= 10
+
+        let switcherWidth: CGFloat = 114
+        let switcherHeight: CGFloat = 28
+        x -= switcherWidth
+        modeSwitcher.frame = NSRect(x: x, y: (headerHeight - switcherHeight) / 2, width: switcherWidth, height: switcherHeight)
+        presentationButton.frame = modeSwitcher.frame
+
+        let leadingX: CGFloat = 20
+        let leftAvailWidth = max(1, x - leadingX - 12)
+        breadcrumbScroll.frame = NSRect(x: leadingX, y: (headerHeight - 22) / 2, width: leftAvailWidth, height: 22)
+        headerStatsLabel.frame = NSRect(x: leadingX, y: (headerHeight - 16) / 2, width: leftAvailWidth, height: 16)
         updateBreadcrumbs()
 
         let contentFrame = NSRect(x: 0, y: headerHeight, width: width, height: max(1, bounds.height - headerHeight))
         outlineView.frame = contentFrame
         mindMapView.frame = contentFrame
+
+        let findWidth: CGFloat = min(286, max(200, width - 32))
+        quickFindBar.frame = NSRect(x: width - rightMargin - findWidth, y: headerHeight + 8, width: findWidth, height: 34)
 
         if presentation == .mindMap && needsInitialMindMapFit && contentFrame.width > 10 && contentFrame.height > 10 {
             needsInitialMindMapFit = false
@@ -188,7 +527,7 @@ final class LibraryOverviewView: NSView,
                 mindMapView.scrollView.contentView.scroll(to: savedOrigin)
                 mindMapView.scrollView.reflectScrolledClipView(mindMapView.scrollView.contentView)
             } else {
-                mindMapView.fitToWindow()
+                mindMapView.fitInitialViewport()
             }
         }
     }
@@ -198,18 +537,25 @@ final class LibraryOverviewView: NSView,
     func update(_ nextState: NoteOverview, notes: [NoteSearchResult]) {
         // Compute a lightweight signature over linked card titles & existence only so
         // unrelated vault snapshot reloads never trigger redundant tree/UI rebuilds.
+        let hasVaultLookup = !notes.isEmpty
         var notesByPath: [String: NoteSearchResult] = [:]
-        if !nextState.cards.isEmpty && !notes.isEmpty {
-            let neededPaths = Set(nextState.cards.map(\.url.path))
+        if !nextState.cards.isEmpty && hasVaultLookup {
+            var neededPaths = Set<String>()
+            neededPaths.reserveCapacity(nextState.cards.count)
+            for card in nextState.cards { neededPaths.insert(card.url.path) }
             notesByPath.reserveCapacity(neededPaths.count)
             for note in notes {
                 let path = note.url.path
                 if neededPaths.contains(path) {
                     notesByPath[path] = note
+                    cachedFileExistenceByPath[path] = true
                 }
             }
         }
 
+        // Compute missing card IDs using cached disk checks so editing topic titles NEVER
+        // performs redundant synchronous `FileManager.fileExists` storms on the main thread.
+        var missingIDs = Set<UUID>()
         var hasher = Hasher()
         for card in nextState.cards {
             hasher.combine(card.id)
@@ -219,7 +565,21 @@ final class LibraryOverviewView: NSView,
                 hasher.combine(note.title)
                 hasher.combine(true)
             } else {
-                hasher.combine(false)
+                if hasVaultLookup {
+                    let exists: Bool
+                    if let cached = cachedFileExistenceByPath[path] {
+                        exists = cached
+                    } else {
+                        exists = FileManager.default.fileExists(atPath: path)
+                        cachedFileExistenceByPath[path] = exists
+                    }
+                    if !exists {
+                        missingIDs.insert(card.id)
+                    }
+                    hasher.combine(exists)
+                } else {
+                    hasher.combine(false)
+                }
             }
         }
         let nextSignature = hasher.finalize()
@@ -230,7 +590,12 @@ final class LibraryOverviewView: NSView,
         lastLoadedOverview = nextState
         lastCardSignature = nextSignature
         state = nextState
-        contentIndex = OverviewContentIndex(nextState, notesByPath: notesByPath)
+        contentIndex = OverviewContentIndex(
+            nextState,
+            notesByPath: notesByPath,
+            hasVaultLookup: hasVaultLookup,
+            missingCardIDsOverride: missingIDs
+        )
         contentRevision &+= 1
 
         if focusedRoot != .root && contentIndex.tree.parents[focusedRoot] == nil {
@@ -240,8 +605,35 @@ final class LibraryOverviewView: NSView,
             self.activeNode = nil
         }
 
+        updateHeaderSummary()
         updateBreadcrumbs(force: true)
         reloadActivePresentation()
+        if !quickFindBar.isHidden {
+            applyQuickFindQuery(quickFindBar.field.stringValue, autoReveal: false)
+        }
+    }
+
+    func invalidateFileExistenceCache() {
+        cachedFileExistenceByPath.removeAll(keepingCapacity: true)
+    }
+
+    private func updateHeaderSummary() {
+        let stats = contentIndex.tree.subtreeStats(for: .root)
+        let text: String
+        if stats.topics == 0 && stats.notes == 0 {
+            text = ""
+        } else if stats.topics > 0 && stats.notes > 0 {
+            text = "\(stats.topics) 主题 · \(stats.notes) 笔记"
+        } else if stats.topics > 0 {
+            text = "\(stats.topics) 主题"
+        } else {
+            text = "\(stats.notes) 笔记"
+        }
+        if headerStatsLabel.stringValue != text {
+            headerStatsLabel.stringValue = text
+        }
+        // In Outline at root, the document header already displays stats cleanly below the title.
+        headerStatsLabel.isHidden = focusedRoot != .root || presentation == .outline || text.isEmpty
     }
 
     func reloadActivePresentation() {
@@ -294,7 +686,80 @@ final class LibraryOverviewView: NSView,
 
     func cancelPendingWork() {
         _ = commitTopicEditing()
+        dismissQuickFind(restoreFocus: false)
         structuralUndo.removeAllActions()
+    }
+
+    // MARK: - In-Overview Quick Find (⌘F)
+
+    func presentQuickFind() {
+        guard commitTopicEditing() else { return }
+        quickFindBar.isHidden = false
+        quickFindBar.updateMatchCount(
+            current: quickFindCursor,
+            total: quickFindMatches.count,
+            hasQuery: !quickFindBar.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        )
+        window?.makeFirstResponder(quickFindBar.field)
+        quickFindBar.field.selectText(nil)
+    }
+
+    func dismissQuickFind(restoreFocus: Bool = true) {
+        guard !quickFindBar.isHidden || !quickFindMatches.isEmpty else { return }
+        quickFindBar.isHidden = true
+        quickFindBar.field.stringValue = ""
+        quickFindMatches = []
+        quickFindCursor = 0
+        mindMapView.canvas.highlightedNodes = []
+        outlineView.highlightedNodes = []
+        if restoreFocus {
+            focusFirstResponder()
+        }
+    }
+
+    private func applyQuickFindQuery(_ rawQuery: String, autoReveal: Bool = true) {
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else {
+            quickFindMatches = []
+            quickFindCursor = 0
+            mindMapView.canvas.highlightedNodes = []
+            outlineView.highlightedNodes = []
+            quickFindBar.updateMatchCount(current: 0, total: 0, hasQuery: false)
+            return
+        }
+
+        // DFS search across entire Overview tree so matches are ordered top-to-bottom.
+        var matches: [OverviewNodeID] = []
+        var stack: [OverviewNodeID] = [.root]
+        while let current = stack.popLast() {
+            let title = contentIndex.displayTitle(for: current).lowercased()
+            let details = contentIndex.details(for: current).lowercased()
+            if title.contains(query) || (!details.isEmpty && details.contains(query)) {
+                matches.append(current)
+            }
+            if let children = contentIndex.tree.children[current], !children.isEmpty {
+                stack.append(contentsOf: children.reversed())
+            }
+        }
+
+        quickFindMatches = matches
+        quickFindCursor = 0
+        let matchSet = Set(matches)
+        mindMapView.canvas.highlightedNodes = matchSet
+        outlineView.highlightedNodes = matchSet
+        quickFindBar.updateMatchCount(current: 0, total: matches.count, hasQuery: true)
+
+        if autoReveal, let first = matches.first {
+            revealNode(first)
+        }
+    }
+
+    private func stepQuickFind(by delta: Int) {
+        guard !quickFindMatches.isEmpty else { return }
+        let count = quickFindMatches.count
+        quickFindCursor = ((quickFindCursor + delta) % count + count) % count
+        quickFindBar.updateMatchCount(current: quickFindCursor, total: count, hasQuery: true)
+        revealNode(quickFindMatches[quickFindCursor])
     }
 
     // MARK: - Presentation & Viewport Controls
@@ -306,6 +771,7 @@ final class LibraryOverviewView: NSView,
         owner?.noteStore.libraryOverviewModeRawValue = next.rawValue
         applyPresentationVisibility()
         updatePresentationChrome()
+        updateHeaderSummary()
         reloadActivePresentation()
         if next == .mindMap {
             needsInitialMindMapFit = false
@@ -313,7 +779,7 @@ final class LibraryOverviewView: NSView,
             if let activeNode {
                 mindMapView.centerNode(activeNode)
             } else {
-                mindMapView.fitToWindow()
+                mindMapView.fitInitialViewport()
             }
             window?.makeFirstResponder(mindMapView.canvas)
         } else {
@@ -339,7 +805,7 @@ final class LibraryOverviewView: NSView,
     func resetViewport() {
         if presentation == .mindMap {
             mindMapView.layoutSubtreeIfNeeded()
-            mindMapView.fitToWindow()
+            mindMapView.fitInitialViewport()
         } else {
             outlineView.scrollToTop()
         }
@@ -361,6 +827,7 @@ final class LibraryOverviewView: NSView,
     }
 
     private func updatePresentationChrome() {
+        modeSwitcher.selection = presentation
         let label = presentation == .mindMap ? "切换为大纲笔记" : "切换为思维导图"
         let symbol = presentation == .mindMap ? "list.bullet" : "point.3.connected.trianglepath.dotted"
         presentationButton.image = OverviewMetrics.symbol(symbol, pointSize: 14, weight: .regular)
@@ -377,10 +844,12 @@ final class LibraryOverviewView: NSView,
                 breadcrumbContent.subviews.forEach { $0.removeFromSuperview() }
             }
             breadcrumbScroll.isHidden = true
+            headerStatsLabel.isHidden = presentation == .outline || headerStatsLabel.stringValue.isEmpty
             return
         }
 
         breadcrumbScroll.isHidden = false
+        headerStatsLabel.isHidden = true
         let path = contentIndex.tree.ancestors(of: focusedRoot).reversed() + [focusedRoot]
         let titles = path.map { contentIndex.displayTitle(for: $0) }
         let available = max(100, breadcrumbScroll.bounds.width)
@@ -394,9 +863,18 @@ final class LibraryOverviewView: NSView,
         breadcrumbContent.subviews.forEach { $0.removeFromSuperview() }
         var x: CGFloat = 0
 
+        // Quick step-up button before breadcrumbs.
+        let parentNode = contentIndex.tree.parents[focusedRoot] ?? .root
+        let backBtn = OverviewMicroIconButton(symbol: "chevron.left", pointSize: 10.5, weight: .semibold, label: "返回上级主题") { [weak self] in
+            self?.focus(parentNode)
+        }
+        backBtn.frame = NSRect(x: 0, y: 1, width: 20, height: 20)
+        breadcrumbContent.addSubview(backBtn)
+        x = 24
+
         func append(_ label: String, current: Bool, action: @escaping () -> Void) {
             let button = OverviewActionButton(label, action: action)
-            button.font = .systemFont(ofSize: 13, weight: current ? .medium : .regular)
+            button.font = .systemFont(ofSize: 12.5, weight: current ? .medium : .regular)
             button.alignment = .left
             button.lineBreakMode = .byTruncatingTail
             button.cell?.usesSingleLineMode = true
@@ -405,11 +883,11 @@ final class LibraryOverviewView: NSView,
                 string: label,
                 attributes: [
                     .font: button.font!,
-                    .foregroundColor: current ? OverviewMetrics.primaryText : OverviewMetrics.secondaryText
+                    .foregroundColor: current ? OverviewMetrics.primaryText : OverviewMetrics.tertiaryText
                 ]
             )
-            let natural = ceil((label as NSString).size(withAttributes: [.font: button.font!]).width) + 8
-            button.frame = NSRect(x: x, y: 1, width: min(natural, max(84, available * 0.45)), height: 18)
+            let natural = ceil((label as NSString).size(withAttributes: [.font: button.font!]).width) + 10
+            button.frame = NSRect(x: x, y: 1, width: min(natural, max(84, available * 0.42)), height: 20)
             button.setAccessibilityLabel(current ? label : "返回 \(label)")
             button.toolTip = label
             breadcrumbContent.addSubview(button)
@@ -418,12 +896,12 @@ final class LibraryOverviewView: NSView,
 
         for (idx, node) in path.enumerated() {
             if idx > 0 {
-                let arrow = NSImageView(image: OverviewMetrics.symbol("chevron.right", pointSize: 9, weight: .medium) ?? NSImage())
-                arrow.contentTintColor = OverviewMetrics.tertiaryText
+                let arrow = NSImageView(image: OverviewMetrics.symbol("chevron.right", pointSize: 8.5, weight: .medium) ?? NSImage())
+                arrow.contentTintColor = OverviewMetrics.subtleText
                 arrow.setAccessibilityElement(false)
-                arrow.frame = NSRect(x: x + 3, y: 5, width: 10, height: 10)
+                arrow.frame = NSRect(x: x + 2, y: 6, width: 10, height: 10)
                 breadcrumbContent.addSubview(arrow)
-                x += 16
+                x += 14
             }
             let title = node == .root ? "总览" : titles[idx]
             append(title, current: node == focusedRoot) { [weak self] in
@@ -431,7 +909,7 @@ final class LibraryOverviewView: NSView,
             }
         }
 
-        breadcrumbContent.frame = NSRect(x: 0, y: 0, width: max(1, x), height: 20)
+        breadcrumbContent.frame = NSRect(x: 0, y: 0, width: max(1, x), height: 22)
         breadcrumbScroll.contentView.scroll(to: NSPoint(x: max(0, x - available), y: 0))
     }
 
@@ -474,6 +952,7 @@ final class LibraryOverviewView: NSView,
         activeNode = node
         lastMindMapScrollOrigin = nil
         lastOutlineScrollOrigin = .zero
+        updateHeaderSummary()
         updateBreadcrumbs(force: true)
         reloadActivePresentation()
         resetViewport()
@@ -496,8 +975,9 @@ final class LibraryOverviewView: NSView,
 
     func revealNode(_ node: OverviewNodeID) {
         let ancestors = contentIndex.tree.ancestors(of: node)
-        if focusedRoot != .root && !ancestors.contains(focusedRoot) {
+        if focusedRoot != .root && !ancestors.contains(focusedRoot) && node != focusedRoot {
             focusedRoot = .root
+            updateHeaderSummary()
             updateBreadcrumbs(force: true)
         }
         let nextCollapsed = collapsed.subtracting(ancestors)
@@ -693,7 +1173,7 @@ final class LibraryOverviewView: NSView,
         return true
     }
 
-    // MARK: - Single Lazy Inline Topic Editor (Commits Once on Blur/Enter)
+    // MARK: - Single Lazy Surface-Matched Inline Topic Editor
 
     func beginTopicEdit(_ node: OverviewNodeID, details: Bool = false) {
         guard !node.isCard, node != .unassigned else { return }
@@ -710,6 +1190,7 @@ final class LibraryOverviewView: NSView,
     private func mountTopicEditor(for node: OverviewNodeID, details: Bool, initialValue: String) {
         let targetHost: NSView
         let frame: NSRect
+        let isMindMapRoot = presentation == .mindMap && node == focusedRoot
         if presentation == .outline {
             outlineView.updateSelectionAndEditing(activeNode: activeNode, editing: topicEdit)
             guard let rect = outlineView.editorFrame(for: node, details: details) else {
@@ -717,7 +1198,7 @@ final class LibraryOverviewView: NSView,
                 return
             }
             targetHost = outlineView.outlineView
-            frame = NSRect(x: rect.minX - 2, y: rect.minY - 2, width: max(120, rect.width + 4), height: max(24, rect.height + 4))
+            frame = NSRect(x: rect.minX - 4, y: rect.minY - 2, width: max(140, rect.width + 8), height: max(25, rect.height + 4))
         } else {
             mindMapView.updateSelectionAndEditing(activeNode: activeNode, editingNode: node)
             guard let rect = mindMapView.editorFrame(for: node, details: details) else {
@@ -725,7 +1206,7 @@ final class LibraryOverviewView: NSView,
                 return
             }
             targetHost = mindMapView.canvas
-            frame = NSRect(x: rect.minX - 4, y: rect.minY - 2, width: max(140, rect.width + 16), height: max(26, rect.height + 4))
+            frame = NSRect(x: rect.minX - 6, y: rect.minY - 3, width: max(160, rect.width + 20), height: max(26, rect.height + 6))
         }
 
         let isRoot = (node == focusedRoot)
@@ -733,29 +1214,45 @@ final class LibraryOverviewView: NSView,
         let lineHeight: CGFloat
         if details {
             font = presentation == .outline ? OverviewMetrics.outlineDetailFont : OverviewMetrics.mapDetailFont
-            lineHeight = presentation == .outline ? 19 : 18
+            lineHeight = presentation == .outline ? 19 : 17
         } else if presentation == .outline {
-            font = isRoot ? OverviewMetrics.outlineRootTitleFont : OverviewMetrics.outlineTopicFont
-            lineHeight = isRoot ? 38 : 22
+            let depth = contentIndex.tree.parents[node] == focusedRoot ? 0 : 1
+            font = isRoot ? OverviewMetrics.outlineRootTitleFont : (depth == 0 ? OverviewMetrics.outlinePrimaryTopicFont : OverviewMetrics.outlineTopicFont)
+            lineHeight = isRoot ? 34 : (depth == 0 ? 23 : 21)
         } else {
             let depth = mindMapView.mapLayout?.node(for: node)?.depth ?? 1
             font = depth == 0 ? OverviewMetrics.mapRootFont : (depth == 1 ? OverviewMetrics.mapBranchFont : OverviewMetrics.mapLeafFont)
-            lineHeight = depth == 0 ? 28 : (depth == 1 ? 22 : 20)
+            lineHeight = depth == 0 ? 26 : (depth == 1 ? 21 : 20)
+        }
+
+        // Surface-match inline editor seamlessly to the node being edited!
+        let bgColor: NSColor
+        let fgColor: NSColor
+        if isMindMapRoot {
+            bgColor = OverviewMetrics.rootFill
+            fgColor = details ? OverviewMetrics.rootText.withAlphaComponent(0.82) : OverviewMetrics.rootText
+        } else {
+            bgColor = presentation == .mindMap ? OverviewMetrics.topicFill : OverviewMetrics.background
+            fgColor = details ? OverviewMetrics.secondaryText : OverviewMetrics.primaryText
         }
 
         let paragraph = OverviewMetrics.paragraphStyle(lineHeight: lineHeight)
         topicEditor.removeFromSuperview()
         topicEditor.frame = frame
         topicEditor.font = font
-        topicEditor.textColor = details ? OverviewMetrics.secondaryText : OverviewMetrics.primaryText
-        topicEditor.insertionPointColor = OverviewMetrics.primaryText
+        topicEditor.backgroundColor = bgColor
+        topicEditor.textColor = fgColor
+        topicEditor.insertionPointColor = fgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            topicEditor.layer?.borderColor = OverviewMetrics.accentStroke.cgColor
+        }
         topicEditor.defaultParagraphStyle = paragraph
         topicEditor.typingAttributes = [
             .font: font,
-            .foregroundColor: topicEditor.textColor ?? OverviewMetrics.primaryText,
+            .foregroundColor: fgColor,
             .paragraphStyle: paragraph
         ]
-        topicEditor.textContainer?.containerSize = NSSize(width: max(80, frame.width - 4), height: .greatestFiniteMagnitude)
+        topicEditor.textContainer?.containerSize = NSSize(width: max(100, frame.width - 8), height: .greatestFiniteMagnitude)
         topicEditor.string = initialValue
         topicEditor.isHidden = false
         targetHost.addSubview(topicEditor)
@@ -809,6 +1306,26 @@ final class LibraryOverviewView: NSView,
         guard notification.object as AnyObject? === topicEditor,
               let layoutManager = topicEditor.layoutManager,
               let container = topicEditor.textContainer else { return }
+
+        // In MindMap mode, smoothly grow editor width up to maxTextWidth so brand-new
+        // topics don't wrap prematurely at narrow initial widths.
+        if presentation == .mindMap, let font = topicEditor.font {
+            let maxEditorWidth: CGFloat = 340
+            let measured = OverviewMetrics.measureText(
+                topicEditor.string,
+                maxWidth: maxEditorWidth - 16,
+                font: font,
+                lineHeight: 22
+            )
+            let desiredWidth = min(maxEditorWidth, max(topicEditor.frame.width, ceil(measured.width) + 28))
+            if abs(desiredWidth - topicEditor.frame.width) > 4 {
+                var frame = topicEditor.frame
+                frame.size.width = desiredWidth
+                topicEditor.frame = frame
+                container.containerSize = NSSize(width: max(100, desiredWidth - 8), height: .greatestFiniteMagnitude)
+            }
+        }
+
         layoutManager.ensureLayout(for: container)
         let used = layoutManager.usedRect(for: container)
         let neededHeight = ceil(max(26, used.height + 6))
@@ -870,6 +1387,10 @@ final class LibraryOverviewView: NSView,
     func handleKey(_ event: NSEvent) -> Bool {
         let text = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if event.modifierFlags.contains(.command) {
+            if text == "f" {
+                presentQuickFind()
+                return true
+            }
             if text == "z" {
                 event.modifierFlags.contains(.shift) ? structuralUndo.redo() : structuralUndo.undo()
                 return true
@@ -910,16 +1431,62 @@ final class LibraryOverviewView: NSView,
         case 51, 117: // Delete / Forward Delete -> safe remove from overview only (undoable!)
             removeFromOverview(node)
             return true
-        case 53: // Escape -> step back to parent/root when focused in a subtopic
+        case 53: // Escape -> close quick find first, else step up from focused subtopic
+            if !quickFindBar.isHidden {
+                dismissQuickFind()
+                return true
+            }
             if focusedRoot != .root {
                 focus(contentIndex.tree.parents[focusedRoot] ?? .root)
                 return true
             }
             return false
-        case 123, 124: // Left / Right
-            let forward = event.keyCode == 124
+        case 123, 124: // Left / Right (Spatially aware in balanced MindMap!)
+            let isRightKey = event.keyCode == 124
             let tree = contentIndex.tree
-            if forward {
+
+            if presentation == .mindMap, mapStructure == .balanced, let layout = mindMapView.mapLayout {
+                if node == focusedRoot {
+                    let targetSide: CGFloat = isRightKey ? 1 : -1
+                    if let firstOnSide = layout.nodes.first(where: { $0.depth == 1 && $0.side == targetSide }) {
+                        _ = select(firstOnSide.id)
+                        revealSelectionInViewport()
+                    }
+                    return true
+                }
+                if let mapNode = layout.node(for: node) {
+                    let movingDeeper = (mapNode.side > 0 && isRightKey) || (mapNode.side < 0 && !isRightKey)
+                    if movingDeeper {
+                        if collapsed.contains(node) {
+                            toggleBranch(node)
+                        } else if let firstChild = tree.children[node]?.first {
+                            _ = select(firstChild)
+                            revealSelectionInViewport()
+                        }
+                    } else if let parent = tree.parents[node] {
+                        _ = select(parent)
+                        revealSelectionInViewport()
+                    }
+                    return true
+                }
+            }
+
+            if presentation == .mindMap {
+                if isRightKey {
+                    if collapsed.contains(node) {
+                        toggleBranch(node)
+                    } else if let firstChild = tree.children[node]?.first {
+                        _ = select(firstChild)
+                        revealSelectionInViewport()
+                    }
+                } else if let parent = tree.parents[node], node != focusedRoot {
+                    _ = select(parent)
+                    revealSelectionInViewport()
+                }
+                return true
+            }
+
+            if isRightKey {
                 if collapsed.contains(node) {
                     toggleBranch(node)
                 } else if let firstChild = tree.children[node]?.first {
@@ -1092,6 +1659,9 @@ final class LibraryOverviewView: NSView,
     func outlineOpenCard(_ cardID: UUID) { owner?.openOverviewCard(cardID) }
     func outlineToggleBranch(_ node: OverviewNodeID) { toggleBranch(node) }
     func outlineCreateChild(of node: OverviewNodeID) { createTopic(parent: node) }
+    func outlineCreateNewNote(in parent: OverviewNodeID) {
+        owner?.createNoteInOverview(area: parent.areaID)
+    }
     func outlineRemoveFromOverview(_ node: OverviewNodeID) { removeFromOverview(node) }
     func outlineMoveNode(_ node: OverviewNodeID, to parent: OverviewNodeID, at index: Int?) -> Bool {
         move(node, to: parent, at: index)
@@ -1105,6 +1675,7 @@ final class LibraryOverviewView: NSView,
     // MARK: - OverviewMindMapViewDelegate
 
     func mindMapSelectNode(_ node: OverviewNodeID?) { _ = select(node) }
+    func mindMapFocusNode(_ node: OverviewNodeID) { focus(node) }
     func mindMapBeginTopicEdit(_ node: OverviewNodeID, details: Bool) { beginTopicEdit(node, details: details) }
     func mindMapOpenCard(_ cardID: UUID) { owner?.openOverviewCard(cardID) }
     func mindMapToggleBranch(_ node: OverviewNodeID) { toggleBranch(node) }
@@ -1113,6 +1684,9 @@ final class LibraryOverviewView: NSView,
     func mindMapCanMoveNode(_ node: OverviewNodeID, to parent: OverviewNodeID) -> Bool { canMove(node, to: parent) }
     func mindMapContextMenu(for node: OverviewNodeID?) -> NSMenu? { makeContextMenu(for: node) }
     func mindMapHandleKeyDown(_ event: NSEvent) -> Bool { handleKey(event) }
+    func mindMapToggleStructure() {
+        setStructure(mapStructure == .balanced ? .right : .balanced)
+    }
 
     // MARK: - Helpers
 

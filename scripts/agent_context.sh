@@ -94,6 +94,7 @@ load_topic() {
         Sources/Mudsnote/LibraryNotesLayout.swift
         Sources/Mudsnote/LibraryNoteListProjection.swift
         Sources/Mudsnote/LibraryGalleryView.swift
+        Sources/Mudsnote/LibrarySmartClassifier.swift
         Sources/Mudsnote/LibraryNavigationRail.swift
         Sources/Mudsnote/LibraryOverviewView*.swift
         Sources/Mudsnote/Overview*.swift

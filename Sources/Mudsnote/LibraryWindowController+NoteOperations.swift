@@ -417,6 +417,12 @@ extension LibraryWindowController {
     func selectNoteForVisualQA(at url: URL) {
         let standardizedURL = url.standardizedFileURL
         visualQASelectedURL = standardizedURL
+        if noteListViewMode == .gallery {
+            isViewingNoteFromWaterfall = true
+            _ = setSourceListVisibleForLibrary(true, persists: false)
+            applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
+            window?.contentView?.layoutSubtreeIfNeeded()
+        }
         reloadNotes(
             selecting: standardizedURL,
             loadFirstIfNeeded: true,

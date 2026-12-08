@@ -157,13 +157,14 @@ extension LibraryWindowController {
     func rebuildGalleryIndexes() {
         var itemsByPath: [String: Set<IndexPath>] = [:]
         var noteIndexPaths: [String: IndexPath] = [:]
+        noteIndexPaths.reserveCapacity(notes.count)
         for (section, gallerySection) in gallerySections.enumerated() {
             for (item, note) in gallerySection.notes.enumerated() {
                 let indexPath = IndexPath(item: item, section: section)
-                let notePath = note.url.standardizedFileURL.path
+                let notePath = LibrarySmartClassifier.fastPath(note.url)
                 if noteIndexPaths[notePath] == nil { noteIndexPaths[notePath] = indexPath }
-                guard let path = note.thumbnailURL?.standardizedFileURL.path else { continue }
-                itemsByPath[path, default: []].insert(indexPath)
+                guard let thumbURL = note.thumbnailURL else { continue }
+                itemsByPath[LibrarySmartClassifier.fastPath(thumbURL), default: []].insert(indexPath)
             }
         }
         galleryIndexPathsByNotePath = noteIndexPaths
@@ -213,7 +214,7 @@ extension LibraryWindowController {
             for indexPath in matchingItems {
                 guard let item = galleryCollectionView.item(at: indexPath) as? LibraryGalleryItem,
                       let note = galleryNote(at: indexPath) else { continue }
-                item.updateThumbnail(thumbnailImage(for: note, forGallery: true))
+                item.updateThumbnail(thumbnailImage(for: note, forGallery: true), hasImageSlot: note.thumbnailURL != nil)
             }
         }
     }
@@ -413,14 +414,48 @@ extension LibraryWindowController {
             return item
         }
         let rawPreview = note.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        let smartCat = smartClassification.category(for: note)
+        let isPinned = noteStore.libraryPinnedNotePathSet.contains(note.url.standardizedFileURL.path)
+            || floatingNotePaths.contains(note.url.standardizedFileURL.path)
+        let categoryTitle = smartCat?.title ?? noteListFolderText(for: note)
         galleryItem.configure(
             title: noteListDisplayTitle(for: note),
-            preview: rawPreview.isEmpty ? LibraryCopy.noAdditionalText : rawPreview,
-            date: noteListDateText(for: noteListDisplayDateForLibrary(note)),
-            metadata: noteListFolderText(for: note),
+            preview: rawPreview,
+            date: LibrarySmartClassifier.relativeDateText(for: noteListDisplayDateForLibrary(note)),
+            metadata: categoryTitle,
+            categoryAccentIndex: smartCat?.accentIndex,
+            isPinned: isPinned,
+            hasImageSlot: note.thumbnailURL != nil,
             thumbnail: thumbnailImage(for: note, forGallery: true)
         )
+        let capturedURL = note.url
+        galleryItem.onQuickOpen = { [weak self] in
+            self?.openWaterfallNoteInEditor(at: capturedURL)
+        }
         return galleryItem
+    }
+
+    func waterfallLayout(_ layout: LibraryWaterfallLayout, heightForItemAt indexPath: IndexPath, columnWidth: CGFloat) -> CGFloat {
+        guard let note = galleryNote(at: indexPath) else { return 128 }
+        return LibraryGalleryItem.preferredHeight(
+            title: noteListDisplayTitle(for: note),
+            snippet: note.snippet,
+            hasImage: note.thumbnailURL != nil,
+            columnWidth: columnWidth
+        )
+    }
+
+    func waterfallLayout(_ layout: LibraryWaterfallLayout, headerHeightForSection section: Int) -> CGFloat {
+        guard gallerySections.indices.contains(section), gallerySections[section].title != nil else {
+            return 0
+        }
+        return 26
+    }
+
+    func selectSmartCategory(_ category: LibrarySmartCategoryID) {
+        guard selectedSmartCategory != category else { return }
+        selectedSmartCategory = category
+        reloadGalleryData()
     }
 
     func collectionView(
@@ -481,10 +516,85 @@ extension LibraryWindowController {
         galleryIndexPathsByNotePath[standardizedPath]
     }
 
-    func reloadGalleryData() {
+    private func computeGalleryReloadSignature(query: String) -> Int {
+        var hasher = Hasher()
+        hasher.combine(notes.count)
+        hasher.combine(selectedSmartCategory)
+        hasher.combine(groupsNoteListByDate)
+        hasher.combine(sidebarPresentation)
+        hasher.combine(sourceOutlineIdentifier(for: selectedScope))
+        hasher.combine(query)
+        hasher.combine(noteListSortOrder)
+        hasher.combine(hasRequestedWindowPresentation)
+        if let overview = overviewState {
+            hasher.combine(overview.areas.count)
+            hasher.combine(overview.cards.count)
+        }
+        for note in notes {
+            hasher.combine(note.url.path)
+            hasher.combine(note.title)
+            hasher.combine(note.modifiedAt.timeIntervalSinceReferenceDate)
+            hasher.combine(note.thumbnailURL?.path)
+        }
+        return hasher.finalize()
+    }
+
+    func reloadGalleryData(force: Bool = false) {
         guard noteListViewMode == .gallery else { return }
-        gallerySections = LibraryGalleryProjection.sections(from: listRows)
+        guard !isShowingOverview else {
+            lastGalleryReloadSignature = nil
+            return
+        }
+        let query = searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let signature = computeGalleryReloadSignature(query: query)
+        if !force, lastGalleryReloadSignature == signature {
+            galleryEmptyLabel.isHidden = !gallerySections.isEmpty || !isShowingWaterfallCanvas
+            return
+        }
+        lastGalleryReloadSignature = signature
+
+        // Instant AI-native smart classification over current scope notes (<1ms, zero disk I/O).
+        smartClassification = LibrarySmartClassifier.classify(
+            notes: notes,
+            overview: overviewState
+        )
+        if selectedSmartCategory != .all,
+           !smartClassification.categories.contains(where: { $0.id == selectedSmartCategory }) {
+            selectedSmartCategory = .all
+        }
+
+        let filteredNotes = selectedSmartCategory == .all
+            ? notes
+            : smartClassification.filter(notes, by: selectedSmartCategory)
+
+        if selectedSmartCategory == .all && groupsNoteListByDate && sidebarPresentation != .list {
+            gallerySections = LibraryGalleryProjection.sections(from: listRows)
+        } else {
+            // Fluid continuous AI-native masonry stream (no abrupt date headers breaking column balance).
+            gallerySections = filteredNotes.isEmpty
+                ? []
+                : [LibraryGallerySection(title: nil, notes: filteredNotes)]
+        }
+
+        let headerTitle: String
+        if selectedScope == .all && sidebarPresentation == .list {
+            headerTitle = "笔记"
+        } else {
+            headerTitle = noteListTitle(for: selectedScope)
+        }
+        waterfallContainerView?.updateHeader(
+            title: headerTitle,
+            count: filteredNotes.count,
+            searchQuery: query
+        )
+        waterfallContainerView?.updateCategories(
+            smartClassification.categories,
+            selected: selectedSmartCategory
+        )
+        galleryEmptyLabel.isHidden = !filteredNotes.isEmpty || !isShowingWaterfallCanvas
+
         guard hasRequestedWindowPresentation else { return }
+        // reloadData() already triggers layout preparation once; avoid a redundant invalidateLayout() double-pass.
         galleryCollectionView.reloadData()
     }
 
@@ -600,8 +710,22 @@ extension LibraryWindowController {
         }
     }
 
+    func openWaterfallNoteInEditor(at url: URL) {
+        let path = url.standardizedFileURL.path
+        if let indexPath = galleryIndexPath(for: path) {
+            galleryCollectionView.selectionIndexPaths = [indexPath]
+            synchronizeTableSelectionFromGallery()
+        }
+        openSelectedGalleryNoteInList()
+    }
+
     func openSelectedGalleryNoteInList() {
-        setNoteListViewModeForLibrary(.list)
+        guard beginLibraryPageNavigation() else { return }
+        let wasRestoring = isRestoringLibraryPage
+        isRestoringLibraryPage = true
+        defer { isRestoringLibraryPage = wasRestoring }
+        isViewingNoteFromWaterfall = true
+        applyNoteListViewModeChrome(animated: false)
         loadSelectedRow()
         editorTextView.window?.makeFirstResponder(editorTextView)
     }

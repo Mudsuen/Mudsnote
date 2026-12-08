@@ -16,12 +16,19 @@ extension LibraryWindowController {
         updateSidebarScopeButton()
     }
 
-    func focusSearchForLibrary(searchesAllNotes: Bool = false) {
+    func focusSearchForLibrary(searchesAllNotes: Bool = false, prefersSidebarField: Bool = false) {
         if isShowingOverview {
             showLibraryNavigationPage(.list, scope: .all)
             guard !isShowingOverview else { return }
         }
-        _ = setSourceListVisibleForLibrary(true)
+        if isShowingWaterfallCanvas && !prefersSidebarField {
+            if searchesAllNotes, searchScopeControl.selectedSegment != 1 {
+                searchScopeControl.selectedSegment = 1
+            }
+            waterfallContainerView?.focusInlineSearch()
+            return
+        }
+        _ = setSourceListVisibleForLibrary(true, persists: !isShowingWaterfallCanvas)
         if searchesAllNotes, searchScopeControl.selectedSegment != 1 {
             searchScopeControl.selectedSegment = 1
             if !searchField.stringValue.isEmpty { performSearchReload() }
@@ -45,12 +52,19 @@ extension LibraryWindowController {
         let hasSearch = !searchField.stringValue.isEmpty || activeSearchSession != nil
             || hasPendingSearchReload || isSearchResultReloading || !searchScopeControl.isHidden
         guard hasSearch else {
+            if isShowingWaterfallCanvas,
+               waterfallContainerView?.inlineSearchField.currentEditor() != nil {
+                window?.makeFirstResponder(galleryCollectionView)
+                return true
+            }
             guard !searchField.isHidden else { return false }
             setSidebarSearchPresented(false)
             window?.makeFirstResponder(isShowingSidebarTree ? sourceOutlineView : tableView)
             return true
         }
         searchField.stringValue = ""
+        waterfallContainerView?.inlineSearchField.stringValue = ""
+        waterfallContainerView?.clearSearchButton.isHidden = true
         activeSearchSession = nil
         cancelPendingSearchReload()
         if reload {
@@ -66,7 +80,7 @@ extension LibraryWindowController {
         return true
     }
 
-    func scheduleSearchReloadFromTyping() {
+    func scheduleSearchReloadFromTyping(fromWaterfallInlineSearch: Bool = false) {
         searchReloadWorkItem?.cancel()
         editorSearchHighlightRefreshTask?.cancel()
         cancelActiveSearchResultReload()
@@ -81,7 +95,9 @@ extension LibraryWindowController {
         }
 
         hasPendingSearchReload = true
-        setSidebarSearchPresented(true)
+        if !fromWaterfallInlineSearch {
+            setSidebarSearchPresented(true)
+        }
         searchScopeControl.isHidden = false
         updateNoteListHeader(query: query)
         updateNoteListEmptyState(query: query)
@@ -266,6 +282,10 @@ extension LibraryWindowController {
 
     func loadFocusedNoteListResultFromSearch() -> Bool {
         guard selectNoteListRowIfNeeded() else { return false }
+        if noteListViewMode == .gallery && !isViewingNoteFromWaterfall {
+            isViewingNoteFromWaterfall = true
+            applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
+        }
         loadSelectedRow()
         editorTextView.window?.makeFirstResponder(editorTextView)
         return true

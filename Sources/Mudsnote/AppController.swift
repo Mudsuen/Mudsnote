@@ -538,7 +538,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
 
         for (title, mode, keyEquivalent) in [
             ("显示为列表", LibraryNoteViewMode.list, "1"),
-            ("显示为画廊", .gallery, "2")
+            ("显示为瀑布流", .gallery, "2")
         ] {
             let item = NSMenuItem(
                 title: title,

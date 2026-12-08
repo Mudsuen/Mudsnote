@@ -74,9 +74,8 @@ extension LibraryWindowController {
         navigationRail = rail
         let actions: [(String, String, () -> Void)] = [
             ("总览", "house", { [weak self] in self?.showOverview() }),
-            ("搜索", "magnifyingglass", { [weak self] in self?.focusSearchForLibrary(searchesAllNotes: true) }),
-            ("最近笔记", "clock", { [weak self] in
-                self?.showLibraryNavigationPage(.list, scope: .recent)
+            ("笔记", "square.grid.2x2", { [weak self] in
+                self?.showNotesStream()
             }),
             ("目录", "folder", { [weak self] in
                 self?.showLibraryNavigationPage(.tree, scope: .all)
@@ -102,10 +101,47 @@ extension LibraryWindowController {
         return rail
     }
 
+    func showNotesStream() {
+        if !isShowingOverview, sidebarPresentation == .list, selectedScope == .all,
+           searchField.stringValue.isEmpty,
+           (noteListViewMode == .list || !isViewingNoteFromWaterfall) {
+            if noteListViewMode == .gallery {
+                selectedSmartCategory = .all
+                reloadGalleryData()
+                _ = setSourceListVisibleForLibrary(false, persists: false)
+                window?.makeFirstResponder(galleryCollectionView)
+            } else {
+                resumeSelectedNoteLoadIfNeeded()
+            }
+            return
+        }
+        guard beginLibraryPageNavigation(), leaveOverview() else { return }
+        let wasRestoring = isRestoringLibraryPage
+        isRestoringLibraryPage = true
+        defer { isRestoringLibraryPage = wasRestoring }
+        _ = clearSearchFromKeyboard(reload: false)
+        setSidebarSearchPresented(false)
+        selectedSmartCategory = .all
+        isViewingNoteFromWaterfall = false
+        guard activateSourceScope(.all, presentation: .list) else { return }
+        if noteListViewMode == .gallery {
+            // Full-bleed AI-native Waterfall stream: hide redundant left list sidebar without overwriting user preference.
+            _ = setSourceListVisibleForLibrary(false, persists: false)
+            applyNoteListViewModeChrome(animated: false)
+        } else {
+            _ = setSourceListVisibleForLibrary(true, persists: false)
+            applyNoteListViewModeChrome(animated: false)
+        }
+        updateSidebarScopeButton()
+        revealSelectedNoteInBrowser()
+    }
+
     func showLibraryNavigationPage(_ presentation: LibrarySidebarPresentation, scope: LibraryScope) {
+        let expectsSidebar = !(presentation == .list && noteListViewMode == .gallery)
         if !isShowingOverview, sidebarPresentation == presentation, selectedScope == scope,
-           isSourceListVisibleForLibrary, searchField.stringValue.isEmpty,
-           !(presentation == .tags && sourceTagsSectionCollapsed) {
+           isSourceListVisibleForLibrary == expectsSidebar, searchField.stringValue.isEmpty,
+           !(presentation == .tags && sourceTagsSectionCollapsed),
+           !(noteListViewMode == .gallery && isViewingNoteFromWaterfall) {
             resumeSelectedNoteLoadIfNeeded()
             return
         }
@@ -115,18 +151,22 @@ extension LibraryWindowController {
         defer { isRestoringLibraryPage = wasRestoring }
         _ = clearSearchFromKeyboard(reload: false)
         setSidebarSearchPresented(false)
+        selectedSmartCategory = .all
+        isViewingNoteFromWaterfall = false
         if presentation == .tags {
             sourceTagsSectionCollapsed = false
             noteStore.libraryTagsSectionCollapsed = false
         }
         guard activateSourceScope(scope, presentation: presentation) else { return }
-        _ = setSourceListVisibleForLibrary(true)
+        let shouldShowSidebar = !(presentation == .list && noteListViewMode == .gallery)
+        _ = setSourceListVisibleForLibrary(shouldShowSidebar, persists: false)
         if presentation == .tags {
             if let tags = sourceOutlineItemsByIdentifier["group:tags"] {
                 sourceOutlineView.expandItem(tags)
             }
             scheduleDeferredSourceTagLoad()
         }
+        applyNoteListViewModeChrome(animated: false, preservesFirstResponder: presentation != .list)
         updateSidebarScopeButton()
         revealSelectedNoteInBrowser()
     }
@@ -205,6 +245,7 @@ extension LibraryWindowController {
         isLoadingInitialNote = false
         releaseDeferredLaunchWorkIfReady()
         isShowingOverview = false
+        lastGalleryReloadSignature = nil
         overviewView?.isHidden = true
         regularEditorView?.isHidden = false
         updateSidebarScopeButton()
@@ -254,8 +295,10 @@ extension LibraryWindowController {
                 snippet: "",
                 modifiedAt: Date()
             )
+        isViewingNoteFromWaterfall = true
         load(note: note)
         if !isShowingOverview {
+            applyNoteListViewModeChrome(animated: false)
             window?.makeFirstResponder(editorTextView)
         }
     }
@@ -272,8 +315,10 @@ extension LibraryWindowController {
                 replacingPaths: [url.standardizedFileURL.path],
                 limit: Self.sourceCountSnapshotLimit
             )
+            isViewingNoteFromWaterfall = true
             load(note: note)
             if !isShowingOverview {
+                applyNoteListViewModeChrome(animated: false)
                 window?.makeFirstResponder(editorTextView)
             }
         } catch {
@@ -283,12 +328,13 @@ extension LibraryWindowController {
 
     func pickOverviewNote(area: UUID?) {
         guard let window else { return }
-        let picker = OverviewNotePickerController(notes: sourceCountSnapshot) { [weak self] selected in
+        let linkedPaths = Set((overviewState?.cards ?? []).map { $0.url.standardizedFileURL.path })
+        let picker = OverviewNotePickerController(notes: sourceCountSnapshot, linkedPaths: linkedPaths) { [weak self] selected in
             _ = self?.changeOverview { _ = $0.add(selected.url, areaID: area) }
         }
         let sheetWindow = NSWindow(contentViewController: picker)
         sheetWindow.styleMask = [.titled, .closable]
-        sheetWindow.setContentSize(NSSize(width: 460, height: 360))
+        sheetWindow.setContentSize(NSSize(width: 480, height: 390))
         window.beginSheet(sheetWindow)
     }
 
@@ -502,6 +548,7 @@ extension LibraryWindowController {
         } else if !documentTabs.contains(where: { $0.id == activeDocumentTabID }) {
             activeDocumentTabID = documentTabs[0].id
         }
+        overviewView?.invalidateFileExistenceCache()
         activeSearchSession = nil
         updateDocumentTabBar()
         scheduleSourceCountRefresh(using: sourceCountSnapshot)

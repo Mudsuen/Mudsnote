@@ -2759,6 +2759,7 @@ struct MarkdownRichEditorTests {
 
         let decodeGate = DispatchSemaphore(value: 0)
         defer { decodeGate.signal() }
+        store.libraryNoteViewModeRawValue = LibraryNoteViewMode.list.rawValue
         let controller = LibraryWindowController(
             noteStore: store,
             thumbnailDecoder: { url in
@@ -2860,7 +2861,9 @@ struct MarkdownRichEditorTests {
         gallery.selectionIndexPaths = [firstIndex]
         controller.collectionView(gallery, didSelectItemsAt: [firstIndex])
         gallery.keyDown(with: try keyEvent(keyCode: 36, modifiers: [], characters: "\r", windowNumber: window.windowNumber))
-        #expect(controller.noteListViewMode == .list)
+        #expect(controller.isViewingNoteFromWaterfall)
+        #expect(!controller.isShowingWaterfallCanvas)
+        #expect(controller.noteListViewMode == .gallery)
         #expect(controller.selectedMarkdownFileURLForLibrary()?.standardizedFileURL == firstURL.standardizedFileURL)
     }
 
@@ -3776,14 +3779,14 @@ struct MarkdownRichEditorTests {
         #expect(listViewItem.keyEquivalent == "1")
         #expect(listViewItem.keyEquivalentModifierMask == [.command])
         #expect(controller.validateMenuItem(listViewItem))
-        #expect(listViewItem.state == .on)
-        let galleryViewItem = try #require(viewMenu.items.first { $0.title == "显示为画廊" })
+        #expect(listViewItem.state == .off)
+        let galleryViewItem = try #require(viewMenu.items.first { $0.title == "显示为瀑布流" })
         #expect(galleryViewItem.target === controller)
         #expect(galleryViewItem.action == #selector(AppController.setLibraryNoteViewModeFromMainMenu(_:)))
         #expect(galleryViewItem.keyEquivalent == "2")
         #expect(galleryViewItem.keyEquivalentModifierMask == [.command])
         #expect(controller.validateMenuItem(galleryViewItem))
-        #expect(galleryViewItem.state == .off)
+        #expect(galleryViewItem.state == .on)
         let searchItem = try #require(viewMenu.items.first { $0.title == "搜索笔记" })
         #expect(searchItem.target === controller)
         #expect(searchItem.action == #selector(AppController.focusLibrarySearchFromMainMenu))

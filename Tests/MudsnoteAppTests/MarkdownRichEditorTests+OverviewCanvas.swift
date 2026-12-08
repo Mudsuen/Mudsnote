@@ -169,4 +169,183 @@ extension MarkdownRichEditorTests {
         // Verify coalesced async save flushed cleanly to disk on loadOverview().
         #expect(try store.loadOverview().areas[0].title == "快速修改后的主分支标题")
     }
+
+    @Test func overviewQuickFindNavigatesMatchesAndExpandsCollapsedAncestors() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "mudsnote.overview-quick-find." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let store = NoteStore(defaults: defaults, legacyDefaults: nil, appSupportDirectory: root.appendingPathComponent("Support"))
+        store.notesDirectory = root.appendingPathComponent("Notes")
+
+        var model = NoteOverview(); model.seeded = true; model.areas = []
+        let work = NoteOverview.Area(title: "工作体系")
+        var hiddenChild = NoteOverview.Area(title: "性能优化清单", parentID: work.id)
+        hiddenChild.details = "关键指标 60fps"
+        let health = NoteOverview.Area(title: "健康与性能")
+        model.areas = [work, hiddenChild, health]
+        try store.saveOverview(model)
+
+        let controller = LibraryWindowController(noteStore: store, onOpenInSeparateWindow: { _ in }, onSave: { _ in }, onClose: {})
+        defer { controller.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        controller.showWindowAndFocus(startsInOverview: true)
+        let overview = try #require(controller.overviewView)
+        overview.setPresentation(.mindMap)
+        overview.toggleBranch(.area(work.id))
+        #expect(overview.collapsed.contains(.area(work.id)))
+        #expect(overview.plan?.frames[.area(hiddenChild.id)] == nil)
+
+        overview.presentQuickFind()
+        #expect(!overview.quickFindBar.isHidden)
+        overview.quickFindBar.field.stringValue = "性能"
+        overview.quickFindBar.onQueryChanged?("性能")
+
+        // First match is hidden inside collapsed `work`: Quick Find must auto-expand `work` and reveal it!
+        #expect(!overview.collapsed.contains(.area(work.id)))
+        #expect(overview.activeNode == .area(hiddenChild.id))
+        #expect(overview.mindMapView.canvas.highlightedNodes == Set([.area(hiddenChild.id), .area(health.id)]))
+        #expect(overview.quickFindBar.countLabel.stringValue == "1/2")
+
+        // Step forward to second match and wrap around.
+        overview.quickFindBar.onStep?(1)
+        #expect(overview.activeNode == .area(health.id))
+        #expect(overview.quickFindBar.countLabel.stringValue == "2/2")
+        overview.quickFindBar.onStep?(1)
+        #expect(overview.activeNode == .area(hiddenChild.id))
+
+        // Dismiss clears highlights and hides bar.
+        overview.dismissQuickFind()
+        #expect(overview.quickFindBar.isHidden)
+        #expect(overview.mindMapView.canvas.highlightedNodes.isEmpty)
+        #expect(overview.outlineView.highlightedNodes.isEmpty)
+    }
+
+    @Test func overviewBalancedMindMapSpatialNavigationAndColdLaunchSidebar() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "mudsnote.overview-spatial-cold." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let store = NoteStore(defaults: defaults, legacyDefaults: nil, appSupportDirectory: root.appendingPathComponent("Support"))
+        store.notesDirectory = root.appendingPathComponent("Notes")
+        // Simulate persisted user sidebar visible preference before cold launch into Overview.
+        store.librarySourceListVisible = true
+
+        var model = NoteOverview(); model.seeded = true; model.areas = []
+        let rightBranch = NoteOverview.Area(title: "右侧分支")
+        let rightChild = NoteOverview.Area(title: "右侧子节点", parentID: rightBranch.id)
+        let leftBranch = NoteOverview.Area(title: "左侧分支")
+        let leftChild = NoteOverview.Area(title: "左侧子节点", parentID: leftBranch.id)
+        model.areas = [rightBranch, rightChild, leftBranch, leftChild]
+        try store.saveOverview(model)
+
+        let controller = LibraryWindowController(noteStore: store, onOpenInSeparateWindow: { _ in }, onSave: { _ in }, onClose: {})
+        defer { controller.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        controller.showWindowAndFocus(startsInOverview: true)
+        let window = try #require(controller.window)
+        window.contentView?.layoutSubtreeIfNeeded()
+
+        // Cold launch into Overview MUST keep sidebar collapsed without overwriting user preference.
+        #expect(controller.isShowingOverview)
+        #expect(!controller.isSourceListVisibleForLibrary)
+        #expect(store.librarySourceListVisible)
+
+        let overview = try #require(controller.overviewView)
+        overview.setPresentation(.mindMap)
+        overview.setStructure(.balanced)
+        let plan = try #require(overview.plan)
+        let rootFrame = try #require(plan.frames[.root])
+        let leftFrame = try #require(plan.frames[.area(leftBranch.id)])
+        let rightFrame = try #require(plan.frames[.area(rightBranch.id)])
+        #expect(leftFrame.midX < rootFrame.midX)
+        #expect(rightFrame.midX > rootFrame.midX)
+
+        // From root: Right arrow enters right-side branch; Left arrow returns to root; Left arrow enters left-side branch!
+        let rightArrow = try keyEvent(keyCode: 124, modifiers: [], characters: "\u{F703}")
+        let leftArrow = try keyEvent(keyCode: 123, modifiers: [], characters: "\u{F702}")
+        _ = overview.select(.root)
+        #expect(overview.handleKey(rightArrow)) // Right
+        #expect(overview.activeNode == .area(rightBranch.id))
+        #expect(overview.handleKey(rightArrow)) // Right -> right child
+        #expect(overview.activeNode == .area(rightChild.id))
+        #expect(overview.handleKey(leftArrow)) // Left -> back to right branch
+        #expect(overview.activeNode == .area(rightBranch.id))
+        #expect(overview.handleKey(leftArrow)) // Left -> back to root
+        #expect(overview.activeNode == .root)
+        #expect(overview.handleKey(leftArrow)) // Left -> enter left branch
+        #expect(overview.activeNode == .area(leftBranch.id))
+        #expect(overview.handleKey(leftArrow)) // Left -> outward to left child
+        #expect(overview.activeNode == .area(leftChild.id))
+        #expect(overview.handleKey(rightArrow)) // Right -> inward back to left branch
+        #expect(overview.activeNode == .area(leftBranch.id))
+    }
+
+    @Test func aiNativeWaterfallSmartClassificationFilteringAndNonDestructiveOpen() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "mudsnote.waterfall-ai-native." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let store = NoteStore(defaults: defaults, legacyDefaults: nil, appSupportDirectory: root.appendingPathComponent("Support"))
+        store.notesDirectory = root.appendingPathComponent("Notes")
+
+        let workURL = try store.saveNewNote(title: "产品架构评审方案", body: "核心模块性能优化与排期规划", tags: ["work"])
+        let studyURL = try store.saveNewNote(title: "分布式系统论文阅读笔记", body: "算法原理摘录与研究总结", tags: ["reading"])
+        _ = try store.saveNewNote(title: "本周跑步与睡眠健康记录", body: "饮食习惯和健身训练计划")
+        _ = try store.saveNewNote(title: "午后随想", body: "一段随手记录的文字")
+
+        var overviewModel = NoteOverview(); overviewModel.seeded = true
+        let customWorkArea = NoteOverview.Area(title: "工作与产品")
+        overviewModel.areas = [customWorkArea]
+        try store.saveOverview(overviewModel)
+
+        // 1. Smart classifier merges overlapping built-in `.work` rule into user Overview area "工作与产品" (no duplicates!).
+        let syntheticNotes = (0..<1_200).map { i in
+            NoteSearchResult(
+                url: store.notesDirectory.appendingPathComponent("bench-\(i).md"),
+                title: i % 3 == 0 ? "项目架构迭代 \(i)" : (i % 3 == 1 ? "论文阅读笔记 \(i)" : "随手记录 \(i)"),
+                snippet: i % 2 == 0 ? "系统性能与方案设计" : "日常摘要内容",
+                modifiedAt: Date()
+            )
+        }
+        let classifyElapsed = ContinuousClock().measure {
+            let result = LibrarySmartClassifier.classify(notes: syntheticNotes, overview: overviewModel)
+            let workTitles = result.categories.filter { $0.title.contains("工作") }.map(\.title)
+            #expect(workTitles == ["工作与产品"])
+            #expect(result.categories.first?.id == .all)
+            #expect(result.categories.first?.count == 1_200)
+        }
+        print("smart-classifier 1200 notes elapsed=\(classifyElapsed)")
+        #expect(classifyElapsed < .milliseconds(50))
+
+        // 2. Live LibraryWindowController defaults to Waterfall, removes rail "搜索", hides Tags in Directory,
+        //    filters by smart category chip, and preserves .gallery preference when opening a note.
+        let controller = LibraryWindowController(noteStore: store, onOpenInSeparateWindow: { _ in }, onSave: { _ in }, onClose: {})
+        defer { controller.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        controller.showWindowAndFocus()
+        controller.loadSourceTagsForLibrary()
+
+        #expect(controller.noteListViewMode == .gallery)
+        #expect(controller.isShowingWaterfallCanvas)
+        #expect(controller.navigationRail?.buttons.map(\.0) == ["总览", "笔记", "目录", "标签"])
+        #expect(!controller.sourceOutlineRootItems.map(\.identifier).contains("group:tags"))
+
+        // Switch to full-bleed "笔记" Waterfall stream and filter by "学习与阅读".
+        controller.showNotesStream()
+        #expect(!controller.isSourceListVisibleForLibrary)
+        #expect(controller.isShowingWaterfallCanvas)
+        #expect(controller.smartClassification.categories.contains { $0.id == .learning })
+        controller.selectSmartCategory(.learning)
+        let displayedURLs = controller.gallerySections.flatMap(\.notes).map { $0.url.standardizedFileURL }
+        #expect(displayedURLs == [studyURL.standardizedFileURL])
+
+        // Reset to all and open a card: enters Editor without mutating persisted .gallery preference; Back restores Waterfall.
+        controller.selectSmartCategory(.all)
+        controller.openWaterfallNoteInEditor(at: workURL)
+        #expect(controller.isViewingNoteFromWaterfall)
+        #expect(!controller.isShowingWaterfallCanvas)
+        #expect(controller.noteListViewMode == .gallery)
+        #expect(store.libraryNoteViewModeRawValue == LibraryNoteViewMode.gallery.rawValue)
+        #expect(controller.selectedMarkdownFileURLForLibrary()?.standardizedFileURL == workURL.standardizedFileURL)
+
+        controller.navigateLibraryBack()
+        #expect(!controller.isViewingNoteFromWaterfall)
+        #expect(controller.isShowingWaterfallCanvas)
+        #expect(!controller.isSourceListVisibleForLibrary)
+    }
 }

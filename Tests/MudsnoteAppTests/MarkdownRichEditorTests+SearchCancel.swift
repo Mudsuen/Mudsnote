@@ -22,6 +22,18 @@ extension MarkdownRichEditorTests {
         )
         defer { controller.close() }
         controller.showWindowAndFocus()
+        // 1. Default Waterfall mode: Cmd+F focuses inline Waterfall search directly without forcing sidebar pop-open.
+        for presentation in [LibrarySidebarPresentation.list, .tree, .tags] {
+            controller.showLibraryNavigationPage(presentation, scope: .all)
+            controller.focusSearchForLibrary()
+            let inlineField = try #require(controller.waterfallContainerView?.inlineSearchField)
+            #expect(!inlineField.isHiddenOrHasHiddenAncestor)
+            #expect(inlineField.currentEditor() === controller.window?.firstResponder)
+            #expect(controller.sidebarPresentation == presentation)
+            #expect(controller.clearSearchFromKeyboard())
+        }
+        // 2. List mode: Cmd+F reveals sidebar search field from every navigation page & Overview.
+        controller.setNoteListViewModeForLibrary(.list)
         for presentation in [LibrarySidebarPresentation.list, .tree, .tags] {
             controller.showLibraryNavigationPage(presentation, scope: .all)
             _ = controller.setSourceListVisibleForLibrary(false)
@@ -74,12 +86,12 @@ extension MarkdownRichEditorTests {
         defer { controller.close() }
         controller.showWindowAndFocus()
         controller.showLibraryNavigationPage(.tree, scope: .folder(folder))
-        let button = try #require(controller.navigationRail?.buttons.first { $0.0 == "搜索" }?.1)
-        button.performClick(nil)
+        // "搜索" was removed from the left navigation rail; search lives inline in Waterfall and in the sidebar header.
+        #expect(controller.navigationRail?.buttons.contains { $0.0 == "搜索" } == false)
+        controller.focusSearchForLibrary(searchesAllNotes: true, prefersSidebarField: true)
         #expect(controller.searchScopeControl.selectedSegment == 1)
         #expect(controller.searchField.currentEditor() === controller.window?.firstResponder)
         #expect(controller.searchField.frame.width > 100)
-        #expect(button.selected)
         controller.searchForLibrary(query: "knock短密码", allNotes: true)
         #expect(controller.noteListSearchResultsForLibrary().map(\.url) == [target])
         let text = "Knock 与短密码"

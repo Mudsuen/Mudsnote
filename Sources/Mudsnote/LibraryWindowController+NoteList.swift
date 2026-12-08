@@ -212,7 +212,7 @@ extension LibraryWindowController {
     func updateNoteListEmptyState(query: String) {
         let isEmpty = listRows.isEmpty
         noteListEmptyLabel.isHidden = !isEmpty
-        galleryEmptyLabel.isHidden = !isEmpty || noteListViewMode != .gallery
+        galleryEmptyLabel.isHidden = !isEmpty || !isShowingWaterfallCanvas
         guard isEmpty else { return }
 
         let message: String

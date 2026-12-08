@@ -459,6 +459,10 @@ extension LibraryWindowController {
             selectedTreeNoteURL = note.url
             do {
                 try saveCurrentNoteIfNeeded(allowBackgroundHandoff: true)
+                if noteListViewMode == .gallery {
+                    isViewingNoteFromWaterfall = true
+                    applyNoteListViewModeChrome(animated: false)
+                }
                 load(note: note)
             } catch {
                 presentErrorAlert(message: "无法保存当前笔记", details: error.localizedDescription)
@@ -466,18 +470,28 @@ extension LibraryWindowController {
             return
         }
         guard let scope = item.scope else { return }
+        selectedSmartCategory = .all
+        let returnedFromEditor = noteListViewMode == .gallery && isViewingNoteFromWaterfall
+        if returnedFromEditor {
+            isViewingNoteFromWaterfall = false
+        }
         if case .tag = scope {
             guard beginLibraryPageNavigation() else { return }
             let wasRestoring = isRestoringLibraryPage
             isRestoringLibraryPage = true
             defer { isRestoringLibraryPage = wasRestoring }
             if !activateSourceScope(scope) { refreshSourceSelection() }
+            if returnedFromEditor {
+                applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
+            }
             return
         }
         selectedTreeNoteURL = nil
         if scope == .recent || scope == .favorites {
             if !activateSourceScope(scope) {
                 refreshSourceSelection()
+            } else if returnedFromEditor {
+                applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
             }
             return
         }
@@ -487,9 +501,14 @@ extension LibraryWindowController {
                 rebuildSourceRows(includeTags: sourceTagsLoaded)
             }
             reloadNotesForNavigation(selecting: selectedURL, loadFirstIfNeeded: false)
+            if returnedFromEditor {
+                applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
+            }
             refreshVisibleSourceOutlinePresentation()
         } else if !activateSourceScope(scope) {
             refreshSourceSelection()
+        } else if returnedFromEditor {
+            applyNoteListViewModeChrome(animated: false, preservesFirstResponder: true)
         }
     }
 
@@ -497,6 +516,7 @@ extension LibraryWindowController {
     func activateSourceScope(_ scope: LibraryScope, presentation requestedPresentation: LibrarySidebarPresentation? = nil) -> Bool {
         do {
             try saveCurrentNoteIfNeeded(allowBackgroundHandoff: true)
+            let previousScope = selectedScope
             selectedScope = scope
             let showsTagNotes: Bool = { if case .tag = scope { return true }; return false }()
             let destination = requestedPresentation
@@ -509,11 +529,16 @@ extension LibraryWindowController {
             // Directory and tag pickers browse the cached tree. Do not rebuild
             // the hidden note table or open an unrelated note on every click.
             let currentDocumentIsTrashed = selectedURL.map(isTrashURL) ?? false
-            if requestedPresentation != nil, isShowingSidebarTree, noteListViewMode != .gallery, !currentDocumentIsTrashed {
-                refreshVisibleSourceOutlinePresentation()
-                resumeSelectedNoteLoadIfNeeded()
-                updateToolbarActionState()
-                return true
+            if requestedPresentation != nil, isShowingSidebarTree, !currentDocumentIsTrashed {
+                if noteListViewMode != .gallery || (previousScope == scope && !notes.isEmpty) {
+                    if noteListViewMode == .gallery {
+                        reloadGalleryData()
+                    }
+                    refreshVisibleSourceOutlinePresentation()
+                    resumeSelectedNoteLoadIfNeeded()
+                    updateToolbarActionState()
+                    return true
+                }
             }
             reloadNotesForNavigation(selecting: requestedPresentation != nil ? selectedURL : nil,
                 loadFirstIfNeeded: true, preservingCurrentDocument: requestedPresentation != nil)

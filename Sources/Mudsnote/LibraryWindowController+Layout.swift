@@ -30,7 +30,9 @@ extension LibraryWindowController {
         defer { isApplyingStoredSplitLayout = false }
 
         let sourceList = splitView.arrangedSubviews[0]
-        sourceSplitViewItem?.isCollapsed = !noteStore.librarySourceListVisible
+        let shouldShowSidebar = !isShowingOverview && !isShowingFullBleedWaterfall && noteStore.librarySourceListVisible
+        sourceSplitViewItem?.isCollapsed = !shouldShowSidebar
+        applySourceVisibilityChrome(shouldShowSidebar)
         splitView.adjustSubviews()
 
         if !sourceList.isHidden {
@@ -147,8 +149,15 @@ extension LibraryWindowController {
     }
 
     func setNoteListViewModeForLibrary(_ mode: LibraryNoteViewMode) {
-        guard noteListViewMode != mode else {
+        if noteListViewMode == mode {
             if mode == .gallery {
+                if isViewingNoteFromWaterfall {
+                    isViewingNoteFromWaterfall = false
+                    applyNoteListViewModeChrome(animated: window?.isVisible == true)
+                }
+                if sidebarPresentation == .list {
+                    _ = setSourceListVisibleForLibrary(false, persists: false)
+                }
                 window?.makeFirstResponder(galleryCollectionView)
             }
             return
@@ -163,39 +172,53 @@ extension LibraryWindowController {
 
         noteListViewMode = mode
         noteStore.libraryNoteViewModeRawValue = mode.rawValue
+        isViewingNoteFromWaterfall = false
+        waterfallContainerView?.viewModeSwitcher.selection = mode
+        if mode == .gallery && sidebarPresentation == .list {
+            _ = setSourceListVisibleForLibrary(false, persists: false)
+        } else if mode == .list && !isShowingOverview {
+            _ = setSourceListVisibleForLibrary(true, persists: false)
+        }
         applyNoteListViewModeChrome(animated: window?.isVisible == true)
     }
 
-    func applyNoteListViewModeChrome(animated: Bool) {
+    func applyNoteListViewModeChrome(animated: Bool, preservesFirstResponder: Bool = false) {
         guard let editorStackView, let galleryScrollView else { return }
-        let showsGallery = noteListViewMode == .gallery
+        let showsWaterfall = noteListViewMode == .gallery && !isViewingNoteFromWaterfall
+        waterfallContainerView?.viewModeSwitcher.selection = noteListViewMode
+        sidebarWaterfallToggleButton?.isHidden = showsWaterfall
 
-        if showsGallery {
+        if showsWaterfall {
             reloadGalleryData()
             synchronizeGallerySelectionFromTable()
+            waterfallContainerView?.isHidden = false
+            waterfallContainerView?.alphaValue = 1
             galleryScrollView.isHidden = false
             galleryScrollView.alphaValue = 1
             editorStackView.isHidden = true
         } else {
             editorStackView.isHidden = false
             editorStackView.alphaValue = 1
+            waterfallContainerView?.isHidden = true
             galleryScrollView.isHidden = true
         }
         updateNoteListEmptyState(query: searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
+        updateDocumentTabBar()
 
-        completeNoteListViewModeTransition(showingGallery: showsGallery)
+        completeNoteListViewModeTransition(showingGallery: showsWaterfall, preservesFirstResponder: preservesFirstResponder)
     }
 
-    func completeNoteListViewModeTransition(showingGallery: Bool) {
-        if !showingGallery {
+    func completeNoteListViewModeTransition(showingGallery: Bool, preservesFirstResponder: Bool = false) {
+        if !showingGallery && !isShowingOverview {
             applyStoredLibrarySplitLayoutForLibrary()
         }
+        guard !preservesFirstResponder else { return }
         if showingGallery {
             window?.makeFirstResponder(galleryCollectionView)
         } else if selectedURL == nil {
             window?.makeFirstResponder(tableView)
         } else {
-            window?.makeFirstResponder(editorTextView)
+            editorTextView.window?.makeFirstResponder(editorTextView)
         }
     }
 

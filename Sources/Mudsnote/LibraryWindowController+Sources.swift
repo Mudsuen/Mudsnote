@@ -13,7 +13,7 @@ extension LibraryWindowController {
     func applySourceOutlineRootPresentation() {
         let roots = sidebarPresentation == .tags
             ? sourceDirectoryRootItems.filter { $0.identifier == "group:tags" }
-            : sourceDirectoryRootItems
+            : sourceDirectoryRootItems.filter { $0.identifier != "group:tags" }
         guard sourceOutlineRootItems.map(\.identifier) != roots.map(\.identifier) else { return }
         sourceOutlineRootItems = roots
         let wasSynchronizing = isSynchronizingSourceOutlineSelection
@@ -88,7 +88,9 @@ extension LibraryWindowController {
         roots.append(tagsGroup)
 
         sourceDirectoryRootItems = roots
-        sourceOutlineRootItems = sidebarPresentation == .tags ? [tagsGroup] : roots
+        sourceOutlineRootItems = sidebarPresentation == .tags
+            ? [tagsGroup]
+            : roots.filter { $0.identifier != "group:tags" }
         sourceOutlineView.reloadData()
         restoreSourceOutlineExpansion()
         if refreshCounts, hasLoadedSourceCounts {

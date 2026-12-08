@@ -14,7 +14,8 @@ final class LibraryWindowController: NSWindowController,
     NSTableViewDataSource,
     NSTableViewDelegate,
     NSCollectionViewDataSource,
-    NSCollectionViewDelegateFlowLayout,
+    NSCollectionViewDelegate,
+    LibraryWaterfallLayoutDelegate,
     NSOutlineViewDataSource,
     NSOutlineViewDelegate,
     NSSearchFieldDelegate,
@@ -26,6 +27,7 @@ final class LibraryWindowController: NSWindowController,
     var documentIdentity = UUID()
     let noteStore: NoteStore
     let sidebarLibraryTitle = NSTextField(labelWithString: "目录")
+    weak var sidebarWaterfallToggleButton: NSButton?
     weak var sidebarSearchButton: NSButton?
     weak var sidebarSearchStatusView: NSStackView?
     var navigationRail: LibraryNavigationRail?
@@ -144,7 +146,27 @@ final class LibraryWindowController: NSWindowController,
 
     var groupsNoteListByDate = true
 
-    var noteListViewMode: LibraryNoteViewMode = .list
+    var noteListViewMode: LibraryNoteViewMode = .gallery
+
+    var isViewingNoteFromWaterfall = false
+
+    var waterfallContainerView: LibraryWaterfallContainerView?
+
+    var waterfallLayout: LibraryWaterfallLayout?
+
+    var smartClassification: LibrarySmartClassification = .empty
+
+    var selectedSmartCategory: LibrarySmartCategoryID = .all
+
+    var lastGalleryReloadSignature: Int?
+
+    var isShowingWaterfallCanvas: Bool {
+        !isShowingOverview && noteListViewMode == .gallery && !isViewingNoteFromWaterfall
+    }
+
+    var isShowingFullBleedWaterfall: Bool {
+        isShowingWaterfallCanvas && sidebarPresentation == .list
+    }
 
     var sourceCountSnapshot: [NoteSearchResult] = [] {
         didSet { noteRelationsCache.removeAll(); refreshOverview() }
@@ -512,7 +534,7 @@ final class LibraryWindowController: NSWindowController,
         self.onClose = onClose
         self.noteListSortOrder = LibraryNoteSortOrder(rawValue: noteStore.libraryNoteSortOrderRawValue) ?? .dateEdited
         self.groupsNoteListByDate = noteStore.libraryGroupsNotesByDate
-        self.noteListViewMode = LibraryNoteViewMode(rawValue: noteStore.libraryNoteViewModeRawValue) ?? .list
+        self.noteListViewMode = LibraryNoteViewMode(rawValue: noteStore.libraryNoteViewModeRawValue) ?? .gallery
         self.sidebarPresentation = LibrarySidebarPresentation(
             rawValue: noteStore.librarySidebarPresentationRawValue
         ) ?? .tree

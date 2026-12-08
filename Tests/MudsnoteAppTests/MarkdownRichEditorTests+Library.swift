@@ -616,6 +616,7 @@ extension MarkdownRichEditorTests {
             appSupportDirectory: root.appendingPathComponent("AppSupport", isDirectory: true)
         )
         store.notesDirectory = root.appendingPathComponent("Notes", isDirectory: true)
+        store.libraryNoteViewModeRawValue = LibraryNoteViewMode.list.rawValue
         let noteURL = try store.saveNewNote(title: "Library Seed", body: "Body line", tags: ["library"])
         let noteModifiedAt = try #require((try? FileManager.default.attributesOfItem(atPath: noteURL.path)[.modificationDate]) as? Date)
         let noteDateFormatter = DateFormatter()
@@ -1518,12 +1519,22 @@ extension MarkdownRichEditorTests {
             $0.identifier?.rawValue == "LibraryGalleryScroll"
         })
 
-        #expect(controller.noteListViewMode == .list)
+        #expect(controller.noteListViewMode == .gallery)
         #expect(splitController.splitViewItems.count == 2)
+        #expect(!splitController.splitViewItems[1].isCollapsed)
+        #expect(editorStack.isHidden)
+        #expect(!galleryScroll.isHidden)
+        let initialSelectedURL = try #require(controller.selectedMarkdownFileURLForLibrary()?.standardizedFileURL)
+
+        controller.setNoteListViewModeForLibrary(.list)
+        splitController.view.layoutSubtreeIfNeeded()
+
+        #expect(controller.noteListViewMode == .list)
+        #expect(store.libraryNoteViewModeRawValue == LibraryNoteViewMode.list.rawValue)
         #expect(!splitController.splitViewItems[1].isCollapsed)
         #expect(!editorStack.isHidden)
         #expect(galleryScroll.isHidden)
-        let initialSelectedURL = try #require(controller.selectedMarkdownFileURLForLibrary()?.standardizedFileURL)
+        #expect(controller.selectedMarkdownFileURLForLibrary()?.standardizedFileURL == initialSelectedURL)
 
         controller.setNoteListViewModeForLibrary(.gallery)
         splitController.view.layoutSubtreeIfNeeded()
@@ -1539,17 +1550,6 @@ extension MarkdownRichEditorTests {
         #expect(!galleryToolbarIDs.contains("mudsnote.library.toolbar.note-separator"))
         #expect(!galleryToolbarIDs.contains("mudsnote.library.toolbar.editor-tools"))
 
-        controller.setNoteListViewModeForLibrary(.list)
-        splitController.view.layoutSubtreeIfNeeded()
-
-        #expect(controller.noteListViewMode == .list)
-        #expect(store.libraryNoteViewModeRawValue == LibraryNoteViewMode.list.rawValue)
-        #expect(!splitController.splitViewItems[1].isCollapsed)
-        #expect(!editorStack.isHidden)
-        #expect(galleryScroll.isHidden)
-        #expect(controller.selectedMarkdownFileURLForLibrary()?.standardizedFileURL == initialSelectedURL)
-
-        controller.setNoteListViewModeForLibrary(.gallery)
         let reopenedController = LibraryWindowController(
             noteStore: store,
             onOpenInSeparateWindow: { _ in },
@@ -1564,8 +1564,10 @@ extension MarkdownRichEditorTests {
         #expect(!reopenedToolbarIDs.contains("mudsnote.library.toolbar.note-separator"))
         #expect(!reopenedToolbarIDs.contains("mudsnote.library.toolbar.editor-tools"))
         reopenedController.createNewNoteForLibrary()
-        #expect(reopenedController.noteListViewMode == .list)
-        #expect(store.libraryNoteViewModeRawValue == LibraryNoteViewMode.list.rawValue)
+        #expect(reopenedController.isViewingNoteFromWaterfall)
+        #expect(!reopenedController.isShowingWaterfallCanvas)
+        #expect(reopenedController.noteListViewMode == .gallery)
+        #expect(store.libraryNoteViewModeRawValue == LibraryNoteViewMode.gallery.rawValue)
     }
 
     @MainActor
@@ -4581,10 +4583,17 @@ extension MarkdownRichEditorTests {
         #expect(controller.sourceOutlineLevelForLibrary(titled: "Notes") == 1)
         #expect(controller.sourceOutlineLevelForLibrary(titled: "library") == 1)
         #expect(controller.isSourceGroupExpandedForLibrary(titled: "FILES") == true)
-        #expect(controller.isSourceGroupExpandedForLibrary(titled: "标签") == true)
+        // Directory (.tree) sidebar intentionally omits the Tags group; Tags live in dedicated .tags view.
+        #expect(!controller.sourceOutlineRootItems.map(\.identifier).contains("group:tags"))
+        #expect(!controller.visibleSourceTitlesForLibrary().contains("library"))
         #expect(window.contentView?.allSubviews.compactMap { $0 as? NSTextField }.contains {
             $0.identifier?.rawValue == "LibrarySourceTagStatus"
         } == false)
+
+        controller.showLibraryNavigationPage(.tags, scope: .all)
+        #expect(controller.sourceOutlineRootItems.map(\.identifier) == ["group:tags"])
+        #expect(controller.isSourceGroupExpandedForLibrary(titled: "标签") == true)
+        #expect(controller.visibleSourceTitlesForLibrary().contains("library"))
 
         controller.toggleSourceTagsSectionForLibrary()
         #expect(controller.sourceTitlesForLibrary().contains("library"))
@@ -5668,7 +5677,8 @@ extension MarkdownRichEditorTests {
 
         controller.showWindowAndFocus()
         #expect(controller.searchField.currentEditor() == nil)
-        #expect(controller.window?.firstResponder === controller.tableView)
+        #expect(controller.waterfallContainerView?.inlineSearchField.currentEditor() == nil)
+        #expect(controller.window?.firstResponder === controller.galleryCollectionView)
     }
 
     @MainActor

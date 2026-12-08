@@ -32,6 +32,171 @@ enum LibraryGalleryProjection {
     }
 }
 
+// MARK: - High-Performance Multi-Column Masonry Waterfall Layout (O(N) prepare, O(visible) query)
+
+@MainActor
+protocol LibraryWaterfallLayoutDelegate: AnyObject {
+    func waterfallLayout(_ layout: LibraryWaterfallLayout, heightForItemAt indexPath: IndexPath, columnWidth: CGFloat) -> CGFloat
+    func waterfallLayout(_ layout: LibraryWaterfallLayout, headerHeightForSection section: Int) -> CGFloat
+}
+
+@MainActor
+final class LibraryWaterfallLayout: NSCollectionViewLayout {
+    weak var delegate: LibraryWaterfallLayoutDelegate?
+
+    var horizontalInset: CGFloat = 22
+    var verticalInset: CGFloat = 14
+    var columnSpacing: CGFloat = 14
+    var itemSpacing: CGFloat = 14
+    var sectionSpacing: CGFloat = 16
+
+    private var itemAttributes: [[NSCollectionViewLayoutAttributes]] = []
+    private var headerAttributes: [Int: NSCollectionViewLayoutAttributes] = [:]
+    private var stripBuckets: [[NSCollectionViewLayoutAttributes]] = []
+    private let stripHeight: CGFloat = 256
+    private var contentSize: CGSize = .zero
+    private var lastPreparedWidth: CGFloat = 0
+
+    static func columnCount(for availableWidth: CGFloat) -> Int {
+        switch availableWidth {
+        case ..<500: return 2
+        case 500..<760: return 3
+        case 760..<1060: return 4
+        default: return 5
+        }
+    }
+
+    override func prepare() {
+        super.prepare()
+        guard let collectionView else { return }
+        let viewportWidth = collectionView.enclosingScrollView?.contentView.bounds.width ?? 0
+        let width = max(240, viewportWidth > 1 ? viewportWidth : collectionView.bounds.width)
+        lastPreparedWidth = width
+
+        itemAttributes.removeAll(keepingCapacity: true)
+        headerAttributes.removeAll(keepingCapacity: true)
+        stripBuckets.removeAll(keepingCapacity: true)
+
+        let sectionCount = collectionView.numberOfSections
+        guard sectionCount > 0 else {
+            contentSize = CGSize(width: width, height: 0)
+            return
+        }
+
+        let innerWidth = max(180, width - horizontalInset * 2)
+        let columns = Self.columnCount(for: innerWidth)
+        let colWidth = floor((innerWidth - CGFloat(columns - 1) * columnSpacing) / CGFloat(columns))
+
+        var allAttrs: [NSCollectionViewLayoutAttributes] = []
+        var cursorY = verticalInset
+
+        for section in 0..<sectionCount {
+            let headerH = delegate?.waterfallLayout(self, headerHeightForSection: section) ?? 0
+            if headerH > 0 {
+                let headerIndexPath = IndexPath(item: 0, section: section)
+                let attr = NSCollectionViewLayoutAttributes(
+                    forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader,
+                    with: headerIndexPath
+                )
+                attr.frame = CGRect(x: horizontalInset, y: cursorY, width: innerWidth, height: headerH)
+                headerAttributes[section] = attr
+                allAttrs.append(attr)
+                cursorY += headerH + 6
+            }
+
+            let itemCount = collectionView.numberOfItems(inSection: section)
+            var sectionAttrs: [NSCollectionViewLayoutAttributes] = []
+            sectionAttrs.reserveCapacity(itemCount)
+
+            var columnHeights = Array(repeating: cursorY, count: columns)
+            for item in 0..<itemCount {
+                // Place card into the shortest column for rhythmic balanced waterfall density.
+                var targetCol = 0
+                var minH = columnHeights[0]
+                for c in 1..<columns where columnHeights[c] < minH {
+                    minH = columnHeights[c]
+                    targetCol = c
+                }
+
+                let indexPath = IndexPath(item: item, section: section)
+                let cardH = ceil(delegate?.waterfallLayout(self, heightForItemAt: indexPath, columnWidth: colWidth) ?? 140)
+                let x = horizontalInset + CGFloat(targetCol) * (colWidth + columnSpacing)
+                let y = columnHeights[targetCol]
+
+                let attr = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
+                attr.frame = CGRect(x: x, y: y, width: colWidth, height: cardH)
+                sectionAttrs.append(attr)
+                allAttrs.append(attr)
+                columnHeights[targetCol] = y + cardH + itemSpacing
+            }
+
+            itemAttributes.append(sectionAttrs)
+            let sectionBottom = columnHeights.max() ?? cursorY
+            cursorY = sectionBottom + (section < sectionCount - 1 ? sectionSpacing : 0)
+        }
+
+        let totalHeight = max(cursorY + verticalInset, 0)
+        contentSize = CGSize(width: width, height: totalHeight)
+
+        // Index attributes into 256pt horizontal strips for O(visible) scroll queries.
+        let bucketCount = max(1, Int(ceil(totalHeight / stripHeight)))
+        stripBuckets = Array(repeating: [], count: bucketCount)
+        for attr in allAttrs {
+            let minB = max(0, min(bucketCount - 1, Int(floor(attr.frame.minY / stripHeight))))
+            let maxB = max(0, min(bucketCount - 1, Int(floor(attr.frame.maxY / stripHeight))))
+            for b in minB...maxB {
+                stripBuckets[b].append(attr)
+            }
+        }
+    }
+
+    override var collectionViewContentSize: NSSize {
+        contentSize
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: NSRect) -> Bool {
+        abs(newBounds.width - lastPreparedWidth) > 1
+    }
+
+    override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
+        guard !stripBuckets.isEmpty, !rect.isEmpty else { return [] }
+        let minB = max(0, min(stripBuckets.count - 1, Int(floor(rect.minY / stripHeight))))
+        let maxB = max(0, min(stripBuckets.count - 1, Int(floor(rect.maxY / stripHeight))))
+        if minB == maxB {
+            return stripBuckets[minB].filter { $0.frame.intersects(rect) }
+        }
+        var seen = Set<ObjectIdentifier>()
+        var result: [NSCollectionViewLayoutAttributes] = []
+        result.reserveCapacity(32)
+        for b in minB...maxB {
+            for attr in stripBuckets[b] where attr.frame.intersects(rect) {
+                if seen.insert(ObjectIdentifier(attr)).inserted {
+                    result.append(attr)
+                }
+            }
+        }
+        return result
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> NSCollectionViewLayoutAttributes? {
+        guard itemAttributes.indices.contains(indexPath.section),
+              itemAttributes[indexPath.section].indices.contains(indexPath.item) else {
+            return nil
+        }
+        return itemAttributes[indexPath.section][indexPath.item]
+    }
+
+    override func layoutAttributesForSupplementaryView(
+        ofKind elementKind: NSCollectionView.SupplementaryElementKind,
+        at indexPath: IndexPath
+    ) -> NSCollectionViewLayoutAttributes? {
+        guard elementKind == NSCollectionView.elementKindSectionHeader else { return nil }
+        return headerAttributes[indexPath.section]
+    }
+}
+
+// MARK: - Collection View
+
 @MainActor
 final class LibraryGalleryCollectionView: NSCollectionView {
     var onKeyCommand: ((LibraryNoteKeyCommand) -> Bool)?
@@ -70,109 +235,194 @@ final class LibraryGalleryCollectionView: NSCollectionView {
     }
 }
 
+// MARK: - MudsUI APCA Paper Masonry Card Item
+
 @MainActor
 final class LibraryGalleryItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("LibraryGalleryItem")
+    private static let cardTitleFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
+    private static let cardBodyFont = NSFont.systemFont(ofSize: 12.5, weight: .regular)
 
-    let previewSurface = LibraryAdaptiveSurfaceView(color: LibraryNotesPalette.cardBackground)
+    let previewSurface = LibraryAdaptiveSurfaceView(color: OverviewMetrics.topicFill)
     let previewImageView = NSImageView()
+    let imageDivider = NSView()
+    let titleLabel = NSTextField(wrappingLabelWithString: "")
     let previewTextLabel = NSTextField(wrappingLabelWithString: "")
-    let titleLabel = NSTextField(labelWithString: "")
-    let dateLabel = NSTextField(labelWithString: "")
-    let folderImageView = NSImageView()
+    let categoryDot = NSView()
     let metadataLabel = NSTextField(labelWithString: "")
+    let dateLabel = NSTextField(labelWithString: "")
+    let pinBadgeView = NSImageView()
+    let openHoverButton = OverviewMicroIconButton(symbol: "arrow.up.right", pointSize: 10.5, weight: .semibold, label: "打开笔记")
+
+    var onQuickOpen: (() -> Void)?
+
+    private var imageHeightConstraint: NSLayoutConstraint?
+    private var bodyTopToImageConstraint: NSLayoutConstraint?
+    private var bodyTopToSurfaceConstraint: NSLayoutConstraint?
+    private var hoverTrackingArea: NSTrackingArea?
+    private var isCardHovered = false
+    private var hasThumbnailImage = false
+    private var categoryAccentIndex: Int?
 
     override func loadView() {
-        let root = NSView()
+        let root = HoverForwardingCardView()
         root.wantsLayer = true
-        root.layer?.cornerRadius = 6
-
-        previewSurface.layer?.cornerRadius = 6
-        previewSurface.layer?.masksToBounds = true
-        previewSurface.layer?.borderWidth = 0
-        previewSurface.onAppearanceChanged = { [weak self] in
-            self?.updateSelectionAppearance()
+        root.onHoverChanged = { [weak self] hovered in
+            self?.setCardHovered(hovered)
+        }
+        root.onWidthChanged = { [weak self] width in
+            guard let self else { return }
+            let textW = max(80, width - 28)
+            self.titleLabel.preferredMaxLayoutWidth = textW
+            self.previewTextLabel.preferredMaxLayoutWidth = textW
         }
 
-        previewImageView.imageScaling = .scaleProportionallyUpOrDown
+        previewSurface.wantsLayer = true
+        previewSurface.layer?.cornerRadius = 14
+        previewSurface.layer?.cornerCurve = .continuous
+        previewSurface.layer?.masksToBounds = true
+        previewSurface.layer?.borderWidth = 1
+        previewSurface.onAppearanceChanged = { [weak self] in
+            self?.updateCardAppearance()
+        }
+
+        previewImageView.imageScaling = .scaleAxesIndependently
+        previewImageView.imageAlignment = .alignCenter
         previewImageView.wantsLayer = true
-        previewImageView.layer?.cornerRadius = 5
+        previewImageView.layer?.contentsGravity = .resizeAspectFill
         previewImageView.layer?.masksToBounds = true
+        previewImageView.isHidden = true
 
-        previewTextLabel.font = .systemFont(ofSize: 12, weight: .regular)
-        previewTextLabel.textColor = panelSecondaryTextColor()
-        previewTextLabel.maximumNumberOfLines = 7
-        previewTextLabel.lineBreakMode = .byTruncatingTail
+        imageDivider.wantsLayer = true
+        imageDivider.isHidden = true
+        imageDivider.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.textColor = panelPrimaryTextColor()
-        titleLabel.maximumNumberOfLines = 1
-        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.font = Self.cardTitleFont
+        titleLabel.textColor = OverviewMetrics.primaryText
+        titleLabel.usesSingleLineMode = false
+        titleLabel.cell?.wraps = true
+        titleLabel.cell?.isScrollable = false
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.cell?.truncatesLastVisibleLine = true
+        titleLabel.maximumNumberOfLines = 2
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
-        dateLabel.font = .systemFont(ofSize: 11, weight: .regular)
-        dateLabel.textColor = panelSecondaryTextColor()
-        dateLabel.maximumNumberOfLines = 1
-        dateLabel.lineBreakMode = .byTruncatingTail
+        previewTextLabel.font = Self.cardBodyFont
+        previewTextLabel.textColor = OverviewMetrics.secondaryText
+        previewTextLabel.usesSingleLineMode = false
+        previewTextLabel.cell?.wraps = true
+        previewTextLabel.cell?.isScrollable = false
+        previewTextLabel.lineBreakMode = .byWordWrapping
+        previewTextLabel.cell?.truncatesLastVisibleLine = true
+        previewTextLabel.maximumNumberOfLines = 5
+        previewTextLabel.setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
 
-        folderImageView.image = NSImage(systemSymbolName: "folder", accessibilityDescription: "文件夹")
-        folderImageView.contentTintColor = panelTertiaryTextColor()
-        folderImageView.imageScaling = .scaleProportionallyDown
+        categoryDot.wantsLayer = true
+        categoryDot.layer?.cornerRadius = 3
+        categoryDot.translatesAutoresizingMaskIntoConstraints = false
 
-        metadataLabel.font = .systemFont(ofSize: 10, weight: .medium)
-        metadataLabel.textColor = panelTertiaryTextColor()
+        metadataLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        metadataLabel.textColor = OverviewMetrics.tertiaryText
         metadataLabel.maximumNumberOfLines = 1
-        metadataLabel.lineBreakMode = .byTruncatingMiddle
+        metadataLabel.lineBreakMode = .byTruncatingTail
+
+        dateLabel.font = OverviewMetrics.outlineMetaFont
+        dateLabel.textColor = OverviewMetrics.subtleText
+        dateLabel.alignment = .right
+        dateLabel.maximumNumberOfLines = 1
+        dateLabel.setContentHuggingPriority(.required, for: .horizontal)
+        dateLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        pinBadgeView.image = OverviewMetrics.symbol("pin.fill", pointSize: 9.5, weight: .medium)
+        pinBadgeView.contentTintColor = OverviewMetrics.accentStroke
+        pinBadgeView.isHidden = true
+        pinBadgeView.translatesAutoresizingMaskIntoConstraints = false
+
+        openHoverButton.cornerRadius = 6
+        openHoverButton.wantsLayer = true
+        openHoverButton.isHidden = true
+        openHoverButton.invoke = { [weak self] in self?.onQuickOpen?() }
+        openHoverButton.translatesAutoresizingMaskIntoConstraints = false
+
+        let bodyStack = NSStackView(views: [titleLabel, previewTextLabel])
+        bodyStack.orientation = .vertical
+        bodyStack.alignment = .leading
+        bodyStack.spacing = 6
+        bodyStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let footerRow = NSStackView(views: [categoryDot, metadataLabel, NSView(), dateLabel])
+        footerRow.orientation = .horizontal
+        footerRow.alignment = .centerY
+        footerRow.spacing = 5
+        footerRow.translatesAutoresizingMaskIntoConstraints = false
+
+        previewSurface.translatesAutoresizingMaskIntoConstraints = false
+        previewImageView.translatesAutoresizingMaskIntoConstraints = false
 
         previewSurface.addSubview(previewImageView)
-        previewSurface.addSubview(previewTextLabel)
-        let metadataRow = NSStackView(views: [folderImageView, metadataLabel])
-        metadataRow.orientation = .horizontal
-        metadataRow.alignment = .centerY
-        metadataRow.spacing = 4
-        let textStack = NSStackView(views: [titleLabel, dateLabel, metadataRow])
-        textStack.orientation = .vertical
-        textStack.alignment = .leading
-        textStack.spacing = 2
-        let stack = NSStackView(views: [previewSurface, textStack])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 7
-        root.addSubview(stack)
+        previewSurface.addSubview(imageDivider)
+        previewSurface.addSubview(bodyStack)
+        previewSurface.addSubview(footerRow)
+        previewSurface.addSubview(pinBadgeView)
+        previewSurface.addSubview(openHoverButton)
+        root.addSubview(previewSurface)
 
-        for view in [previewImageView, previewTextLabel, stack] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-        }
-        metadataRow.translatesAutoresizingMaskIntoConstraints = false
-        textStack.translatesAutoresizingMaskIntoConstraints = false
+        let imgH = previewImageView.heightAnchor.constraint(equalToConstant: 0)
+        imageHeightConstraint = imgH
+        let topToImg = bodyStack.topAnchor.constraint(equalTo: previewImageView.bottomAnchor, constant: 11)
+        let topToSurface = bodyStack.topAnchor.constraint(equalTo: previewSurface.topAnchor, constant: 13)
+        bodyTopToImageConstraint = topToImg
+        bodyTopToSurfaceConstraint = topToSurface
+        topToImg.isActive = false
+        topToSurface.isActive = true
+
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: root.topAnchor),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor),
-            previewSurface.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            textStack.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            previewSurface.heightAnchor.constraint(equalTo: previewSurface.widthAnchor, multiplier: 0.72),
+            previewSurface.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            previewSurface.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            previewSurface.topAnchor.constraint(equalTo: root.topAnchor),
+            previewSurface.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+
             previewImageView.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor),
             previewImageView.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor),
             previewImageView.topAnchor.constraint(equalTo: previewSurface.topAnchor),
-            previewImageView.bottomAnchor.constraint(equalTo: previewSurface.bottomAnchor),
-            previewTextLabel.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor, constant: 10),
-            previewTextLabel.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -10),
-            previewTextLabel.topAnchor.constraint(equalTo: previewSurface.topAnchor, constant: 9),
-            previewTextLabel.bottomAnchor.constraint(lessThanOrEqualTo: previewSurface.bottomAnchor, constant: -9),
-            titleLabel.widthAnchor.constraint(equalTo: textStack.widthAnchor),
-            dateLabel.widthAnchor.constraint(equalTo: textStack.widthAnchor),
-            metadataRow.widthAnchor.constraint(equalTo: textStack.widthAnchor),
-            folderImageView.widthAnchor.constraint(equalToConstant: 11),
-            folderImageView.heightAnchor.constraint(equalToConstant: 11)
+            imgH,
+
+            imageDivider.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor),
+            imageDivider.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor),
+            imageDivider.topAnchor.constraint(equalTo: previewImageView.bottomAnchor),
+            imageDivider.heightAnchor.constraint(equalToConstant: 1),
+
+            bodyStack.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor, constant: 14),
+            bodyStack.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -14),
+            bodyStack.bottomAnchor.constraint(lessThanOrEqualTo: footerRow.topAnchor, constant: -10),
+            titleLabel.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
+            previewTextLabel.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
+
+            categoryDot.widthAnchor.constraint(equalToConstant: 6),
+            categoryDot.heightAnchor.constraint(equalToConstant: 6),
+
+            footerRow.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor, constant: 14),
+            footerRow.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -14),
+            footerRow.bottomAnchor.constraint(equalTo: previewSurface.bottomAnchor, constant: -11),
+            footerRow.heightAnchor.constraint(equalToConstant: 16),
+
+            pinBadgeView.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -11),
+            pinBadgeView.topAnchor.constraint(equalTo: previewSurface.topAnchor, constant: 11),
+            pinBadgeView.widthAnchor.constraint(equalToConstant: 12),
+            pinBadgeView.heightAnchor.constraint(equalToConstant: 12),
+
+            openHoverButton.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -8),
+            openHoverButton.topAnchor.constraint(equalTo: previewSurface.topAnchor, constant: 8),
+            openHoverButton.widthAnchor.constraint(equalToConstant: 24),
+            openHoverButton.heightAnchor.constraint(equalToConstant: 24)
         ])
 
         view = root
-        updateSelectionAppearance()
+        updateCardAppearance()
     }
 
     override var isSelected: Bool {
-        didSet { updateSelectionAppearance() }
+        didSet { updateCardAppearance() }
     }
 
     func configure(
@@ -180,32 +430,158 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         preview: String,
         date: String,
         metadata: String,
+        categoryAccentIndex: Int? = nil,
+        isPinned: Bool = false,
+        hasImageSlot: Bool = false,
         thumbnail: NSImage?
     ) {
         titleLabel.stringValue = title
-        previewTextLabel.stringValue = preview
+        let trimmedPreview = preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        previewTextLabel.stringValue = trimmedPreview
+        previewTextLabel.isHidden = trimmedPreview.isEmpty
         dateLabel.stringValue = date
         metadataLabel.stringValue = metadata
-        updateThumbnail(thumbnail)
-        view.setAccessibilityLabel("\(title), \(date), \(metadata)")
+        self.categoryAccentIndex = categoryAccentIndex
+        categoryDot.isHidden = metadata.isEmpty
+        pinBadgeView.isHidden = !isPinned || isCardHovered
+        hasThumbnailImage = hasImageSlot || thumbnail != nil
+        updateThumbnail(thumbnail, hasImageSlot: hasImageSlot)
+        updateCardAppearance()
+        view.setAccessibilityLabel("\(title), \(metadata), \(date)")
     }
 
-    func updateThumbnail(_ thumbnail: NSImage?) {
+    func updateThumbnail(_ thumbnail: NSImage?, hasImageSlot: Bool? = nil) {
+        let showImage = (hasImageSlot ?? hasThumbnailImage) || thumbnail != nil
+        hasThumbnailImage = showImage
         previewImageView.image = thumbnail
-        previewImageView.isHidden = thumbnail == nil
-        previewTextLabel.isHidden = thumbnail != nil
+        previewImageView.isHidden = !showImage
+        imageDivider.isHidden = !showImage
+        previewTextLabel.maximumNumberOfLines = showImage ? 3 : 5
+        imageHeightConstraint?.constant = showImage ? 124 : 0
+        bodyTopToImageConstraint?.isActive = showImage
+        bodyTopToSurfaceConstraint?.isActive = !showImage
     }
 
-    private func updateSelectionAppearance() {
+    private func setCardHovered(_ hovered: Bool) {
+        guard isCardHovered != hovered else { return }
+        isCardHovered = hovered
+        openHoverButton.isHidden = !hovered
+        if !pinBadgeView.isHidden || hovered {
+            pinBadgeView.alphaValue = hovered ? 0 : 1
+        }
+        updateCardAppearance()
+    }
+
+    private func updateCardAppearance() {
         guard isViewLoaded else { return }
+        titleLabel.textColor = OverviewMetrics.primaryText
+        previewTextLabel.textColor = OverviewMetrics.secondaryText
+        metadataLabel.textColor = OverviewMetrics.tertiaryText
+        dateLabel.textColor = OverviewMetrics.subtleText
         previewSurface.effectiveAppearance.performAsCurrentDrawingAppearance {
-            previewSurface.layer?.borderWidth = isSelected ? 2 : 0
-            previewSurface.layer?.borderColor = isSelected
-                ? panelAccentColor().cgColor
-                : LibraryNotesPalette.separator.cgColor
+            if isSelected {
+                previewSurface.layer?.borderWidth = 2
+                previewSurface.layer?.borderColor = OverviewMetrics.accentStroke.cgColor
+            } else {
+                previewSurface.layer?.borderWidth = 1
+                previewSurface.layer?.borderColor = (isCardHovered ? OverviewMetrics.edgeStrong : OverviewMetrics.edge).cgColor
+            }
+            categoryDot.layer?.backgroundColor = (
+                categoryAccentIndex.map { OverviewMetrics.branchAccent(for: $0) } ?? OverviewMetrics.subtleText
+            ).cgColor
+            previewImageView.layer?.backgroundColor = OverviewMetrics.surface2.cgColor
+            imageDivider.layer?.backgroundColor = OverviewMetrics.edge.cgColor
+            openHoverButton.layer?.backgroundColor = OverviewMetrics.raisedSurface.withAlphaComponent(0.92).cgColor
+            openHoverButton.layer?.cornerRadius = 6
         }
     }
+
+    /// Computes exact variable masonry card height matching the Auto Layout stack above (O(1) fast path).
+    static func preferredHeight(
+        title: String,
+        snippet: String,
+        hasImage: Bool,
+        columnWidth: CGFloat
+    ) -> CGFloat {
+        let textW = max(80, columnWidth - 28)
+        let titleFont = cardTitleFont
+        let bodyFont = cardBodyFont
+
+        let titleLines: CGFloat
+        if OverviewMetrics.definitelyFitsSingleLine(title, maxWidth: textW, font: titleFont) {
+            titleLines = 1
+        } else {
+            let measured = OverviewMetrics.measureText(title, maxWidth: textW, font: titleFont, lineHeight: 19)
+            titleLines = min(2, max(1, ceil(measured.height / 19)))
+        }
+        let titleH = titleLines * 19
+
+        let trimmed: String
+        if let first = snippet.utf8.first, let last = snippet.utf8.last,
+           first > 32, last > 32 {
+            trimmed = snippet
+        } else {
+            trimmed = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let bodyH: CGFloat
+        if trimmed.isEmpty {
+            bodyH = 0
+        } else {
+            let maxLines: CGFloat = hasImage ? 3 : 5
+            if OverviewMetrics.definitelyFitsSingleLine(trimmed, maxWidth: textW, font: bodyFont) {
+                bodyH = 6 + 18
+            } else {
+                // Fast length estimate first; exact CoreText only when near cap.
+                let approxLines = ceil(CGFloat(trimmed.utf16.count) * 10.5 / textW)
+                if approxLines >= maxLines + 2 {
+                    bodyH = 6 + maxLines * 18
+                } else {
+                    let measured = OverviewMetrics.measureText(trimmed, maxWidth: textW, font: bodyFont, lineHeight: 18)
+                    let clampedLines = min(maxLines, max(1, ceil(measured.height / 18)))
+                    bodyH = 6 + clampedLines * 18
+                }
+            }
+        }
+
+        let imagePart: CGFloat = hasImage ? (124 + 11) : 13
+        let footerPart: CGFloat = 10 + 16 + 11
+        return ceil(max(hasImage ? 210 : 104, imagePart + titleH + bodyH + footerPart))
+    }
 }
+
+@MainActor
+private final class HoverForwardingCardView: NSView {
+    var onHoverChanged: ((Bool) -> Void)?
+    var onWidthChanged: ((CGFloat) -> Void)?
+    private var tracking: NSTrackingArea?
+    private var lastWidth: CGFloat = 0
+
+    override func layout() {
+        super.layout()
+        if abs(bounds.width - lastWidth) > 0.5 {
+            lastWidth = bounds.width
+            onWidthChanged?(bounds.width)
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHoverChanged?(true) }
+    override func mouseExited(with event: NSEvent) { onHoverChanged?(false) }
+}
+
+// MARK: - Section Header
 
 @MainActor
 final class LibraryGallerySectionHeaderView: NSView {
@@ -214,23 +590,579 @@ final class LibraryGallerySectionHeaderView: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
-        titleLabel.textColor = panelPrimaryTextColor()
+        titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        titleLabel.textColor = OverviewMetrics.tertiaryText
         titleLabel.lineBreakMode = .byTruncatingTail
         addSubview(titleLabel)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(
-                equalTo: leadingAnchor,
-                constant: LibraryNotesLayout.galleryHorizontalInset
-            ),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-            titleLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4)
+            titleLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2)
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+}
+
+// MARK: - MudsUI Segmented View Mode Switcher (瀑布流 | 列表)
+
+@MainActor
+final class LibraryViewModeSwitcher: NSView {
+    override var isFlipped: Bool { true }
+
+    var onSelect: ((LibraryNoteViewMode) -> Void)?
+    var selection: LibraryNoteViewMode = .gallery {
+        didSet {
+            guard oldValue != selection else { return }
+            updateSegmentVisuals()
+            needsLayout = true
+        }
+    }
+
+    private let trackLayer = CALayer()
+    private let thumbLayer = CALayer()
+    private let waterfallButton = NSButton()
+    private let listButton = NSButton()
+    private var hoverArea: NSTrackingArea?
+    private var hoveredMode: LibraryNoteViewMode?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        trackLayer.cornerRadius = 8
+        trackLayer.cornerCurve = .continuous
+        trackLayer.borderWidth = 1
+        layer?.addSublayer(trackLayer)
+
+        thumbLayer.cornerRadius = 6
+        thumbLayer.cornerCurve = .continuous
+        thumbLayer.borderWidth = 1
+        layer?.addSublayer(thumbLayer)
+
+        configure(waterfallButton, symbol: "square.grid.2x2", label: "瀑布流视图", action: #selector(selectWaterfall))
+        configure(listButton, symbol: "list.bullet", label: "列表视图", action: #selector(selectList))
+        addSubview(waterfallButton)
+        addSubview(listButton)
+        updateColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func configure(_ button: NSButton, symbol: String, label: String, action: Selector) {
+        button.title = ""
+        button.isBordered = false
+        button.bezelStyle = .shadowlessSquare
+        button.setButtonType(.momentaryChange)
+        button.imagePosition = .imageOnly
+        button.focusRingType = .none
+        button.image = OverviewMetrics.symbol(symbol, pointSize: 12, weight: .medium)
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        button.target = self
+        button.action = action
+    }
+
+    @objc private func selectWaterfall() {
+        guard selection != .gallery else { return }
+        selection = .gallery
+        onSelect?(.gallery)
+    }
+
+    @objc private func selectList() {
+        guard selection != .list else { return }
+        selection = .list
+        onSelect?(.list)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let next: LibraryNoteViewMode? = bounds.contains(p) ? (p.x < bounds.midX ? .gallery : .list) : nil
+        if hoveredMode != next {
+            hoveredMode = next
+            updateSegmentVisuals()
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoveredMode != nil {
+            hoveredMode = nil
+            updateSegmentVisuals()
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
+    func updateColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            trackLayer.backgroundColor = OverviewMetrics.hoverFill.cgColor
+            trackLayer.borderColor = OverviewMetrics.edge.cgColor
+            thumbLayer.backgroundColor = OverviewMetrics.topicFill.cgColor
+            thumbLayer.borderColor = OverviewMetrics.edgeStrong.cgColor
+        }
+        updateSegmentVisuals()
+    }
+
+    private func updateSegmentVisuals() {
+        let pairs: [(NSButton, LibraryNoteViewMode)] = [
+            (waterfallButton, .gallery),
+            (listButton, .list)
+        ]
+        for (button, mode) in pairs {
+            let active = selection == mode
+            let hovered = hoveredMode == mode
+            button.contentTintColor = active
+                ? OverviewMetrics.primaryText
+                : (hovered ? OverviewMetrics.controlActiveText : OverviewMetrics.tertiaryText)
+            button.setAccessibilityValue(active ? "已选中" : "")
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.frame = bounds
+        let inset: CGFloat = 2
+        let segW = floor((bounds.width - inset * 2) / 2)
+        let segH = max(1, bounds.height - inset * 2)
+        thumbLayer.frame = CGRect(
+            x: selection == .gallery ? inset : (bounds.width - inset - segW),
+            y: inset,
+            width: segW,
+            height: segH
+        )
+        CATransaction.commit()
+        waterfallButton.frame = NSRect(x: inset, y: inset, width: segW, height: segH)
+        listButton.frame = NSRect(x: bounds.width - inset - segW, y: inset, width: segW, height: segH)
+    }
+}
+
+// MARK: - Smart Category Chip Bar
+
+@MainActor
+final class LibrarySmartCategoryChip: NSButton {
+    let category: LibrarySmartCategory
+    var isSelectedChip: Bool = false {
+        didSet {
+            guard oldValue != isSelectedChip else { return }
+            updateVisuals()
+        }
+    }
+    var onSelect: (() -> Void)?
+
+    private var hoverArea: NSTrackingArea?
+    private var isHovered = false
+
+    init(category: LibrarySmartCategory, selected: Bool, action: @escaping () -> Void) {
+        self.category = category
+        self.isSelectedChip = selected
+        self.onSelect = action
+        super.init(frame: .zero)
+        wantsLayer = true
+        isBordered = false
+        bezelStyle = .shadowlessSquare
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        layer?.cornerRadius = 13
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+        target = self
+        self.action = #selector(pressed)
+        setAccessibilityLabel("\(category.title) \(category.count)")
+        updateVisuals()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func pressed() { onSelect?() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        updateVisuals()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updateVisuals()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateVisuals()
+    }
+
+    func updateVisuals() {
+        let titleFont = NSFont.systemFont(ofSize: 12, weight: isSelectedChip ? .medium : .regular)
+        let countFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+
+        let textColor: NSColor
+        let countColor: NSColor
+        let bgColor: NSColor
+        let borderColor: NSColor
+
+        if isSelectedChip {
+            textColor = OverviewMetrics.rootText
+            countColor = OverviewMetrics.rootText.withAlphaComponent(0.70)
+            bgColor = OverviewMetrics.rootFill
+            borderColor = OverviewMetrics.rootFill
+        } else if isHovered {
+            textColor = OverviewMetrics.primaryText
+            countColor = OverviewMetrics.tertiaryText
+            bgColor = OverviewMetrics.selectionFill
+            borderColor = OverviewMetrics.edgeStrong
+        } else {
+            textColor = OverviewMetrics.controlActiveText
+            countColor = OverviewMetrics.tertiaryText
+            bgColor = OverviewMetrics.surface2
+            borderColor = OverviewMetrics.edge
+        }
+
+        let attr = NSMutableAttributedString()
+        if let accentIdx = category.accentIndex {
+            let dotColor = isSelectedChip
+                ? OverviewMetrics.branchAccent(for: accentIdx).blended(withFraction: 0.25, of: OverviewMetrics.rootText) ?? OverviewMetrics.rootText
+                : OverviewMetrics.branchAccent(for: accentIdx)
+            attr.append(NSAttributedString(string: "● ", attributes: [
+                .font: NSFont.systemFont(ofSize: 7.5),
+                .foregroundColor: dotColor,
+                .baselineOffset: 1.5
+            ]))
+        }
+        attr.append(NSAttributedString(string: category.title, attributes: [
+            .font: titleFont,
+            .foregroundColor: textColor
+        ]))
+        attr.append(NSAttributedString(string: " \(category.count)", attributes: [
+            .font: countFont,
+            .foregroundColor: countColor
+        ]))
+        attributedTitle = attr
+
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = bgColor.cgColor
+            layer?.borderColor = borderColor.cgColor
+        }
+        setAccessibilityValue(isSelectedChip ? "已选中" : "")
+    }
+
+    var preferredWidth: CGFloat {
+        let textW = ceil(attributedTitle.size().width)
+        return textW + 22
+    }
+}
+
+// MARK: - AI-Native Waterfall Container Header + Smart Category Bar + Masonry Grid
+
+@MainActor
+final class LibraryWaterfallContainerView: NSView, NSTextFieldDelegate {
+    override var isFlipped: Bool { true }
+
+    let headerView = NSView()
+    let titleLabel = NSTextField(labelWithString: "笔记")
+    let countLabel = NSTextField(labelWithString: "")
+    let searchContainer = NSView()
+    let searchIconView = NSImageView()
+    let inlineSearchField = NSTextField()
+    let clearSearchButton = OverviewMicroIconButton(symbol: "xmark.circle.fill", pointSize: 11.5, weight: .regular, label: "清除搜索")
+    let viewModeSwitcher = LibraryViewModeSwitcher()
+    let newNoteButton = NSButton()
+
+    let categoryScrollView = NSScrollView()
+    let categoryContentView = NSView()
+    let galleryScrollView: NSScrollView
+    let emptyLabel: NSTextField
+
+    var onSearchTextChanged: ((String) -> Void)?
+    var onSelectCategory: ((LibrarySmartCategoryID) -> Void)?
+    var onSelectViewMode: ((LibraryNoteViewMode) -> Void)?
+    var onCreateNewNote: (() -> Void)?
+
+    private var categoryChips: [LibrarySmartCategoryChip] = []
+    private var currentCategories: [LibrarySmartCategory] = []
+    private var selectedCategoryID: LibrarySmartCategoryID = .all
+    private var isSearchFocused = false
+
+    init(galleryScrollView: NSScrollView, emptyLabel: NSTextField) {
+        self.galleryScrollView = galleryScrollView
+        self.emptyLabel = emptyLabel
+        super.init(frame: .zero)
+        wantsLayer = true
+        identifier = NSUserInterfaceItemIdentifier("LibraryWaterfallContainer")
+
+        titleLabel.font = .systemFont(ofSize: 18, weight: .semibold)
+        titleLabel.textColor = OverviewMetrics.primaryText
+        titleLabel.lineBreakMode = .byTruncatingTail
+
+        countLabel.font = OverviewMetrics.outlineMetaFont
+        countLabel.textColor = OverviewMetrics.tertiaryText
+        countLabel.lineBreakMode = .byTruncatingTail
+
+        searchContainer.wantsLayer = true
+        searchContainer.layer?.cornerRadius = 8
+        searchContainer.layer?.cornerCurve = .continuous
+        searchContainer.layer?.borderWidth = 1
+
+        searchIconView.image = OverviewMetrics.symbol("magnifyingglass", pointSize: 11.5, weight: .medium)
+        searchIconView.imageScaling = .scaleProportionallyDown
+
+        inlineSearchField.isBordered = false
+        inlineSearchField.drawsBackground = false
+        inlineSearchField.focusRingType = .none
+        inlineSearchField.font = .systemFont(ofSize: 12.5, weight: .regular)
+        inlineSearchField.placeholderString = "搜索笔记…"
+        inlineSearchField.delegate = self
+
+        clearSearchButton.isHidden = true
+        clearSearchButton.invoke = { [weak self] in
+            guard let self else { return }
+            self.inlineSearchField.stringValue = ""
+            self.clearSearchButton.isHidden = true
+            self.onSearchTextChanged?("")
+        }
+        [searchIconView, inlineSearchField, clearSearchButton].forEach(searchContainer.addSubview)
+
+        viewModeSwitcher.selection = .gallery
+        viewModeSwitcher.onSelect = { [weak self] mode in
+            self?.onSelectViewMode?(mode)
+        }
+
+        newNoteButton.isBordered = false
+        newNoteButton.bezelStyle = .shadowlessSquare
+        newNoteButton.setButtonType(.momentaryChange)
+        newNoteButton.wantsLayer = true
+        newNoteButton.layer?.cornerRadius = 8
+        newNoteButton.layer?.cornerCurve = .continuous
+        newNoteButton.imagePosition = .imageLeading
+        newNoteButton.imageHugsTitle = true
+        newNoteButton.image = OverviewMetrics.symbol("plus", pointSize: 11, weight: .semibold)
+        newNoteButton.toolTip = "新建笔记 (⌘N)"
+        newNoteButton.setAccessibilityLabel("新建笔记")
+        newNoteButton.target = self
+        newNoteButton.action = #selector(newNoteClicked)
+
+        [titleLabel, countLabel, searchContainer, viewModeSwitcher, newNoteButton].forEach(headerView.addSubview)
+
+        categoryScrollView.drawsBackground = false
+        categoryScrollView.hasHorizontalScroller = false
+        categoryScrollView.hasVerticalScroller = false
+        categoryScrollView.documentView = categoryContentView
+
+        galleryScrollView.translatesAutoresizingMaskIntoConstraints = true
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = true
+
+        [headerView, categoryScrollView, galleryScrollView, emptyLabel].forEach(addSubview)
+        updateColors()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func newNoteClicked() {
+        onCreateNewNote?()
+    }
+
+    func updateHeader(title: String, count: Int, searchQuery: String) {
+        var changed = false
+        if titleLabel.stringValue != title {
+            titleLabel.stringValue = title
+            changed = true
+        }
+        let countText = count > 0 ? "\(count) 篇" : ""
+        if countLabel.stringValue != countText {
+            countLabel.stringValue = countText
+            changed = true
+        }
+        if inlineSearchField.stringValue != searchQuery {
+            inlineSearchField.stringValue = searchQuery
+            changed = true
+        }
+        let shouldHideClear = searchQuery.isEmpty
+        if clearSearchButton.isHidden != shouldHideClear {
+            clearSearchButton.isHidden = shouldHideClear
+            changed = true
+        }
+        if changed { needsLayout = true }
+    }
+
+    func updateCategories(_ categories: [LibrarySmartCategory], selected: LibrarySmartCategoryID) {
+        let structureChanged = categories != currentCategories
+        selectedCategoryID = selected
+        if !structureChanged {
+            for chip in categoryChips {
+                chip.isSelectedChip = (chip.category.id == selected)
+            }
+            return
+        }
+        currentCategories = categories
+        categoryChips.forEach { $0.removeFromSuperview() }
+        categoryChips.removeAll(keepingCapacity: true)
+
+        // Hide category bar when only "全部" exists (no extra clutter).
+        let showBar = categories.count > 1
+        categoryScrollView.isHidden = !showBar
+        if showBar {
+            for cat in categories {
+                let chip = LibrarySmartCategoryChip(category: cat, selected: cat.id == selected) { [weak self] in
+                    self?.onSelectCategory?(cat.id)
+                }
+                categoryContentView.addSubview(chip)
+                categoryChips.append(chip)
+            }
+        }
+        needsLayout = true
+    }
+
+    func focusInlineSearch() {
+        window?.makeFirstResponder(inlineSearchField)
+        inlineSearchField.selectText(nil)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
+    func updateColors() {
+        titleLabel.textColor = OverviewMetrics.primaryText
+        countLabel.textColor = OverviewMetrics.tertiaryText
+        searchIconView.contentTintColor = OverviewMetrics.tertiaryText
+        inlineSearchField.textColor = OverviewMetrics.primaryText
+        viewModeSwitcher.updateColors()
+        for chip in categoryChips { chip.updateVisuals() }
+
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = OverviewMetrics.background.cgColor
+            searchContainer.layer?.backgroundColor = OverviewMetrics.surface2.cgColor
+            searchContainer.layer?.borderColor = (isSearchFocused ? OverviewMetrics.accentStroke : OverviewMetrics.edge).cgColor
+            newNoteButton.layer?.backgroundColor = OverviewMetrics.rootFill.cgColor
+        }
+        newNoteButton.contentTintColor = OverviewMetrics.rootText
+        newNoteButton.attributedTitle = NSAttributedString(
+            string: " 新建",
+            attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: OverviewMetrics.rootText
+            ]
+        )
+    }
+
+    override func layout() {
+        super.layout()
+        let width = max(1, bounds.width)
+        let headerH: CGFloat = 50
+        headerView.frame = NSRect(x: 0, y: 0, width: width, height: headerH)
+
+        let padX: CGFloat = 22
+        let newBtnW: CGFloat = 68
+        let newBtnH: CGFloat = 28
+        let switcherW: CGFloat = 62
+        let switcherH: CGFloat = 28
+        let searchW: CGFloat = min(210, max(130, width * 0.24))
+        let searchH: CGFloat = 28
+
+        var rx = width - padX
+        rx -= newBtnW
+        newNoteButton.frame = NSRect(x: rx, y: (headerH - newBtnH) / 2, width: newBtnW, height: newBtnH)
+
+        rx -= (10 + switcherW)
+        viewModeSwitcher.frame = NSRect(x: rx, y: (headerH - switcherH) / 2, width: switcherW, height: switcherH)
+
+        rx -= (10 + searchW)
+        searchContainer.frame = NSRect(x: rx, y: (headerH - searchH) / 2, width: searchW, height: searchH)
+        searchIconView.frame = NSRect(x: 8, y: (searchH - 13) / 2, width: 13, height: 13)
+        clearSearchButton.frame = NSRect(x: searchW - 22, y: (searchH - 18) / 2, width: 18, height: 18)
+        let fieldRight = clearSearchButton.isHidden ? (searchW - 8) : (clearSearchButton.frame.minX - 2)
+        inlineSearchField.frame = NSRect(x: 26, y: (searchH - 17) / 2, width: max(40, fieldRight - 26), height: 17)
+
+        let titleSize = ceil((titleLabel.stringValue as NSString).size(withAttributes: [.font: titleLabel.font!]).width)
+        let maxTitleW = max(60, rx - padX - 58)
+        let actualTitleW = min(titleSize + 4, maxTitleW)
+        titleLabel.frame = NSRect(x: padX, y: (headerH - 22) / 2, width: actualTitleW, height: 22)
+        countLabel.frame = NSRect(x: titleLabel.frame.maxX + 8, y: (headerH - 15) / 2 + 1, width: 64, height: 15)
+
+        var contentTop = headerH
+        if !categoryScrollView.isHidden {
+            let barH: CGFloat = 34
+            categoryScrollView.frame = NSRect(x: 0, y: contentTop, width: width, height: barH)
+            var chipX = padX
+            let chipH: CGFloat = 26
+            for chip in categoryChips {
+                let w = chip.preferredWidth
+                chip.frame = NSRect(x: chipX, y: (barH - chipH) / 2, width: w, height: chipH)
+                chipX += w + 8
+            }
+            categoryContentView.frame = NSRect(x: 0, y: 0, width: max(width, chipX + padX - 8), height: barH)
+            contentTop += barH + 2
+        }
+
+        let gridRect = NSRect(x: 0, y: contentTop, width: width, height: max(1, bounds.height - contentTop))
+        let widthChanged = abs(galleryScrollView.frame.width - gridRect.width) > 1
+        galleryScrollView.frame = gridRect
+        if widthChanged, let collection = galleryScrollView.documentView as? NSCollectionView {
+            collection.collectionViewLayout?.invalidateLayout()
+        }
+        emptyLabel.frame = NSRect(x: 24, y: contentTop + max(40, gridRect.height * 0.36), width: max(100, width - 48), height: 42)
+    }
+
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        isSearchFocused = true
+        updateColors()
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        isSearchFocused = false
+        updateColors()
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        let text = inlineSearchField.stringValue
+        clearSearchButton.isHidden = text.isEmpty
+        needsLayout = true
+        onSearchTextChanged?(text)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if !inlineSearchField.stringValue.isEmpty {
+                inlineSearchField.stringValue = ""
+                clearSearchButton.isHidden = true
+                onSearchTextChanged?("")
+            }
+            window?.makeFirstResponder(galleryScrollView.documentView)
+            return true
+        }
+        return false
     }
 }

@@ -84,9 +84,19 @@ extension LibraryWindowController {
         sidebarLibraryTitle.setContentHuggingPriority(.defaultLow, for: .horizontal)
         sidebarLibraryTitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let waterfallToggle = OverviewActionButton("", symbol: "square.grid.2x2", action: {})
+        sidebarWaterfallToggleButton = waterfallToggle
+        waterfallToggle.invoke = { [weak self] in self?.setNoteListViewModeForLibrary(.gallery) }
+        waterfallToggle.identifier = NSUserInterfaceItemIdentifier("LibrarySidebarWaterfallToggle")
+        waterfallToggle.isBordered = false
+        waterfallToggle.toolTip = "切换为瀑布流视图"
+        waterfallToggle.setAccessibilityLabel("切换为瀑布流视图")
+        waterfallToggle.image = waterfallToggle.image?.withSymbolConfiguration(.init(pointSize: 15, weight: .light))
+        waterfallToggle.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        waterfallToggle.isHidden = noteListViewMode == .gallery
         let searchButton = OverviewActionButton("", symbol: "magnifyingglass", action: {})
         sidebarSearchButton = searchButton
-        searchButton.invoke = { [weak self] in self?.focusSearchForLibrary() }
+        searchButton.invoke = { [weak self] in self?.focusSearchForLibrary(prefersSidebarField: true) }
         searchButton.identifier = NSUserInterfaceItemIdentifier("LibrarySidebarSearch")
         searchButton.isBordered = false
         searchButton.toolTip = "搜索笔记"
@@ -96,7 +106,7 @@ extension LibraryWindowController {
         let newNote = SidebarNewNoteButton { [weak self] in self?.createNewNoteForLibrary() }
         newNote.identifier = NSUserInterfaceItemIdentifier("OverviewRail-square.and.pencil")
         newNote.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        let heading = NSStackView(views: [sidebarLibraryTitle, searchField, searchButton, newNote])
+        let heading = NSStackView(views: [sidebarLibraryTitle, searchField, waterfallToggle, searchButton, newNote])
         searchField.isHidden = true
         heading.orientation = .horizontal; heading.spacing = 4
         heading.distribution = .fill
@@ -397,30 +407,26 @@ extension LibraryWindowController {
         else if sidebarPresentation == .tags { page = "标签" }
         else if sidebarPresentation == .tree { page = "目录" }
         else if case .tag = selectedScope { page = "标签" }
-        else { page = selectedScope == .recent ? "最近笔记" : "目录" }
-        navigationRail?.select(!isShowingOverview && !searchField.isHidden ? "搜索" : page)
-        let title = !isShowingOverview && sidebarPresentation == .list && selectedScope != .all && selectedScope != .recent
-            ? noteListTitle(for: selectedScope) : page
+        else { page = "笔记" }
+        navigationRail?.select(page)
+        let title: String
+        if !isShowingOverview && sidebarPresentation == .list && selectedScope != .all && selectedScope != .recent {
+            title = noteListTitle(for: selectedScope)
+        } else if !isShowingOverview && selectedScope == .recent {
+            title = "最近笔记"
+        } else {
+            title = page
+        }
         if sidebarLibraryTitle.stringValue != title { sidebarLibraryTitle.stringValue = title }
     }
 
     func configureGalleryCollectionView() {
-        let layout = NSCollectionViewFlowLayout()
-        layout.itemSize = NSSize(
-            width: LibraryNotesLayout.galleryItemWidth,
-            height: LibraryNotesLayout.galleryItemHeight
-        )
-        layout.minimumInteritemSpacing = LibraryNotesLayout.galleryInteritemSpacing
-        layout.minimumLineSpacing = LibraryNotesLayout.galleryLineSpacing
-        layout.sectionInset = NSEdgeInsets(
-            top: LibraryNotesLayout.galleryVerticalInset,
-            left: LibraryNotesLayout.galleryHorizontalInset,
-            bottom: LibraryNotesLayout.galleryVerticalInset,
-            right: LibraryNotesLayout.galleryHorizontalInset
-        )
+        let layout = LibraryWaterfallLayout()
+        layout.delegate = self
+        waterfallLayout = layout
 
         galleryCollectionView.identifier = NSUserInterfaceItemIdentifier("LibraryGalleryCollection")
-        galleryCollectionView.setAccessibilityLabel("笔记画廊")
+        galleryCollectionView.setAccessibilityLabel("笔记瀑布流")
         galleryCollectionView.collectionViewLayout = layout
         galleryCollectionView.backgroundColors = [.clear]
         galleryCollectionView.isSelectable = true
@@ -570,6 +576,7 @@ extension LibraryWindowController {
         galleryScrollView.borderType = .noBorder
         galleryScrollView.hasVerticalScroller = true
         galleryScrollView.hasHorizontalScroller = false
+        galleryScrollView.scrollerStyle = .overlay
         galleryScrollView.autohidesScrollers = true
         galleryScrollView.contentView.drawsBackground = false
         galleryScrollView.documentView = galleryCollectionView
@@ -582,25 +589,39 @@ extension LibraryWindowController {
         galleryEmptyLabel.maximumNumberOfLines = 2
         galleryEmptyLabel.isHidden = true
 
+        let waterfallContainer = LibraryWaterfallContainerView(
+            galleryScrollView: galleryScrollView,
+            emptyLabel: galleryEmptyLabel
+        )
+        waterfallContainer.translatesAutoresizingMaskIntoConstraints = false
+        waterfallContainer.onSearchTextChanged = { [weak self] query in
+            guard let self else { return }
+            self.searchField.stringValue = query
+            self.scheduleSearchReloadFromTyping(fromWaterfallInlineSearch: true)
+        }
+        waterfallContainer.onSelectCategory = { [weak self] category in
+            self?.selectSmartCategory(category)
+        }
+        waterfallContainer.onSelectViewMode = { [weak self] mode in
+            self?.setNoteListViewModeForLibrary(mode)
+        }
+        waterfallContainer.onCreateNewNote = { [weak self] in
+            self?.createNewNoteForLibrary()
+        }
+        waterfallContainerView = waterfallContainer
+
         editor.addSubview(stack)
-        editor.addSubview(galleryScrollView)
-        editor.addSubview(galleryEmptyLabel)
+        editor.addSubview(waterfallContainer)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        galleryScrollView.translatesAutoresizingMaskIntoConstraints = false
-        galleryEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: editor.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: editor.trailingAnchor),
             stack.topAnchor.constraint(equalTo: editor.safeAreaLayoutGuide.topAnchor),
             stack.bottomAnchor.constraint(equalTo: editor.bottomAnchor),
-            galleryScrollView.leadingAnchor.constraint(equalTo: editor.leadingAnchor),
-            galleryScrollView.trailingAnchor.constraint(equalTo: editor.trailingAnchor),
-            galleryScrollView.topAnchor.constraint(equalTo: editor.safeAreaLayoutGuide.topAnchor),
-            galleryScrollView.bottomAnchor.constraint(equalTo: editor.bottomAnchor),
-            galleryEmptyLabel.centerXAnchor.constraint(equalTo: editor.centerXAnchor),
-            galleryEmptyLabel.centerYAnchor.constraint(equalTo: editor.centerYAnchor, constant: -20),
-            galleryEmptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: editor.leadingAnchor, constant: 24),
-            galleryEmptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: editor.trailingAnchor, constant: -24)
+            waterfallContainer.leadingAnchor.constraint(equalTo: editor.leadingAnchor),
+            waterfallContainer.trailingAnchor.constraint(equalTo: editor.trailingAnchor),
+            waterfallContainer.topAnchor.constraint(equalTo: editor.safeAreaLayoutGuide.topAnchor),
+            waterfallContainer.bottomAnchor.constraint(equalTo: editor.bottomAnchor)
         ])
         NSLayoutConstraint.activate([
             bodyContainer.widthAnchor.constraint(
@@ -634,8 +655,10 @@ extension LibraryWindowController {
         }
         noteLinksView.onLayoutChanged = { [weak self] in self?.layoutEditorStatusLabel() }
         self.galleryScrollView = galleryScrollView
-        stack.isHidden = noteListViewMode == .gallery
-        galleryScrollView.isHidden = noteListViewMode != .gallery
+        let showsWaterfall = noteListViewMode == .gallery && !isViewingNoteFromWaterfall
+        stack.isHidden = showsWaterfall
+        waterfallContainer.isHidden = !showsWaterfall
+        galleryScrollView.isHidden = !showsWaterfall
 
         return editor
     }
@@ -697,11 +720,12 @@ extension LibraryWindowController {
         guard !documentTabs.isEmpty else { return }
         let activeID = activeDocumentTab.id
         let home = isShowingOverview
+        let hidesTabs = home || isShowingWaterfallCanvas
         for item in window?.toolbar?.items ?? [] {
             if item.itemIdentifier == Self.pageTitleToolbarItemIdentifier { item.isHidden = !home }
-            if item.itemIdentifier == Self.documentTabsToolbarItemIdentifier { item.isHidden = home }
+            if item.itemIdentifier == Self.documentTabsToolbarItemIdentifier { item.isHidden = hidesTabs }
         }
-        let showsActiveDocument = !isShowingOverview
+        let showsActiveDocument = !hidesTabs
         let signature = documentTabs.map {
             "\($0.id):\($0.url?.path ?? ""):\($0.title):\($0.isDirty):\($0.id == activeID && showsActiveDocument)"
         }.joined(separator: "|")
@@ -752,10 +776,16 @@ extension LibraryWindowController {
         if isShowingOverview {
             guard leaveOverview() else { return }
             if activeDocumentTabID == tab.id {
+                isViewingNoteFromWaterfall = true
+                applyNoteListViewModeChrome(animated: false)
                 updateDocumentTabBar()
                 window?.makeFirstResponder(editorTextView)
                 return
             }
+        }
+        if isShowingWaterfallCanvas {
+            isViewingNoteFromWaterfall = true
+            applyNoteListViewModeChrome(animated: false)
         }
         guard activeDocumentTabID != tab.id else { return }
         if capturesCurrentDocument {

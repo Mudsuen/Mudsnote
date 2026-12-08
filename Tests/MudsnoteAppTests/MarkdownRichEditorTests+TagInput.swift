@@ -17,6 +17,7 @@ extension MarkdownRichEditorTests {
     func libraryTagInputWaitsForCompositionAndPreservesTextAndSelection() async throws {
         let harness = try makeEditorControllerHarness(draftID: "tag-ime", showsSaveButton: false)
         defer { harness.tearDown() }
+        harness.store.libraryNoteViewModeRawValue = LibraryNoteViewMode.list.rawValue
         _ = try harness.store.saveNewNote(title: "标题", body: "第一段\n\n保留空行😀")
         let controller = LibraryWindowController(noteStore: harness.store,
             onOpenInSeparateWindow: { _ in }, onSave: { _ in }, onClose: {})
@@ -73,6 +74,7 @@ extension MarkdownRichEditorTests {
     func libraryTagInputCancellationPreservesSelectionAndBlurRespectsSearch() async throws {
         let harness = try makeEditorControllerHarness(draftID: "tag-focus", showsSaveButton: false)
         defer { harness.tearDown() }
+        harness.store.libraryNoteViewModeRawValue = LibraryNoteViewMode.list.rawValue
         _ = try harness.store.saveNewNote(title: "Title", body: "Body\n\nKeep")
         let controller = LibraryWindowController(noteStore: harness.store,
             onOpenInSeparateWindow: { _ in }, onSave: { _ in }, onClose: {})

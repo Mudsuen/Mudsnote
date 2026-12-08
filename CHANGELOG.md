@@ -11,6 +11,30 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-08 — v1.2.0: Overview redesign and AI-native Smart Waterfall
+
+- Problem: Overview MindMap and Outline suffered from bottom-corner wire
+  collisions, broken note icon tinting, cold-launch sidebar overlap, missing
+  in-Overview Quick Find, and eager per-edge allocations; meanwhile the macOS
+  library defaulted to a dense split list, cluttered the rail with a redundant
+  "搜索" entry, mixed "标签" into the Directory ("目录") tree, and forced
+  manual folder/tag organization.
+- Fix: rebuilt Overview MindMap and Outline on MudsUI v0.3.0 APCA surfaces with
+  unified `midY` cubic Bézier S-curves, a 256pt 2D spatial grid, batched edge
+  stroking, pre-rasterized Retina tinted symbols, bounded value-type CoreText
+  text caches, unbroken hairline Outline tree guides, reserved trailing action
+  gutters, `⌘F` Overview Quick Find, segmented `[导图 | 大纲]` switcher, and
+  spatially aware balanced-map keyboard navigation; removed "搜索" from the
+  left rail, hid "标签" from the Directory sidebar, introduced
+  `LibrarySmartClassifier` (UTF-8 prefix-indexed zero-I/O semantic clustering
+  with Overview area deduplication), and replaced the fixed gallery grid with a
+  responsive variable-height Masonry Waterfall (`瀑布流`) as the default notes
+  view mode while keeping note opening non-destructive.
+- Lesson: decouple visual presentation preferences from transient editor
+  sessions, index spatial/keyword hot paths upfront (256pt grids and 2-byte
+  UTF-8 prefix buckets), and audit rendered Retina Light/Dark snapshots early
+  to catch subtle AppKit layout and compositor flaws before shipping.
+
 ## 2026-12-05 — v1.1.1: Removable opt-in menu bar status item
 
 - Problem: Mudsnote unconditionally created an `NSStatusItem` on launch without

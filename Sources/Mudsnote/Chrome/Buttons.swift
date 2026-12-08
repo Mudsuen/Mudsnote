@@ -405,6 +405,7 @@ final class OverviewActionButton: NSButton {
         self.invoke = action
         bezelStyle = .rounded
         isBordered = false
+        setButtonType(.momentaryChange)
         font = .systemFont(ofSize: 12)
         target = self
         self.action = #selector(pressed)

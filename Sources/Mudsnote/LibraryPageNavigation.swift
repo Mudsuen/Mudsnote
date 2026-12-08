@@ -10,6 +10,7 @@ struct LibraryPageState: Equatable {
     var sourceListVisible: Bool
     var searchesAllNotes: Bool
     var overviewRoot: OverviewNodeID
+    var showingWaterfallCanvas: Bool = false
 }
 
 extension LibraryWindowController {
@@ -22,7 +23,8 @@ extension LibraryWindowController {
             sidebar: sidebarPresentation,
             sourceListVisible: isSourceListVisibleForLibrary,
             searchesAllNotes: searchScopeControl.selectedSegment == 1,
-            overviewRoot: isShowingOverview ? (overviewView?.focusedRoot ?? .root) : .root
+            overviewRoot: isShowingOverview ? (overviewView?.focusedRoot ?? .root) : .root,
+            showingWaterfallCanvas: isShowingWaterfallCanvas
         )
     }
 
@@ -65,8 +67,11 @@ extension LibraryWindowController {
             searchField.stringValue = target.query
             searchScopeControl.selectedSegment = target.searchesAllNotes ? 1 : 0
             setSidebarPresentation(target.sidebar, animated: false)
+            isViewingNoteFromWaterfall = (noteListViewMode == .gallery) && !target.showingWaterfallCanvas
             reloadNotes(selecting: target.url, loadFirstIfNeeded: false, refreshCounts: false)
-            if let url = target.url {
+            if target.showingWaterfallCanvas && noteListViewMode == .gallery {
+                applyNoteListViewModeChrome(animated: false)
+            } else if let url = target.url {
                 let note = sourceCountSnapshot.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL })
                     ?? NoteSearchResult(
                         url: url,
@@ -75,6 +80,7 @@ extension LibraryWindowController {
                         modifiedAt: Date()
                     )
                 load(note: note)
+                applyNoteListViewModeChrome(animated: false)
             } else {
                 setSelectedURLForLibrary(nil)
                 selectedSourceContents = nil
@@ -82,9 +88,10 @@ extension LibraryWindowController {
                 setEditorEditable(true)
                 applyDocument(title: "", body: "", tags: [])
                 isDirty = false
+                applyNoteListViewModeChrome(animated: false)
             }
             _ = setSourceListVisibleForLibrary(target.sourceListVisible, persists: false)
-            setSidebarSearchPresented(!target.query.isEmpty)
+            setSidebarSearchPresented(!target.query.isEmpty && !target.showingWaterfallCanvas)
         }
 
         updateSidebarScopeButton()

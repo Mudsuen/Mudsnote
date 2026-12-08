@@ -99,8 +99,7 @@ extension LibraryWindowController {
         do {
             try saveCurrentNoteIfNeeded(allowBackgroundHandoff: true)
             if noteListViewMode == .gallery {
-                noteListViewMode = .list
-                noteStore.libraryNoteViewModeRawValue = LibraryNoteViewMode.list.rawValue
+                isViewingNoteFromWaterfall = true
                 applyNoteListViewModeChrome(animated: window?.isVisible == true)
             }
             if selectedScope == .trash {

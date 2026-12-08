@@ -8,7 +8,7 @@ private enum LibraryRailGlyph {
         let key = symbol + (selected ? ":selected" : ":idle")
         if let cached = images[key] { return cached }
         if symbol != "house" && symbol != "ellipsis" {
-            let name = selected && ["folder", "clock"].contains(symbol) ? symbol + ".fill" : symbol
+            let name = selected && ["folder", "clock", "square.grid.2x2"].contains(symbol) ? symbol + ".fill" : symbol
             let weight: NSFont.Weight = selected && symbol == "number" ? .semibold : .regular
             let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 18, weight: weight))
