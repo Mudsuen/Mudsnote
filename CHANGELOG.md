@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-13 — v1.2.3: High-readability Option A bold-marker + warm-white hand-filled Mnote icon (macOS + iOS)
+
+- Problem: The thin-outline v1.2.2 hand-doodled icon lost contrast and felt undersized at 32–48px Dock and Spotlight sizes.
+- Fix: Replaced `MudsnoteAppIcon.icns`/`.iconset` and all 9 iOS `AppIcon.appiconset` PNGs with the Option A bold-marker outline + warm-white hand-filled notebook icon (~68% fill scale) on richer honey-butter paper while preserving `local.codex.mudsnote` bundle ID and signing.
+- Lesson: Pairing 2x thicker marker strokes with a warm-white filled subject inside a 68% optical box keeps the casual hand-doodled look legible down to 32px.
+
 ## 2026-12-13 — v1.2.2: Unified M-series branding (`Mnote`) and V1 hand-doodled cream-paper icon (macOS + iOS)
 
 - Problem: App display name and icon still used the legacy monochrome `Mudsnote` style while the personal app suite unified under `M+` naming and minimalist hand-doodled stationery icons.
