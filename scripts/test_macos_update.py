@@ -19,7 +19,7 @@ class UpdateTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         u.STATE = self.root / "state"
-        u.APP = self.root / "Applications/Mudsnote.app"
+        u.APP = self.root / "Applications/Mnote.app"
         u.APP.mkdir(parents=True)
         (u.APP / "version").write_text("old")
         self.candidate = self.root / "candidate.app"
@@ -146,7 +146,7 @@ class UpdateTests(unittest.TestCase):
                 builds.append("verify")
             elif str(args[0]).endswith("scripts/package_app.sh"):
                 builds.append("build")
-                target = u.STATE / "source/dist/Mudsnote.app"
+                target = u.STATE / "source/dist/Mnote.app"
                 target.mkdir(parents=True)
                 (target / "version").write_text(new)
             else:

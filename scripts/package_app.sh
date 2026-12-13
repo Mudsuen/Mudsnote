@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/dist/build"
-APP_DIR="${ROOT_DIR}/dist/Mudsnote.app"
+APP_DIR="${ROOT_DIR}/dist/Mnote.app"
 CANDIDATE_ONLY=0
 if [[ "${1:-}" == "--candidate-only" ]]; then
     CANDIDATE_ONLY=1

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
-APP_DIR="/Applications/Mudsnote.app"
+APP_DIR="/Applications/Mnote.app"
 
 if [[ "${MUDSNOTE_ALLOW_IOS_ONLY_MAC_INSTALL:-0}" == "1" ]]; then
     exit 0

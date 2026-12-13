@@ -18,7 +18,7 @@ import uuid
 REPOSITORY = "https://github.com/Mudsuen/Mudsnote.git"
 LABEL = "local.codex.mudsnote.update"
 STATE = Path.home() / "Library/Application Support/Mudsnote/Updates"
-APP = Path("/Applications/Mudsnote.app")
+APP = Path("/Applications/Mnote.app")
 AGENT = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
 
 
@@ -178,7 +178,9 @@ def run_update():
             # Never downgrade or follow a rewritten branch automatically.
             command("/usr/bin/git", "-C", repo, "merge-base", "--is-ancestor", installed, revision)
         command("/usr/bin/git", "-C", repo, "checkout", "--detach", revision)
-        candidate = repo / "dist/Mudsnote.app"
+        candidate = repo / "dist/Mnote.app"
+        if not candidate.exists() and (repo / "dist/Mudsnote.app").exists():
+            candidate = repo / "dist/Mudsnote.app"
         verified = STATE / "verified-revision"
         if not verified.exists() or verified.read_text().strip() != revision or not candidate.exists():
             command(repo / "scripts/verify", "macos", "pr", cwd=repo)

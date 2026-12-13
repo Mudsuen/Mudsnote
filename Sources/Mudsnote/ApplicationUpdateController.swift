@@ -15,7 +15,7 @@ final class ApplicationUpdateController {
     }
 
     static func isEnabled(arguments: Set<String>, bundleURL: URL) -> Bool {
-        bundleURL.standardizedFileURL.path == "/Applications/Mudsnote.app"
+        ["/Applications/Mnote.app", "/Applications/Mudsnote.app"].contains(bundleURL.standardizedFileURL.path)
             && !arguments.contains("--visual-qa-notes-dir")
             && ProcessInfo.processInfo.environment["CI"] == nil
     }

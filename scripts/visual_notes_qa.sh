@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_PATH="${MUDSNOTE_APP_PATH:-/Applications/Mudsnote.app}"
+APP_PATH="${MUDSNOTE_APP_PATH:-/Applications/Mnote.app}"
 OUTPUT_DIR="${1:-/tmp/mudsnote-visual-qa}"
 
 mkdir -p "$OUTPUT_DIR"

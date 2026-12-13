@@ -13,7 +13,7 @@ import time
 import urllib.request
 
 STATE = Path.home() / 'Library/Application Support/DevflowUpdates'
-APP = Path('/Applications/Mudsnote.app')
+APP = Path('/Applications/Mnote.app')
 
 
 def configure_environment():

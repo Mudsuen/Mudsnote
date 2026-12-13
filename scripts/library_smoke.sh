@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_PATH="${MUDSNOTE_APP_PATH:-/Applications/Mudsnote.app}"
+APP_PATH="${MUDSNOTE_APP_PATH:-/Applications/Mnote.app}"
 OUTPUT_PARENT="${1:-/tmp}"
 mkdir -p "$OUTPUT_PARENT"
 OUTPUT_DIR="$(mktemp -d "$OUTPUT_PARENT/mudsnote-library-smoke.XXXXXX")"
