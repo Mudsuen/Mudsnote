@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-13 — v1.2.2: Unified M-series branding (`Mnote`) and V1 hand-doodled cream-paper icon (macOS + iOS)
+
+- Problem: App display name and icon still used the legacy monochrome `Mudsnote` style while the personal app suite unified under `M+` naming and minimalist hand-doodled stationery icons.
+- Fix: Updated macOS and iOS (`MudsnoteCompanion` + `MudsnoteCompanionWidget`) display names to `Mnote` (with localized `InfoPlist.strings` and `LSHasLocalizedDisplayName`), regenerated `MudsnoteAppIcon.icns`/`.iconset` and all 9 iOS `AppIcon.appiconset` PNGs from the shared `MudsUI` V1 `Mnote` master while preserving `local.codex.mudsnote` bundle ID, signing, and local library paths.
+- Lesson: Keeping bundle identifiers, executable names, and storage paths stable while updating display names and localized `InfoPlist.strings` lets Finder, Dock, Spotlight, and iOS Home Screen reflect the new brand with zero data or TCC migration risk.
+
 ## 2026-12-08 — v1.2.1: Persistent Tag filter sidebar, monochrome Waterfall, distinct rail views, MudsUI chrome harmony, and stationary mode switcher
 
 - Problem: In macOS v1.2.0, clicking a tag in 标签 replaced the left tag list

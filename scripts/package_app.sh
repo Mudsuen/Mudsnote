@@ -37,6 +37,10 @@ chmod +x "${MACOS_DIR}/Mudsnote"
 cp "${ROOT_DIR}/assets/generated/MudsnoteAppIcon.icns" "${RESOURCES_DIR}/MudsnoteAppIcon.icns"
 cp "${ROOT_DIR}/assets/generated/MudsnoteStatusTemplate.png" "${RESOURCES_DIR}/MudsnoteStatusTemplate.png"
 cp "${ROOT_DIR}/scripts/macos_update_check.py" "${RESOURCES_DIR}/macos_update_check.py"
+for lproj in en.lproj zh-Hans.lproj; do
+    mkdir -p "${RESOURCES_DIR}/${lproj}"
+    printf 'CFBundleDisplayName = "Mnote";\nCFBundleName = "Mnote";\n' > "${RESOURCES_DIR}/${lproj}/InfoPlist.strings"
+done
 
 cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -46,7 +50,9 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
     <key>CFBundleDevelopmentRegion</key>
     <string>zh-Hans</string>
     <key>CFBundleDisplayName</key>
-    <string>Mudsnote</string>
+    <string>Mnote</string>
+    <key>LSHasLocalizedDisplayName</key>
+    <true/>
     <key>CFBundleExecutable</key>
     <string>Mudsnote</string>
     <key>CFBundleIconFile</key>
@@ -58,7 +64,7 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'PLIST'
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Mudsnote</string>
+    <string>Mnote</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleDocumentTypes</key>
