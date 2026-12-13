@@ -50,6 +50,7 @@ struct CaptureConsoleView: View {
     @State private var editingCommand: MarkdownEditingCommand?
     @State private var tagDraft: MarkdownInlineTagDraft?
     @State private var noteMentionDraft: MarkdownNoteMentionDraft?
+    @AppStorage("mudsnote.ios.continuousCapture") private var keepOpenAfterSave = false
 
     init(initialRoute: CaptureRoute) {
         _selectedRoute = State(initialValue: initialRoute)
@@ -57,9 +58,7 @@ struct CaptureConsoleView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            if !appModel.allFolders.isEmpty {
-                captureFolderSelectorRow
-            }
+            captureFolderSelectorRow
 
             editor
 
@@ -213,66 +212,99 @@ struct CaptureConsoleView: View {
 
     private var captureFolderSelectorRow: some View {
         HStack(spacing: 8) {
-            Menu {
-                Button {
-                    appModel.selectCaptureFolder(nil)
-                } label: {
-                    Label(
-                        CaptureTarget.folder(nil).label,
-                        systemImage: appModel.draft.target.relativeFolderPath == nil ? "checkmark" : "tray"
-                    )
-                }
-                if !appModel.recentCaptureFolders.isEmpty {
+            if !appModel.allFolders.isEmpty {
+                Menu {
+                    Button {
+                        appModel.selectCaptureFolder(nil)
+                    } label: {
+                        Label(
+                            CaptureTarget.folder(nil).label,
+                            systemImage: appModel.draft.target.relativeFolderPath == nil ? "checkmark" : "tray"
+                        )
+                    }
+                    if !appModel.recentCaptureFolders.isEmpty {
+                        Divider()
+                        ForEach(appModel.recentCaptureFolders) { folder in
+                            Button {
+                                appModel.selectCaptureFolder(folder.relativePath)
+                            } label: {
+                                Label(
+                                    folder.name,
+                                    systemImage: appModel.draft.target.relativeFolderPath == folder.relativePath
+                                        ? "checkmark"
+                                        : "folder"
+                                )
+                            }
+                        }
+                    }
                     Divider()
-                    ForEach(appModel.recentCaptureFolders) { folder in
+                    ForEach(appModel.allFolders) { folder in
                         Button {
                             appModel.selectCaptureFolder(folder.relativePath)
                         } label: {
                             Label(
-                                folder.name,
+                                folder.relativePath,
                                 systemImage: appModel.draft.target.relativeFolderPath == folder.relativePath
                                     ? "checkmark"
                                     : "folder"
                             )
                         }
                     }
-                }
-                Divider()
-                ForEach(appModel.allFolders) { folder in
-                    Button {
-                        appModel.selectCaptureFolder(folder.relativePath)
-                    } label: {
-                        Label(
-                            folder.relativePath,
-                            systemImage: appModel.draft.target.relativeFolderPath == folder.relativePath
-                                ? "checkmark"
-                                : "folder"
-                        )
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder")
+                            .font(.caption.weight(.semibold))
+                        Text(appModel.draft.target.label)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(MudsnoteColors.muted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(MudsnoteColors.card, in: Capsule())
+                    .overlay {
+                        Capsule().stroke(MudsnoteColors.line, lineWidth: 1)
                     }
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "folder")
-                        .font(.caption.weight(.semibold))
-                    Text(appModel.draft.target.label)
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption2.weight(.semibold))
-                }
-                .foregroundStyle(MudsnoteColors.muted)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(MudsnoteColors.card, in: Capsule())
-                .overlay {
-                    Capsule().stroke(MudsnoteColors.line, lineWidth: 1)
-                }
+                .accessibilityLabel("Target folder")
+                .accessibilityValue(appModel.draft.target.label)
+                .accessibilityIdentifier("capture-target-folder-pill")
             }
-            .accessibilityLabel("Target folder")
-            .accessibilityValue(appModel.draft.target.label)
-            .accessibilityIdentifier("capture-target-folder-pill")
 
             Spacer(minLength: 0)
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                keepOpenAfterSave.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "repeat")
+                        .font(.caption2.weight(.semibold))
+                    Text("Keep Open")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(
+                    keepOpenAfterSave ? MudsnoteColors.primaryForeground : MudsnoteColors.meta
+                )
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    keepOpenAfterSave ? MudsnoteColors.primary : MudsnoteColors.card,
+                    in: Capsule()
+                )
+                .overlay {
+                    Capsule().stroke(
+                        MudsnoteColors.line.opacity(keepOpenAfterSave ? 0 : 1),
+                        lineWidth: 1
+                    )
+                }
+            }
+            .buttonStyle(.mudsnotePlain)
+            .accessibilityLabel("Keep open after saving")
+            .accessibilityValue(keepOpenAfterSave ? String(localized: "On") : String(localized: "Off"))
+            .accessibilityIdentifier("capture-continuous-toggle")
         }
     }
 
@@ -474,11 +506,17 @@ struct CaptureConsoleView: View {
             .accessibilityIdentifier("capture-record-audio")
 
             Button {
-                isBodyFocused = false
+                let continueCapturing = keepOpenAfterSave
+                if !continueCapturing {
+                    isBodyFocused = false
+                }
                 migrateCaptureInlineTags()
-                appModel.sendDraft(continueCapturing: false)
+                appModel.sendDraft(continueCapturing: continueCapturing)
                 selectedRoute = .text
                 selectedPhotoItem = nil
+                if continueCapturing {
+                    isBodyFocused = true
+                }
             } label: {
                 Image(systemName: appModel.isSendingDraft ? "hourglass" : "arrow.up")
             }

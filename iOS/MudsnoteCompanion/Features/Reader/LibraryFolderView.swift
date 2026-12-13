@@ -35,494 +35,6 @@ enum LibraryFileScope {
     }
 }
 
-struct LibraryFolderView: View {
-    @EnvironmentObject private var appModel: AppModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var isSearchFocused = false
-    var folder: LibraryFolderNode
-    @State private var isCreatingFolder = false
-    @State private var isRenamingFolder = false
-    @State private var isConfirmingDelete = false
-    @State private var folderName = ""
-    @State private var isSelecting = false
-    @State private var selectedPaths = Set<String>()
-    @State private var searchQuery = ""
-    @AppStorage("mudsnote.ios.noteViewStyle") private var viewStyleRawValue = NoteViewStyle.list.rawValue
-    @AppStorage("mudsnote.ios.noteSortOrder") private var sortOrderRawValue = NoteSortOrder.modified.rawValue
-    @AppStorage("mudsnote.ios.noteSortDirection") private var sortDirectionRawValue = NoteSortDirection.standard.rawValue
-    @AppStorage("mudsnote.ios.groupNotesByDate") private var groupByDate = true
-
-    private var currentFolder: LibraryFolderNode {
-        appModel.allFolders.first { $0.id == folder.id } ?? folder
-    }
-
-    private var directFiles: [RecentMarkdownFile] {
-        appModel.libraryFiles.filter {
-            ($0.relativePath as NSString).deletingLastPathComponent == folder.relativePath
-        }
-    }
-
-    private var sortOrder: NoteSortOrder {
-        NoteSortOrder(rawValue: sortOrderRawValue) ?? .modified
-    }
-    private var sortDirection: NoteSortDirection {
-        NoteSortDirection(rawValue: sortDirectionRawValue) ?? .standard
-    }
-    private var viewStyle: NoteViewStyle {
-        NoteViewStyle(rawValue: viewStyleRawValue) ?? .list
-    }
-    private var pinnedFiles: [RecentMarkdownFile] {
-        NoteListPresentation.sorted(
-            directFiles.filter(\.isPinned),
-            by: sortOrder,
-            direction: sortDirection
-        )
-    }
-    private var otherSections: [NoteDateSection] {
-        NoteListPresentation.sections(
-            for: directFiles.filter { !$0.isPinned },
-            sortedBy: sortOrder,
-            direction: sortDirection,
-            groupByDate: groupByDate
-        )
-    }
-    private var moveDestinations: [LibraryFolderNode] {
-        appModel.allFolders.filter {
-            $0.relativePath != currentFolder.relativePath
-                && !$0.relativePath.hasPrefix(currentFolder.relativePath + "/")
-        }
-    }
-    private var selectedFiles: [RecentMarkdownFile] {
-        directFiles.filter { selectedPaths.contains($0.relativePath) }
-    }
-    private var normalizedSearchQuery: String {
-        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    private var scopedSearchResults: [MarkdownSearchResult] {
-        let directPaths = Set(directFiles.map(\.relativePath))
-        return appModel.searchResults.filter { result in
-            guard case .file(let file) = result.destination else { return false }
-            return directPaths.contains(file.relativePath)
-        }
-    }
-    private var searchIsPending: Bool {
-        appModel.isSearching || appModel.completedSearchQuery != normalizedSearchQuery
-    }
-
-    private func buildFolderSnapshot() -> (
-        folder: LibraryFolderNode,
-        direct: [RecentMarkdownFile],
-        pinned: [RecentMarkdownFile],
-        sections: [NoteDateSection]
-    ) {
-        let folder = currentFolder
-        let direct = directFiles
-        let order = sortOrder
-        let dir = sortDirection
-        let pinned = NoteListPresentation.sorted(direct.filter(\.isPinned), by: order, direction: dir)
-        let sections = NoteListPresentation.sections(
-            for: direct.filter { !$0.isPinned },
-            sortedBy: order,
-            direction: dir,
-            groupByDate: groupByDate
-        )
-        return (folder, direct, pinned, sections)
-    }
-
-    var body: some View {
-        Group {
-            if !normalizedSearchQuery.isEmpty {
-                NoteListSearchResultsView(
-                    query: normalizedSearchQuery,
-                    results: scopedSearchResults,
-                    isPending: searchIsPending
-                ) { result in
-                    isSearchFocused = false
-                    appModel.openSearchResult(result)
-                }
-            } else {
-                let snapshot = buildFolderSnapshot()
-                VStack(alignment: .leading, spacing: 0) {
-                    NotesListCountLabel(count: snapshot.direct.count)
-
-                    if viewStyle == .gallery {
-                        folderGallery(
-                            folder: snapshot.folder,
-                            direct: snapshot.direct,
-                            pinned: snapshot.pinned,
-                            sections: snapshot.sections
-                        )
-                    } else {
-                        List {
-                            if !isSelecting {
-                                ForEach(snapshot.folder.children) { child in
-                                    NavigationLink {
-                                        LibraryFolderView(folder: child)
-                                    } label: {
-                                        LibraryFolderRow(
-                                            title: child.name,
-                                            subtitle: child.relativePath,
-                                            systemImage: "folder.fill",
-                                            count: child.totalNoteCount
-                                        )
-                                    }
-                                    .accessibilityIdentifier("folder-row-\(child.relativePath)")
-                                    .modifier(FolderLifecycleActions(folder: child))
-                                }
-                            }
-
-                            if !snapshot.pinned.isEmpty {
-                                Section {
-                                    ForEach(snapshot.pinned) { file in
-                                        noteRow(file)
-                                    }
-                                } header: {
-                                    NotesListSectionHeader(title: String(localized: "Pinned"))
-                                }
-                            }
-                            ForEach(snapshot.sections) { section in
-                                Section {
-                                    ForEach(section.files) { file in
-                                        noteRow(file)
-                                    }
-                                } header: {
-                                    if let title = section.title {
-                                        NotesListSectionHeader(title: title)
-                                    } else if !snapshot.pinned.isEmpty {
-                                        NotesListSectionHeader(title: String(localized: "Notes"))
-                                    }
-                                }
-                            }
-
-                            if snapshot.folder.children.isEmpty, snapshot.direct.isEmpty {
-                                ContentUnavailableView("No Notes", systemImage: "folder")
-                                    .listRowBackground(Color.clear)
-                            }
-                        }
-                        .listStyle(.insetGrouped)
-                        .listSectionSpacing(22)
-                        .scrollContentBackground(.hidden)
-                    }
-                }
-            }
-        }
-        .background(MudsnoteColors.canvas)
-        .refreshable {
-            await appModel.refreshInbox()
-        }
-        .navigationTitle(
-            isSelecting
-                ? String(
-                    format: String(localized: "notes.selected.format"),
-                    locale: .current,
-                    selectedPaths.count
-                )
-                : currentFolder.name
-        )
-        .toolbar {
-            folderNavigationToolbar
-        }
-        .safeAreaInset(edge: .bottom) {
-            if isSelecting {
-                SelectedNotesActionBar(
-                    files: selectedFiles,
-                    destinations: moveDestinations,
-                    finish: finishSelecting
-                )
-            }
-        }
-        .toolbar {
-            folderBottomToolbar
-        }
-        .notesNativeToolbarSearch(
-            text: $searchQuery,
-            isPresented: $isSearchFocused
-        )
-        .notesGlassBottomToolbar()
-        .alert("New Folder", isPresented: $isCreatingFolder) {
-            TextField("Folder Name", text: $folderName)
-            Button("Cancel", role: .cancel) {}
-            Button("Create") {
-                let name = folderName
-                let parent = currentFolder.relativePath
-                Task { _ = await appModel.createFolder(named: name, parent: parent) }
-            }
-            .disabled(folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .alert("Rename Folder", isPresented: $isRenamingFolder) {
-            TextField("Folder Name", text: $folderName)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") {
-                let name = folderName
-                let target = currentFolder
-                Task {
-                    if await appModel.renameFolder(target, to: name) {
-                        dismiss()
-                    }
-                }
-            }
-            .disabled(folderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .confirmationDialog(
-            "Delete Folder?",
-            isPresented: $isConfirmingDelete,
-            titleVisibility: .visible
-        ) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete Notes", role: .destructive) {
-                let target = currentFolder
-                Task {
-                    if await appModel.deleteFolder(target) {
-                        dismiss()
-                    }
-                }
-            }
-        } message: {
-            Text("Notes in this folder will move to Recently Deleted. Other files will be preserved.")
-        }
-        .onChange(of: directFiles.map(\.relativePath)) { _, paths in
-            selectedPaths.formIntersection(paths)
-        }
-        .task(id: NotesListSearchTaskID(
-            query: normalizedSearchQuery,
-            libraryRevision: appModel.libraryRevision
-        )) {
-            guard !normalizedSearchQuery.isEmpty else {
-                appModel.clearSearch()
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled else { return }
-            await appModel.searchLibrary(query: normalizedSearchQuery)
-        }
-        .onDisappear {
-            isSearchFocused = false
-            appModel.clearSearch()
-        }
-    }
-
-    @ToolbarContentBuilder
-    private var folderNavigationToolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            if isSelecting {
-                Button(selectedPaths.count == directFiles.count ? "Deselect All" : "Select All") {
-                    toggleAllFolderNotesSelection()
-                }
-                .accessibilityIdentifier("toggle-select-all-notes")
-            }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            if isSelecting {
-                Button("Done") { finishSelecting() }
-                    .accessibilityIdentifier("finish-note-selection")
-            } else {
-                folderActionsMenu
-            }
-        }
-    }
-
-    private var folderActionsMenu: some View {
-        Menu {
-            Button {
-                isSelecting = true
-            } label: {
-                Label("Select Notes", systemImage: "checkmark.circle")
-            }
-            Divider()
-            Button {
-                folderName = ""
-                isCreatingFolder = true
-            } label: {
-                Label("New Folder", systemImage: "folder.badge.plus")
-            }
-            Button {
-                folderName = currentFolder.name
-                isRenamingFolder = true
-            } label: {
-                Label("Rename Folder", systemImage: "pencil")
-            }
-            folderMoveMenu
-            Button {
-                appModel.createNote(inFolder: currentFolder.relativePath)
-            } label: {
-                Label("New Note", systemImage: "square.and.pencil")
-            }
-            Button(role: .destructive) {
-                isConfirmingDelete = true
-            } label: {
-                Label("Delete Folder", systemImage: "trash")
-            }
-            Divider()
-            NoteViewStyleMenuContent(viewStyleRawValue: $viewStyleRawValue)
-            Divider()
-            NoteListSortMenuContent(
-                sortOrderRawValue: $sortOrderRawValue,
-                sortDirectionRawValue: $sortDirectionRawValue,
-                groupByDate: $groupByDate
-            )
-        } label: {
-            Image(systemName: "ellipsis")
-        }
-        .accessibilityLabel("Folder Actions")
-        .accessibilityIdentifier("folder-actions")
-    }
-
-    private var folderMoveMenu: some View {
-        Menu {
-            if currentFolder.relativePath.contains("/") {
-                Button {
-                    moveCurrentFolder(to: nil)
-                } label: {
-                    Label("Top Level", systemImage: "tray")
-                }
-            }
-            ForEach(moveDestinations) { destination in
-                Button {
-                    moveCurrentFolder(to: destination)
-                } label: {
-                    Label(destination.relativePath, systemImage: "folder")
-                }
-            }
-        } label: {
-            Label("Move Folder", systemImage: "folder.badge.arrow.forward")
-        }
-    }
-
-    private func toggleAllFolderNotesSelection() {
-        if selectedPaths.count == directFiles.count {
-            selectedPaths.removeAll()
-        } else {
-            selectedPaths = Set(directFiles.map(\.relativePath))
-        }
-    }
-
-    private func moveCurrentFolder(to destination: LibraryFolderNode?) {
-        let target = currentFolder
-        Task {
-            let moved = await appModel.moveFolder(target, to: destination)
-            if moved { dismiss() }
-        }
-    }
-
-    @ToolbarContentBuilder
-    private var folderBottomToolbar: some ToolbarContent {
-        if !isSelecting {
-            NotesBottomCommandBar(
-                searchText: $searchQuery,
-                searchFocused: $isSearchFocused,
-                voiceInput: {
-                    isSearchFocused = false
-                    appModel.showCapture(.audio, inFolder: currentFolder.relativePath)
-                },
-                newNote: {
-                    isSearchFocused = false
-                    appModel.showCapture(.text, inFolder: currentFolder.relativePath)
-                }
-            )
-        }
-    }
-
-    private func folderGallery(
-        folder: LibraryFolderNode,
-        direct: [RecentMarkdownFile],
-        pinned: [RecentMarkdownFile],
-        sections: [NoteDateSection]
-    ) -> some View {
-        let imagesByPath = appModel.imageAttachmentsByPath
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
-                if !isSelecting, !folder.children.isEmpty {
-                    VStack(spacing: 0) {
-                        ForEach(folder.children) { child in
-                            NavigationLink {
-                                LibraryFolderView(folder: child)
-                            } label: {
-                                LibraryFolderRow(
-                                    title: child.name,
-                                    subtitle: child.relativePath,
-                                    systemImage: "folder.fill",
-                                    count: child.totalNoteCount
-                                )
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                            }
-                            .buttonStyle(.mudsnotePlain)
-                            .accessibilityIdentifier("folder-row-\(child.relativePath)")
-                            .modifier(FolderLifecycleActions(folder: child))
-                        }
-                    }
-                    .background(MudsnoteColors.card, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(MudsnoteColors.line, lineWidth: 1)
-                    }
-                }
-
-                if !pinned.isEmpty {
-                    NoteGallerySection(
-                        title: String(localized: "Pinned"),
-                        files: pinned,
-                        dateBasis: sortOrder.dateBasis,
-                        galleryImagesByPath: imagesByPath,
-                        isSelecting: isSelecting,
-                        selectedPaths: selectedPaths,
-                        toggleSelection: toggleSelection
-                    )
-                }
-                ForEach(sections) { section in
-                    NoteGallerySection(
-                        title: section.title ?? (!pinned.isEmpty ? String(localized: "Notes") : nil),
-                        files: section.files,
-                        dateBasis: sortOrder.dateBasis,
-                        galleryImagesByPath: imagesByPath,
-                        isSelecting: isSelecting,
-                        selectedPaths: selectedPaths,
-                        toggleSelection: toggleSelection
-                    )
-                }
-
-                if folder.children.isEmpty, direct.isEmpty {
-                    ContentUnavailableView("No Notes", systemImage: "folder")
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 60)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-        }
-        .accessibilityIdentifier("note-gallery")
-    }
-
-    @ViewBuilder
-    private func noteRow(_ file: RecentMarkdownFile) -> some View {
-        if isSelecting {
-            SelectableNoteFileRow(
-                file: file,
-                dateBasis: sortOrder.dateBasis,
-                showsFolder: false,
-                isSelected: selectedPaths.contains(file.relativePath)
-            ) {
-                if !selectedPaths.insert(file.relativePath).inserted {
-                    selectedPaths.remove(file.relativePath)
-                }
-            }
-        } else {
-            NoteFileButton(file: file, dateBasis: sortOrder.dateBasis, showsFolder: false)
-        }
-    }
-
-    private func finishSelecting() {
-        selectedPaths.removeAll()
-        isSelecting = false
-    }
-
-    private func toggleSelection(_ file: RecentMarkdownFile) {
-        if !selectedPaths.insert(file.relativePath).inserted {
-            selectedPaths.remove(file.relativePath)
-        }
-    }
-}
-
 struct FolderLifecycleActions: ViewModifier {
     @EnvironmentObject private var appModel: AppModel
     var folder: LibraryFolderNode
@@ -701,209 +213,160 @@ struct FolderLifecycleActions: ViewModifier {
     }
 }
 
-struct SelectableNoteFileRow: View {
-    var file: RecentMarkdownFile
-    var dateBasis: NoteDateBasis
-    var showsFolder = true
-    var isSelected: Bool
-    var toggle: () -> Void
+struct HomeActiveTagFilterBar: View {
+    var tags: [String]
+    var removeTag: (String) -> Void
+    var clearAll: () -> Void
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 12) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(isSelected ? NotesCloneColors.folderYellow : MudsnoteColors.muted)
-                RecentFileRow(
-                    file: file,
-                    dateBasis: dateBasis,
-                    showsFolder: showsFolder
-                )
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.mudsnotePlain)
-        .accessibilityIdentifier("selectable-note-row-\(file.id)")
-    }
-}
-
-struct SelectedNotesActionBar: View {
-    @EnvironmentObject private var appModel: AppModel
-    @State private var isConfirmingDelete = false
-    var files: [RecentMarkdownFile]
-    var destinations: [LibraryFolderNode]
-    var finish: () -> Void
-
-    private var canMoveOrDelete: Bool {
-        !files.isEmpty && files.allSatisfy(appModel.canReorganize)
-    }
-
-    private var canDelete: Bool {
-        !files.isEmpty && files.allSatisfy(appModel.canMoveToRecentlyDeleted)
-    }
-
-    private var shouldPin: Bool {
-        !files.allSatisfy(\.isPinned)
-    }
-
-    private var canMoveToTopLevel: Bool {
-        files.contains {
-            !(($0.relativePath as NSString).deletingLastPathComponent).isEmpty
-        }
-    }
-
-    private var availableDestinations: [LibraryFolderNode] {
-        destinations.filter { destination in
-            files.contains {
-                ($0.relativePath as NSString).deletingLastPathComponent
-                    != destination.relativePath
-            }
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 22) {
-            Text(
-                String(
-                    format: String(localized: "notes.selected.format"),
-                    locale: .current,
-                    files.count
-                )
-            )
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(MudsnoteColors.muted)
-            .frame(minWidth: 68, alignment: .leading)
-
-            Spacer(minLength: 0)
-
-            Menu {
-                if canMoveToTopLevel {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(tags, id: \.self) { tag in
                     Button {
-                        let selected = files
-                        Task {
-                            if await appModel.moveNotes(selected, toFolder: nil) {
-                                finish()
-                            }
-                        }
+                        removeTag(tag)
                     } label: {
-                        Label("Top Level", systemImage: "tray")
-                    }
-                }
-                ForEach(availableDestinations) { destination in
-                    Button(destination.relativePath) {
-                        let selected = files
-                        Task {
-                            if await appModel.moveNotes(
-                                selected,
-                                toFolder: destination.relativePath
-                            ) {
-                                finish()
-                            }
+                        HStack(spacing: 5) {
+                            Text(tag.hasPrefix("#") ? tag : "#\(tag)")
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
                         }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(MudsnoteColors.primaryForeground)
+                        .padding(.horizontal, 11)
+                        .frame(height: 32)
+                        .background(MudsnoteColors.primary, in: Capsule())
                     }
+                    .buttonStyle(.mudsnotePlain)
+                    .accessibilityLabel("Remove \(tag) filter")
+                    .accessibilityIdentifier("active-home-tag-\(tag)")
                 }
-            } label: {
-                Image(systemName: "folder")
-                    .frame(width: 34, height: 34)
-            }
-            .disabled(
-                !canMoveOrDelete
-                    || (!canMoveToTopLevel && availableDestinations.isEmpty)
-            )
-            .accessibilityLabel("Move Selected Notes")
-            .accessibilityIdentifier("move-selected-notes")
 
-            Button {
-                let selected = files
-                let pin = shouldPin
-                Task {
-                    if await appModel.setPinned(selected, isPinned: pin) {
-                        finish()
-                    }
-                }
-            } label: {
-                Image(systemName: shouldPin ? "pin" : "pin.slash")
-                    .frame(width: 34, height: 34)
-            }
-            .disabled(files.isEmpty)
-            .accessibilityLabel(shouldPin ? "Pin Selected Notes" : "Unpin Selected Notes")
-            .accessibilityIdentifier("pin-selected-notes")
-
-            Button(role: .destructive) {
-                isConfirmingDelete = true
-            } label: {
-                Image(systemName: "trash")
-                    .frame(width: 34, height: 34)
-            }
-            .disabled(!canDelete)
-            .accessibilityLabel("Delete Selected Notes")
-            .accessibilityIdentifier("delete-selected-notes")
-        }
-        .font(.title3)
-        .foregroundStyle(MudsnoteColors.text)
-        .padding(.horizontal, 18)
-        .frame(height: 58)
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .top) {
-            Rectangle().fill(MudsnoteColors.line).frame(height: 1)
-        }
-        .confirmationDialog(
-            "Delete Selected Notes?",
-            isPresented: $isConfirmingDelete,
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) {
-                let selected = files
-                Task {
-                    if await appModel.moveToRecentlyDeleted(selected) {
-                        finish()
-                    }
+                if tags.count > 1 {
+                    Button("Clear", action: clearAll)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(MudsnoteColors.muted)
+                        .padding(.horizontal, 10)
+                        .frame(height: 32)
+                        .background(MudsnoteColors.noteCard, in: Capsule())
+                        .overlay {
+                            Capsule().stroke(MudsnoteColors.line, lineWidth: 1)
+                        }
+                        .buttonStyle(.mudsnotePlain)
+                        .accessibilityIdentifier("clear-home-tag-filters")
                 }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("You can restore these notes later from Recently Deleted.")
         }
+        .accessibilityIdentifier("home-active-tag-bar")
     }
 }
 
-struct NoteGallerySection: View {
-    var title: String?
-    var files: [RecentMarkdownFile]
-    var dateBasis: NoteDateBasis
-    var galleryImagesByPath: [String: LibraryAttachment] = [:]
-    var isSelecting: Bool
-    var selectedPaths: Set<String>
-    var toggleSelection: (RecentMarkdownFile) -> Void
+struct HomeDailyReviewCard: View {
+    var pick: DailyReviewSelector.Pick
+    var open: () -> Void
+    var shuffle: () -> Void
+    var dismiss: () -> Void
+
+    private var ageLabel: String {
+        if pick.isOnThisDay {
+            return String(localized: "On This Day")
+        }
+        return String(
+            format: String(localized: "review.days_ago.format"),
+            locale: .current,
+            pick.daysAgo
+        )
+    }
+
+    private var preview: String {
+        NoteCardDisplayText.deduplicatedPreview(
+            title: pick.file.title,
+            preview: pick.file.preview
+        )
+    }
 
     var body: some View {
-        Section {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(files) { file in
-                    let galleryImage = file.galleryImagePath.flatMap { galleryImagesByPath[$0] }
-                    if isSelecting {
-                        SelectableNoteGalleryCard(
-                            file: file,
-                            dateBasis: dateBasis,
-                            galleryImage: galleryImage,
-                            isSelected: selectedPaths.contains(file.relativePath)
-                        ) {
-                            toggleSelection(file)
-                        }
-                    } else {
-                        NoteGalleryFileButton(file: file, dateBasis: dateBasis)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(MudsnoteColors.meta)
+                Text("Daily Review")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(MudsnoteColors.muted)
+                Text("·")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(MudsnoteColors.meta.opacity(0.6))
+                Text(ageLabel)
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(MudsnoteColors.meta)
+
+                Spacer(minLength: 8)
+
+                Button(action: shuffle) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(MudsnoteColors.meta)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.mudsnotePlain)
+                .accessibilityLabel("Another note")
+                .accessibilityIdentifier("daily-review-shuffle")
+
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(MudsnoteColors.meta)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.mudsnotePlain)
+                .accessibilityLabel("Hide Daily Review")
+                .accessibilityIdentifier("daily-review-dismiss")
+            }
+
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(pick.file.title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(MudsnoteColors.text)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    if !preview.isEmpty {
+                        Text(preview)
+                            .font(.subheadline)
+                            .foregroundStyle(MudsnoteColors.muted)
+                            .lineSpacing(2.5)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                    }
+
+                    if !pick.file.tags.isEmpty {
+                        NoteCardTagsStrip(tags: pick.file.tags, maxVisibleCount: 3)
+                            .padding(.top, 2)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-        } header: {
-            if let title {
-                Text(title)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(MudsnoteColors.text)
-                    .padding(.vertical, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            .buttonStyle(.mudsnotePlain)
+            .accessibilityIdentifier("daily-review-open")
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            MudsnoteColors.noteCard,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(MudsnoteColors.line, lineWidth: 1)
+        }
+        .accessibilityIdentifier("daily-review-card")
     }
 }
 
@@ -913,7 +376,9 @@ struct HomeTimelineCardSection: View {
     var dateBasis: NoteDateBasis = .modified
     var isSelecting: Bool
     var selectedIDs: Set<String>
+    var activeTagKeys: Set<String> = []
     var toggleSelection: (HomeTimelineEntry) -> Void
+    var onTagTap: ((String) -> Void)? = nil
 
     var body: some View {
         Section {
@@ -931,7 +396,9 @@ struct HomeTimelineCardSection: View {
                         galleryImage: galleryImage,
                         isSelecting: isSelecting,
                         isSelected: selectedIDs.contains(entry.id),
-                        toggleSelection: { toggleSelection(entry) }
+                        activeTagKeys: activeTagKeys,
+                        toggleSelection: { toggleSelection(entry) },
+                        onTagTap: onTagTap
                     )
                     .task(id: entry.fileNeedingContent?.relativePath) {
                         guard let file = entry.fileNeedingContent else { return }
@@ -1026,7 +493,9 @@ struct HomeTimelineGalleryEntryButton: View {
     var galleryImage: LibraryAttachment? = nil
     var isSelecting: Bool
     var isSelected: Bool
+    var activeTagKeys: Set<String> = []
     var toggleSelection: () -> Void
+    var onTagTap: ((String) -> Void)? = nil
 
     var body: some View {
         if isSelecting {
@@ -1038,9 +507,19 @@ struct HomeTimelineGalleryEntryButton: View {
         } else {
             switch entry {
             case .file(let file):
-                NoteGalleryFileButton(file: file, dateBasis: dateBasis)
+                NoteGalleryFileButton(
+                    file: file,
+                    dateBasis: dateBasis,
+                    galleryImage: galleryImage,
+                    activeTagKeys: activeTagKeys,
+                    onTagTap: onTagTap
+                )
             case .memo(let memo):
-                HomeMemoCardButton(memo: memo)
+                HomeMemoCardButton(
+                    memo: memo,
+                    activeTagKeys: activeTagKeys,
+                    onTagTap: onTagTap
+                )
             }
         }
     }
@@ -1129,6 +608,72 @@ struct HomeTimelineListEntryButton: View {
     }
 }
 
+struct HomeMemoActionMenuItems: View {
+    @EnvironmentObject private var appModel: AppModel
+    var memo: MemoBlock
+    var onTag: () -> Void
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = memo.body
+        } label: {
+            Label("Copy", systemImage: "doc.on.doc")
+        }
+        Button {
+            appModel.pinMemo(memo)
+        } label: {
+            Label("Pin", systemImage: "pin")
+        }
+        Button(action: onTag) {
+            Label("Tag", systemImage: "number")
+        }
+        Button {
+            Task { _ = await appModel.convertMemoToMarkdownFile(memo) }
+        } label: {
+            Label("Convert to Note", systemImage: "doc.badge.plus")
+        }
+        Button(role: .destructive) {
+            appModel.deleteMemo(memo)
+        } label: {
+            Label("Delete", systemImage: "trash")
+        }
+    }
+}
+
+struct HomeMemoMoreMenu: View {
+    @EnvironmentObject private var appModel: AppModel
+    @State private var isTagPickerPresented = false
+    var memo: MemoBlock
+
+    var body: some View {
+        Menu {
+            HomeMemoActionMenuItems(
+                memo: memo,
+                onTag: { isTagPickerPresented = true }
+            )
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(MudsnoteColors.meta)
+                .frame(width: 44, height: 38)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.mudsnotePlain)
+        .accessibilityLabel("Note Actions")
+        .accessibilityIdentifier("card-more-memo-\(memo.id)")
+        .sheet(isPresented: $isTagPickerPresented) {
+            NoteTagPickerView(
+                noteText: memo.body,
+                existingTags: memo.tags,
+                addTag: { tag in
+                    await appModel.addTag(tag, to: memo)
+                }
+            )
+            .environmentObject(appModel)
+        }
+    }
+}
+
 struct HomeMemoLifecycleActions: ViewModifier {
     @EnvironmentObject private var appModel: AppModel
     @State private var isTagPickerPresented = false
@@ -1137,26 +682,10 @@ struct HomeMemoLifecycleActions: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contextMenu {
-                Button {
-                    UIPasteboard.general.string = memo.body
-                } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
-                }
-                Button {
-                    appModel.pinMemo(memo)
-                } label: {
-                    Label("Pin", systemImage: "pin")
-                }
-                Button {
-                    isTagPickerPresented = true
-                } label: {
-                    Label("Tag", systemImage: "number")
-                }
-                Button(role: .destructive) {
-                    appModel.deleteMemo(memo)
-                } label: {
-                    Label("Delete", systemImage: "trash")
-                }
+                HomeMemoActionMenuItems(
+                    memo: memo,
+                    onTag: { isTagPickerPresented = true }
+                )
             }
             .sheet(isPresented: $isTagPickerPresented) {
                 NoteTagPickerView(
@@ -1174,16 +703,117 @@ struct HomeMemoLifecycleActions: ViewModifier {
 struct HomeMemoCardButton: View {
     @EnvironmentObject private var appModel: AppModel
     var memo: MemoBlock
+    var activeTagKeys: Set<String> = []
+    var onTagTap: ((String) -> Void)? = nil
+
+    private var contentLines: [String] {
+        memo.body
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private var title: String {
+        contentLines.first?
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#>*+- "))
+            ?? String(localized: "Untitled memo")
+    }
+
+    private var preview: String { contentLines.dropFirst().joined(separator: "\n") }
 
     var body: some View {
-        Button {
-            appModel.selectedMemo = memo
-        } label: {
-            HomeMemoCard(memo: memo)
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                appModel.selectedMemo = memo
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Text(memo.dateText)
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(MudsnoteColors.meta)
+                            .lineLimit(1)
+
+                        Text("·")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(MudsnoteColors.meta.opacity(0.6))
+
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "tray")
+                                .font(.caption2.weight(.medium))
+                            Text("Inbox")
+                                .lineLimit(1)
+                        }
+                        .font(.caption)
+                        .foregroundStyle(MudsnoteColors.meta)
+
+                        Spacer(minLength: 8)
+
+                        if memo.hasUncheckedChecklist {
+                            Image(systemName: "checklist")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(MudsnoteColors.meta)
+                        }
+                        if memo.hasAttachments {
+                            Image(systemName: "paperclip")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(MudsnoteColors.meta)
+                        }
+                    }
+                    .padding(.trailing, 28)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(title)
+                            .font(preview.isEmpty ? .subheadline : .callout.weight(.semibold))
+                            .foregroundStyle(MudsnoteColors.text)
+                            .lineSpacing(preview.isEmpty ? 3 : 1.5)
+                            .lineLimit(preview.isEmpty ? 6 : 2)
+                            .multilineTextAlignment(.leading)
+
+                        if !preview.isEmpty {
+                            Text(preview)
+                                .font(.subheadline)
+                                .foregroundStyle(MudsnoteColors.muted)
+                                .lineSpacing(3)
+                                .lineLimit(5)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, memo.tags.isEmpty ? 14 : 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.mudsnotePlain)
+            .accessibilityIdentifier("home-memo-card-\(memo.id)")
+            .modifier(HomeMemoLifecycleActions(memo: memo))
+
+            if !memo.tags.isEmpty {
+                NoteCardTagsStrip(
+                    tags: memo.tags,
+                    activeTagKeys: activeTagKeys,
+                    onTagTap: onTagTap
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
+            }
         }
-        .buttonStyle(.mudsnotePlain)
-        .accessibilityIdentifier("home-memo-card-\(memo.id)")
-        .modifier(HomeMemoLifecycleActions(memo: memo))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            MudsnoteColors.noteCard,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(MudsnoteColors.line, lineWidth: 1)
+        }
+        .overlay(alignment: .topTrailing) {
+            HomeMemoMoreMenu(memo: memo)
+                .padding(.top, 2)
+                .padding(.trailing, 2)
+        }
     }
 }
 
@@ -1380,6 +1010,8 @@ struct HomeCompactMemoListRow: View {
 struct NoteCardTagsStrip: View {
     var tags: [String]
     var maxVisibleCount = 5
+    var activeTagKeys: Set<String> = []
+    var onTagTap: ((String) -> Void)? = nil
 
     private var visibleTags: [String] {
         Array(tags.prefix(maxVisibleCount))
@@ -1392,13 +1024,21 @@ struct NoteCardTagsStrip: View {
     var body: some View {
         FlowLayout(spacing: 6, rowSpacing: 6) {
             ForEach(visibleTags, id: \.self) { tag in
-                Text(tag.hasPrefix("#") ? tag : "#\(tag)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(MudsnoteColors.muted)
-                    .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(MudsnoteColors.tagBackground, in: Capsule())
+                let displayTag = tag.hasPrefix("#") ? tag : "#\(tag)"
+                let isActive = activeTagKeys.contains(MarkdownTagSyntax.key(tag))
+                if let onTagTap {
+                    Button {
+                        onTagTap(tag)
+                    } label: {
+                        tagLabel(displayTag, isActive: isActive)
+                    }
+                    .buttonStyle(.mudsnotePlain)
+                    .accessibilityLabel(displayTag)
+                    .accessibilityAddTraits(isActive ? .isSelected : [])
+                    .accessibilityIdentifier("card-tag-\(displayTag)")
+                } else {
+                    tagLabel(displayTag, isActive: isActive)
+                }
             }
             if overflowCount > 0 {
                 Text("+\(overflowCount)")
@@ -1411,6 +1051,19 @@ struct NoteCardTagsStrip: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func tagLabel(_ text: String, isActive: Bool) -> some View {
+        Text(text)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(isActive ? MudsnoteColors.primaryForeground : MudsnoteColors.muted)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                isActive ? MudsnoteColors.primary : MudsnoteColors.tagBackground,
+                in: Capsule()
+            )
     }
 }
 
@@ -1516,57 +1169,157 @@ struct HomeMemoCard: View {
     }
 }
 
-struct HomeMemoListRow: View {
-    var memo: MemoBlock
-
-    private var lines: [String] {
-        memo.body
-            .split(separator: "\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-    }
-
-    var body: some View {
-        NotesListRowContent(
-            title: lines.first?.trimmingCharacters(in: CharacterSet(charactersIn: "#>*+- "))
-                ?? String(localized: "Untitled memo"),
-            dateText: memo.dateText.split(separator: " ").last.map(String.init) ?? memo.dateText,
-            preview: lines.dropFirst().joined(separator: "\n"),
-            folderName: String(localized: "Inbox"),
-            hasAttachments: memo.hasAttachments,
-            hasUncheckedChecklist: memo.hasUncheckedChecklist
-        )
-    }
-}
-
 struct HomeSelectedNotesActionBar: View {
-    var count: Int
+    @EnvironmentObject private var appModel: AppModel
+    var selectedFiles: [RecentMarkdownFile]
+    var selectedMemos: [MemoBlock]
+    var destinations: [LibraryFolderNode]
     var delete: () -> Void
+    var finish: () -> Void
+    @State private var isTagPickerPresented = false
+
+    private var totalCount: Int {
+        selectedFiles.count + selectedMemos.count
+    }
+
+    private var canMoveFiles: Bool {
+        !selectedFiles.isEmpty
+            && selectedMemos.isEmpty
+            && selectedFiles.allSatisfy(appModel.canReorganize)
+    }
+
+    private var canPinFiles: Bool {
+        !selectedFiles.isEmpty && selectedMemos.isEmpty
+    }
+
+    private var shouldPin: Bool {
+        !selectedFiles.allSatisfy(\.isPinned)
+    }
+
+    private var canMoveToTopLevel: Bool {
+        selectedFiles.contains {
+            !(($0.relativePath as NSString).deletingLastPathComponent).isEmpty
+        }
+    }
+
+    private var availableDestinations: [LibraryFolderNode] {
+        destinations.filter { destination in
+            selectedFiles.contains {
+                ($0.relativePath as NSString).deletingLastPathComponent
+                    != destination.relativePath
+            }
+        }
+    }
 
     var body: some View {
-        HStack {
+        HStack(spacing: 14) {
             Text(
                 String(
                     format: String(localized: "notes.selected.format"),
                     locale: .current,
-                    count
+                    totalCount
                 )
             )
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(MudsnoteColors.muted)
+            .lineLimit(1)
+
             Spacer(minLength: 0)
-            Button(role: .destructive, action: delete) {
-                Image(systemName: "trash").frame(width: 44, height: 44)
+
+            Menu {
+                if canMoveToTopLevel {
+                    Button {
+                        let files = selectedFiles
+                        Task {
+                            if await appModel.moveNotes(files, toFolder: nil) {
+                                finish()
+                            }
+                        }
+                    } label: {
+                        Label("Top Level", systemImage: "tray")
+                    }
+                }
+                ForEach(availableDestinations) { destination in
+                    Button(destination.relativePath) {
+                        let files = selectedFiles
+                        Task {
+                            if await appModel.moveNotes(
+                                files,
+                                toFolder: destination.relativePath
+                            ) {
+                                finish()
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "folder")
+                    .frame(width: 44, height: 44)
             }
-            .disabled(count == 0)
+            .disabled(
+                !canMoveFiles
+                    || (!canMoveToTopLevel && availableDestinations.isEmpty)
+            )
+            .accessibilityLabel("Move Selected Notes")
+            .accessibilityIdentifier("move-selected-home-notes")
+
+            Button {
+                let files = selectedFiles
+                let pin = shouldPin
+                Task {
+                    if await appModel.setPinned(files, isPinned: pin) {
+                        finish()
+                    }
+                }
+            } label: {
+                Image(systemName: shouldPin ? "pin" : "pin.slash")
+                    .frame(width: 44, height: 44)
+            }
+            .disabled(!canPinFiles)
+            .accessibilityLabel(shouldPin ? "Pin Selected Notes" : "Unpin Selected Notes")
+            .accessibilityIdentifier("pin-selected-home-notes")
+
+            Button {
+                isTagPickerPresented = true
+            } label: {
+                Image(systemName: "number")
+                    .frame(width: 44, height: 44)
+            }
+            .disabled(totalCount == 0)
+            .accessibilityLabel("Tag Selected Notes")
+            .accessibilityIdentifier("tag-selected-home-notes")
+
+            Button(role: .destructive, action: delete) {
+                Image(systemName: "trash")
+                    .frame(width: 44, height: 44)
+            }
+            .disabled(totalCount == 0)
             .accessibilityLabel("Delete Selected Notes")
             .accessibilityIdentifier("delete-selected-home-notes")
         }
+        .font(.title3)
+        .foregroundStyle(MudsnoteColors.text)
         .padding(.horizontal, 18)
         .frame(height: 58)
         .background(.ultraThinMaterial)
         .overlay(alignment: .top) {
             Rectangle().fill(MudsnoteColors.line).frame(height: 1)
+        }
+        .sheet(isPresented: $isTagPickerPresented) {
+            NoteTagPickerView(
+                noteText: selectedFiles.map(\.title).joined(separator: "\n"),
+                existingTags: [],
+                addTag: { tag in
+                    let succeeded = await appModel.addTag(
+                        tag,
+                        toFiles: selectedFiles,
+                        memos: selectedMemos
+                    )
+                    if succeeded { finish() }
+                    return succeeded
+                }
+            )
+            .environmentObject(appModel)
         }
     }
 }
@@ -1574,43 +1327,202 @@ struct HomeSelectedNotesActionBar: View {
 struct NoteGalleryFileButton: View {
     @EnvironmentObject private var appModel: AppModel
     var file: RecentMarkdownFile
-    var dateBasis: NoteDateBasis
-
-    var body: some View {
-        Button {
-            appModel.openFile(file)
-        } label: {
-            NoteGalleryCard(
-                file: file,
-                dateBasis: dateBasis,
-                galleryImage: file.galleryImagePath.flatMap { appModel.imageAttachmentsByPath[$0] }
-            )
-        }
-        .buttonStyle(.mudsnotePlain)
-        .accessibilityIdentifier("markdown-file-row-\(file.id)")
-        .modifier(NoteLifecycleActions(file: file))
-    }
-}
-
-struct SelectableNoteGalleryCard: View {
-    var file: RecentMarkdownFile
-    var dateBasis: NoteDateBasis
+    var dateBasis: NoteDateBasis = .modified
     var galleryImage: LibraryAttachment? = nil
-    var isSelected: Bool
-    var toggle: () -> Void
+    var activeTagKeys: Set<String> = []
+    var onTagTap: ((String) -> Void)? = nil
+
+    private var resolvedGalleryImage: LibraryAttachment? {
+        galleryImage ?? file.galleryImagePath.flatMap { appModel.imageAttachmentsByPath[$0] }
+    }
+
+    private var displayedDate: Date { dateBasis.date(for: file) }
+
+    private var dateText: String {
+        NoteGalleryCard.formattedDate(displayedDate)
+    }
+
+    private var folderName: String? {
+        let parent = (file.relativePath as NSString).deletingLastPathComponent
+        return parent.isEmpty ? nil : (parent as NSString).lastPathComponent
+    }
+
+    private var displayedPreview: String {
+        NoteCardDisplayText.deduplicatedPreview(title: file.title, preview: file.preview)
+    }
+
+    private var hasChecklist: Bool {
+        !file.galleryChecklistItems.isEmpty
+    }
+
+    private var hasBottomSections: Bool {
+        hasChecklist || resolvedGalleryImage != nil || !file.tags.isEmpty
+    }
 
     var body: some View {
-        Button(action: toggle) {
-            NoteGalleryCard(
-                file: file,
-                dateBasis: dateBasis,
-                galleryImage: galleryImage,
-                isSelecting: true,
-                isSelected: isSelected
-            )
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                appModel.openFile(file)
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Text(dateText)
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(MudsnoteColors.meta)
+                            .lineLimit(1)
+
+                        if let folderName {
+                            Text("·")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(MudsnoteColors.meta.opacity(0.6))
+
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "folder")
+                                    .font(.caption2.weight(.medium))
+                                Text(folderName)
+                                    .lineLimit(1)
+                                    .accessibilityIdentifier("gallery-folder-\(file.id)")
+                            }
+                            .font(.caption)
+                            .foregroundStyle(MudsnoteColors.meta)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        if file.isPinned {
+                            Image(systemName: "pin.fill")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(NotesCloneColors.folderYellow)
+                                .accessibilityLabel("Pinned")
+                                .accessibilityIdentifier("pin-indicator-\(file.id)")
+                        }
+
+                        if file.hasAttachments, resolvedGalleryImage == nil {
+                            Image(systemName: "paperclip")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(MudsnoteColors.meta)
+                        }
+                    }
+                    .padding(.trailing, 28)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(file.title)
+                            .font(.callout.weight(.semibold))
+                            .foregroundStyle(MudsnoteColors.text)
+                            .lineSpacing(1.5)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+
+                        if !hasChecklist, !displayedPreview.isEmpty {
+                            Text(displayedPreview)
+                                .font(.subheadline)
+                                .foregroundStyle(MudsnoteColors.muted)
+                                .lineSpacing(3)
+                                .lineLimit(resolvedGalleryImage == nil ? 5 : 3)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, hasBottomSections ? 8 : 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.mudsnotePlain)
+            .accessibilityIdentifier("markdown-file-row-\(file.id)")
+            .accessibilityHint("Open Markdown file")
+            .modifier(NoteLifecycleActions(file: file))
+
+            if hasChecklist {
+                interactiveChecklist(maximumItems: resolvedGalleryImage == nil ? 4 : 3)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, (resolvedGalleryImage != nil || !file.tags.isEmpty) ? 8 : 10)
+            }
+
+            if let image = resolvedGalleryImage {
+                Button {
+                    appModel.openFile(file)
+                } label: {
+                    AttachmentImageThumbnail(attachment: image)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: (hasChecklist || !displayedPreview.isEmpty) ? 148 : 176)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(MudsnoteColors.line, lineWidth: 1)
+                        }
+                }
+                .buttonStyle(.mudsnotePlain)
+                .padding(.horizontal, 16)
+                .padding(.top, 2)
+                .padding(.bottom, !file.tags.isEmpty ? 10 : 14)
+            }
+
+            if !file.tags.isEmpty {
+                NoteCardTagsStrip(
+                    tags: file.tags,
+                    activeTagKeys: activeTagKeys,
+                    onTagTap: onTagTap
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 2)
+                .padding(.bottom, 14)
+            }
         }
-        .buttonStyle(.mudsnotePlain)
-        .accessibilityIdentifier("selectable-note-row-\(file.id)")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            MudsnoteColors.noteCard,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(MudsnoteColors.line, lineWidth: 1)
+        }
+        .overlay(alignment: .topTrailing) {
+            NoteCardMoreMenu(file: file)
+                .padding(.top, 2)
+                .padding(.trailing, 2)
+        }
+    }
+
+    private func interactiveChecklist(maximumItems: Int) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(file.galleryChecklistItems.prefix(maximumItems).enumerated()), id: \.offset) { index, item in
+                HStack(alignment: .center, spacing: 2) {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        appModel.toggleChecklistItem(at: index, in: file)
+                    } label: {
+                        Image(systemName: item.isChecked ? "checkmark.circle.fill" : "circle")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(
+                                item.isChecked ? NotesCloneColors.folderYellow : MudsnoteColors.meta
+                            )
+                            .frame(width: 30, height: 30)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.mudsnotePlain)
+                    .accessibilityLabel(item.isChecked ? "Completed \(item.text)" : "Incomplete \(item.text)")
+                    .accessibilityIdentifier("card-checklist-\(file.id)-\(index)")
+
+                    Button {
+                        appModel.openFile(file)
+                    } label: {
+                        Text(item.text)
+                            .font(.subheadline)
+                            .foregroundStyle(item.isChecked ? MudsnoteColors.meta : MudsnoteColors.muted)
+                            .strikethrough(item.isChecked)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.mudsnotePlain)
+                }
+            }
+        }
     }
 }
 
@@ -1623,15 +1535,19 @@ struct NoteGalleryCard: View {
 
     private var displayedDate: Date { dateBasis.date(for: file) }
 
-    private var dateText: String {
+    static func formattedDate(_ date: Date) -> String {
         let calendar = Calendar.autoupdatingCurrent
-        if calendar.isDateInToday(displayedDate) {
-            return displayedDate.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) {
+            return date.formatted(date: .omitted, time: .shortened)
         }
-        if calendar.component(.year, from: displayedDate) == calendar.component(.year, from: Date()) {
-            return displayedDate.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        if calendar.component(.year, from: date) == calendar.component(.year, from: Date()) {
+            return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
         }
-        return displayedDate.formatted(.dateTime.year().month(.abbreviated).day())
+        return date.formatted(.dateTime.year().month(.abbreviated).day())
+    }
+
+    private var dateText: String {
+        Self.formattedDate(displayedDate)
     }
 
     private var folderName: String? {

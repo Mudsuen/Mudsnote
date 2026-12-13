@@ -92,6 +92,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var defaultCaptureFolderPath: String?
     @Published private(set) var recentCaptureFolders: [LibraryFolderNode] = []
     @Published private(set) var currentLibraryID = ""
+    @Published private(set) var legacyInboxMemoCount = 0
 
     let libraryState = LibraryDomainState()
     let captureState = CaptureDomainState()
@@ -293,7 +294,8 @@ final class AppModel: ObservableObject {
 
     func showCapture(
         _ route: CaptureRoute = .text,
-        inFolder relativeFolderPath: String? = nil
+        inFolder relativeFolderPath: String? = nil,
+        prefilledTags: [String] = []
     ) {
         endCaptureSession()
         captureSessionID = UUID()
@@ -303,6 +305,13 @@ final class AppModel: ObservableObject {
         } else if !draft.canSend {
             captureTargetWasExplicitlySelected = false
             draft.target = .folder(defaultCaptureFolderPath)
+        }
+        if !draft.canSend, draft.tags.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !prefilledTags.isEmpty {
+            let normalized = prefilledTags.compactMap(MarkdownTagSyntax.normalizedTag)
+            if !normalized.isEmpty {
+                draft.tags = normalized.joined(separator: " ")
+            }
         }
         captureRoute = route
         isCapturePresented = true
@@ -968,6 +977,190 @@ final class AppModel: ObservableObject {
             return false
         }
     }
+
+    @discardableResult
+    func addTag(
+        _ input: String,
+        toFiles files: [RecentMarkdownFile],
+        memos: [MemoBlock] = []
+    ) async -> Bool {
+        guard let tag = MarkdownTagSyntax.normalizedTag(input) else {
+            statusToast = .error(String(localized: "Enter a valid tag name."))
+            return false
+        }
+        guard !files.isEmpty || !memos.isEmpty else { return false }
+        var changedAny = false
+        var failedAny = false
+        for file in files {
+            do {
+                let document = try await fileStore.loadMarkdownDocument(
+                    relativePath: file.relativePath
+                )
+                guard let markdown = MarkdownTagSyntax.adding(tag, to: document.markdown) else {
+                    continue
+                }
+                if markdown == document.markdown {
+                    changedAny = true
+                    continue
+                }
+                _ = try await fileStore.saveMarkdownDocument(
+                    relativePath: document.relativePath,
+                    markdown: markdown,
+                    expectedMarkdown: document.markdown
+                )
+                changedAny = true
+            } catch {
+                failedAny = true
+            }
+        }
+        for memo in memos {
+            do {
+                try await fileStore.applyInboxMutation(.addTag(memoID: memo.id, tag: tag))
+                changedAny = true
+            } catch {
+                failedAny = true
+            }
+        }
+        await refreshInbox()
+        await refreshActiveSearchIfNeeded()
+        if failedAny {
+            statusToast = .error(String(localized: "Some notes could not be tagged."))
+            return changedAny
+        }
+        statusToast = .saved(String(localized: "Tagged"))
+        return changedAny
+    }
+
+    func toggleChecklistItem(at index: Int, in file: RecentMarkdownFile) {
+        guard file.galleryChecklistItems.indices.contains(index) else { return }
+        if let fileIdx = libraryFiles.firstIndex(where: { $0.relativePath == file.relativePath }),
+           libraryFiles[fileIdx].galleryChecklistItems.indices.contains(index) {
+            libraryFiles[fileIdx].galleryChecklistItems[index].isChecked.toggle()
+            libraryFiles[fileIdx].hasUncheckedChecklist = libraryFiles[fileIdx]
+                .galleryChecklistItems
+                .contains { !$0.isChecked }
+            libraryRevision += 1
+        }
+        Task {
+            do {
+                let document = try await fileStore.loadMarkdownDocument(
+                    relativePath: file.relativePath
+                )
+                guard let updated = MarkdownChecklistToggle.toggling(
+                    itemAt: index,
+                    in: document.markdown
+                ) else {
+                    await refreshInbox()
+                    return
+                }
+                _ = try await fileStore.saveMarkdownDocument(
+                    relativePath: document.relativePath,
+                    markdown: updated,
+                    expectedMarkdown: document.markdown
+                )
+                await refreshInbox()
+                await refreshActiveSearchIfNeeded()
+            } catch {
+                statusToast = .error(error.localizedDescription)
+                await refreshInbox()
+            }
+        }
+    }
+
+    @discardableResult
+    func convertMemoToMarkdownFile(_ memo: MemoBlock) async -> Bool {
+        guard case .ready(let root) = folderStatus else { return false }
+        let draft = CaptureDraft(
+            body: memo.body,
+            tags: memo.tags.joined(separator: " "),
+            target: .folder(defaultCaptureFolderPath),
+            createdAt: Self.memoDateFormatter.date(from: memo.dateText) ?? Date()
+        )
+        do {
+            let created = try await foregroundCaptureWriter(fileStore, draft, root)
+            applyCreatedProjection(created)
+            try await fileStore.applyInboxMutation(.delete(memoID: memo.id))
+            if selectedMemo?.id == memo.id {
+                selectedMemo = nil
+            }
+            await refreshInbox()
+            await refreshActiveSearchIfNeeded()
+            statusToast = .saved(String(localized: "Converted to Note"))
+            return true
+        } catch {
+            statusToast = .error(error.localizedDescription)
+            return false
+        }
+    }
+
+    @discardableResult
+    func refreshLegacyInboxMemoCount() async -> Int {
+        let memos = await loadLegacyInboxMemos()
+        legacyInboxMemoCount = memos.count
+        return memos.count
+    }
+
+    func loadLegacyInboxMemos() async -> [MemoBlock] {
+        if !inboxItems.isEmpty {
+            return inboxItems
+        }
+        guard libraryFiles.contains(where: { $0.relativePath == "Inbox.md" }) else {
+            return []
+        }
+        guard let document = try? await fileStore.loadMarkdownDocument(relativePath: "Inbox.md") else {
+            return []
+        }
+        return InboxParser.parse(document.markdown)
+    }
+
+    @discardableResult
+    func convertAllInboxMemosToNotes() async -> Int {
+        guard case .ready(let root) = folderStatus else { return 0 }
+        let memos = await loadLegacyInboxMemos()
+        guard !memos.isEmpty else { return 0 }
+        var converted = 0
+        for memo in memos {
+            let draft = CaptureDraft(
+                body: memo.body,
+                tags: memo.tags.joined(separator: " "),
+                target: .folder(defaultCaptureFolderPath),
+                createdAt: Self.memoDateFormatter.date(from: memo.dateText) ?? Date()
+            )
+            do {
+                let created = try await foregroundCaptureWriter(fileStore, draft, root)
+                applyCreatedProjection(created)
+                try await fileStore.applyInboxMutation(.delete(memoID: memo.id))
+                converted += 1
+            } catch {
+                continue
+            }
+        }
+        selectedMemo = nil
+        await refreshInbox()
+        await refreshActiveSearchIfNeeded()
+        _ = await refreshLegacyInboxMemoCount()
+        if converted > 0 {
+            statusToast = .saved(
+                String(
+                    format: String(localized: "memos.converted.format"),
+                    locale: .current,
+                    converted
+                )
+            )
+        } else {
+            statusToast = .error(String(localized: "Could not convert legacy memos"))
+        }
+        return converted
+    }
+
+    private static let memoDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter
+    }()
 
     @discardableResult
     func renameTag(_ tag: String, to name: String) async -> Bool {

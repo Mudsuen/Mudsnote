@@ -42,7 +42,7 @@ struct OnboardingFolderView: View {
                 Text("Choose a Markdown Folder")
                     .font(.system(.title3, design: .rounded, weight: .semibold))
                     .foregroundStyle(MudsnoteColors.text)
-                Text("Mudsnote only writes to the iCloud Drive folder you authorize. Markdown and attachments remain ordinary files.")
+                Text("Mnote only writes to the iCloud Drive folder you authorize. Markdown and attachments remain ordinary files.")
                     .font(.system(.callout, design: .rounded))
                     .foregroundStyle(MudsnoteColors.muted)
                     .multilineTextAlignment(.center)

@@ -3,8 +3,11 @@ import SwiftUI
 struct SettingsRulesView: View {
     @EnvironmentObject private var appModel: AppModel
     @State private var isDiscardRecoveryPresented = false
+    @State private var isConvertingLegacyMemos = false
     @AppStorage("mudsnote.ios.appearance") private var appearanceRawValue =
         MudsnoteAppearance.system.rawValue
+    @AppStorage("mudsnote.ios.showDailyReview") private var showDailyReview = true
+    @AppStorage("mudsnote.ios.continuousCapture") private var continuousCapture = false
     var chooseFolder: () -> Void
 
     var body: some View {
@@ -34,6 +37,34 @@ struct SettingsRulesView: View {
                 }
                 .accessibilityValue(appModel.defaultCaptureFolderLabel)
                 .accessibilityIdentifier("default-capture-folder-link")
+
+                if appModel.legacyInboxMemoCount > 0 {
+                    Button {
+                        guard !isConvertingLegacyMemos else { return }
+                        isConvertingLegacyMemos = true
+                        Task {
+                            _ = await appModel.convertAllInboxMemosToNotes()
+                            isConvertingLegacyMemos = false
+                        }
+                    } label: {
+                        HStack {
+                            Label(
+                                String(
+                                    format: String(localized: "memos.convert_legacy.format"),
+                                    locale: .current,
+                                    appModel.legacyInboxMemoCount
+                                ),
+                                systemImage: "doc.badge.plus"
+                            )
+                            Spacer()
+                            if isConvertingLegacyMemos {
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(isConvertingLegacyMemos)
+                    .accessibilityIdentifier("convert-legacy-inbox-memos")
+                }
             }
 
             Section("Appearance") {
@@ -45,6 +76,16 @@ struct SettingsRulesView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("appearance-picker")
+
+                Toggle(isOn: $showDailyReview) {
+                    Label("Daily Review", systemImage: "clock.arrow.circlepath")
+                }
+                .accessibilityIdentifier("settings-daily-review-toggle")
+
+                Toggle(isOn: $continuousCapture) {
+                    Label("Keep Capture Open", systemImage: "repeat")
+                }
+                .accessibilityIdentifier("settings-continuous-capture-toggle")
             }
 
             Section("Storage") {
@@ -76,8 +117,8 @@ struct SettingsRulesView: View {
             Section("Privacy") {
                 Label {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("No Mudsnote Account")
-                        Text("Mudsnote does not upload your notes. Sync and backup behavior follows the folder provider you choose.")
+                        Text("No Mnote Account")
+                        Text("Mnote does not upload your notes. Sync and backup behavior follows the folder provider you choose.")
                             .font(.caption)
                             .foregroundStyle(MudsnoteColors.muted)
                     }
@@ -144,6 +185,9 @@ struct SettingsRulesView: View {
         .scrollContentBackground(.hidden)
         .background(MudsnoteColors.canvas)
         .navigationTitle("Settings")
+        .task {
+            _ = await appModel.refreshLegacyInboxMemoCount()
+        }
         .alert("Discard Unrecoverable Draft?", isPresented: $isDiscardRecoveryPresented) {
             Button("Cancel", role: .cancel) {}
             Button("Discard", role: .destructive) {

@@ -185,8 +185,10 @@ struct HomeNoteOptionsMenu: View {
     @Binding var sortOrderRawValue: String
     @Binding var sortDirectionRawValue: String
     @Binding var groupByDate: Bool
+    @Binding var showDailyReview: Bool
     var selectNotes: () -> Void
     var viewAttachments: () -> Void
+    var openRandomNote: () -> Void
 
     var body: some View {
         HomeNoteOptionsButton(
@@ -194,8 +196,10 @@ struct HomeNoteOptionsMenu: View {
             sortOrderRawValue: $sortOrderRawValue,
             sortDirectionRawValue: $sortDirectionRawValue,
             groupByDate: $groupByDate,
+            showDailyReview: $showDailyReview,
             selectNotes: selectNotes,
-            viewAttachments: viewAttachments
+            viewAttachments: viewAttachments,
+            openRandomNote: openRandomNote
         )
         .frame(width: 28, height: 28)
     }
@@ -206,8 +210,10 @@ struct HomeNoteOptionsButton: UIViewRepresentable {
     @Binding var sortOrderRawValue: String
     @Binding var sortDirectionRawValue: String
     @Binding var groupByDate: Bool
+    @Binding var showDailyReview: Bool
     var selectNotes: () -> Void
     var viewAttachments: () -> Void
+    var openRandomNote: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -240,6 +246,7 @@ struct HomeNoteOptionsButton: UIViewRepresentable {
             var sortOrderRawValue: String
             var sortDirectionRawValue: String
             var groupByDate: Bool
+            var showDailyReview: Bool
         }
 
         var parent: HomeNoteOptionsButton
@@ -254,7 +261,8 @@ struct HomeNoteOptionsButton: UIViewRepresentable {
                 viewStyleRawValue: parent.viewStyleRawValue,
                 sortOrderRawValue: parent.sortOrderRawValue,
                 sortDirectionRawValue: parent.sortDirectionRawValue,
-                groupByDate: parent.groupByDate
+                groupByDate: parent.groupByDate,
+                showDailyReview: parent.showDailyReview
             )
             guard force || state != presentedState else { return }
             button.menu = makeMenu(for: state)
@@ -304,7 +312,23 @@ struct HomeNoteOptionsButton: UIViewRepresentable {
                 options: .displayInline,
                 children: [selectAction, sortMenu, groupMenu, attachmentsAction]
             )
-            return UIMenu(children: [viewGroup, commandGroup])
+
+            let randomAction = UIAction(
+                title: String(localized: "Random Note"),
+                image: UIImage(systemName: "shuffle")
+            ) { [weak self] _ in self?.parent.openRandomNote() }
+            let dailyReviewAction = UIAction(
+                title: String(localized: "Daily Review"),
+                image: UIImage(systemName: "clock.arrow.circlepath"),
+                state: state.showDailyReview ? .on : .off
+            ) { [weak self] _ in
+                self?.parent.showDailyReview.toggle()
+            }
+            let reviewGroup = UIMenu(
+                options: .displayInline,
+                children: [randomAction, dailyReviewAction]
+            )
+            return UIMenu(children: [viewGroup, commandGroup, reviewGroup])
         }
 
         private func sortOrderMenu(selected: NoteSortOrder) -> UIMenu {

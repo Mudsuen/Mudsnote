@@ -175,6 +175,155 @@ struct MarkdownListMetadata: Equatable {
     }
 }
 
+enum MarkdownChecklistToggle {
+    private static let markers: [(token: String, replacement: String)] = [
+        ("- [ ] ", "- [x] "),
+        ("* [ ] ", "* [x] "),
+        ("+ [ ] ", "+ [x] "),
+        ("- [x] ", "- [ ] "),
+        ("* [x] ", "* [ ] "),
+        ("+ [x] ", "+ [ ] "),
+        ("- [X] ", "- [ ] "),
+        ("* [X] ", "* [ ] "),
+        ("+ [X] ", "+ [ ] "),
+    ]
+
+    private static let inlineFormattingRegex = try! NSRegularExpression(
+        pattern: #"</?(?:u|mark)>|[*_`~]"#
+    )
+
+    static func toggling(itemAt targetIndex: Int, in markdown: String) -> String? {
+        guard targetIndex >= 0 else { return nil }
+        var lines = markdown
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        var startIndex = 0
+        if lines.first?.trimmingCharacters(in: .whitespacesAndNewlines) == "---",
+           let closingIndex = lines.indices.dropFirst().first(where: {
+               let marker = lines[$0].trimmingCharacters(in: .whitespacesAndNewlines)
+               return marker == "---" || marker == "..."
+           }) {
+            startIndex = closingIndex + 1
+        }
+
+        var activeFence: Character?
+        var seenChecklistIndex = 0
+
+        for lineIndex in startIndex..<lines.count {
+            let line = lines[lineIndex]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let marker = trimmed.first,
+               (marker == "`" || marker == "~"),
+               trimmed.prefix(3).allSatisfy({ $0 == marker }) {
+                if activeFence == nil {
+                    activeFence = marker
+                } else if activeFence == marker {
+                    activeFence = nil
+                }
+                continue
+            }
+            guard activeFence == nil else { continue }
+
+            guard let match = markers.first(where: { trimmed.hasPrefix($0.token) }) else {
+                continue
+            }
+            let rawText = trimmed.dropFirst(match.token.count).trimmingCharacters(in: .whitespaces)
+            let nsRaw = rawText as NSString
+            let stripped = inlineFormattingRegex.stringByReplacingMatches(
+                in: rawText,
+                range: NSRange(location: 0, length: nsRaw.length),
+                withTemplate: ""
+            ).trimmingCharacters(in: .whitespaces)
+            guard !stripped.isEmpty else { continue }
+
+            if seenChecklistIndex == targetIndex {
+                if let range = line.range(of: match.token) {
+                    lines[lineIndex].replaceSubrange(range, with: match.replacement)
+                    return lines.joined(separator: "\n")
+                }
+                return nil
+            }
+            seenChecklistIndex += 1
+        }
+        return nil
+    }
+}
+
+enum DailyReviewSelector {
+    struct Pick: Equatable {
+        var file: RecentMarkdownFile
+        var daysAgo: Int
+        var isOnThisDay: Bool
+    }
+
+    static func pick(
+        from files: [RecentMarkdownFile],
+        now: Date = Date(),
+        calendar: Calendar = .autoupdatingCurrent,
+        shuffleOffset: Int = 0
+    ) -> Pick? {
+        let startOfToday = calendar.startOfDay(for: now)
+        let nowComponents = calendar.dateComponents([.year, .month, .day], from: startOfToday)
+
+        let pastFiles = files
+            .filter { file in
+                let refDate = reviewDate(for: file)
+                return refDate < startOfToday
+            }
+            .sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
+        guard !pastFiles.isEmpty else { return nil }
+
+        let onThisDay = pastFiles.filter { file in
+            let comp = calendar.dateComponents([.year, .month, .day], from: reviewDate(for: file))
+            return comp.month == nowComponents.month
+                && comp.day == nowComponents.day
+                && comp.year != nowComponents.year
+        }
+        let sevenDaysAgo = calendar.date(byAdding: .day, value: -7, to: startOfToday) ?? startOfToday
+        let olderThanWeek = pastFiles.filter { reviewDate(for: $0) < sevenDaysAgo }
+
+        let pool: [RecentMarkdownFile]
+        let isOnThisDayPool: Bool
+        if !onThisDay.isEmpty, shuffleOffset == 0 {
+            pool = onThisDay
+            isOnThisDayPool = true
+        } else if !olderThanWeek.isEmpty {
+            pool = olderThanWeek
+            isOnThisDayPool = false
+        } else {
+            pool = pastFiles
+            isOnThisDayPool = false
+        }
+
+        let daySeed = (nowComponents.year ?? 2026) * 372
+            + (nowComponents.month ?? 1) * 31
+            + (nowComponents.day ?? 1)
+        let index = abs(daySeed &+ shuffleOffset) % pool.count
+        let chosen = pool[index]
+        let chosenDay = calendar.startOfDay(for: reviewDate(for: chosen))
+        let daysAgo = max(1, calendar.dateComponents([.day], from: chosenDay, to: startOfToday).day ?? 1)
+        let chosenComp = calendar.dateComponents([.year, .month, .day], from: chosenDay)
+        let isOnThisDay = isOnThisDayPool
+            || (chosenComp.month == nowComponents.month
+                && chosenComp.day == nowComponents.day
+                && chosenComp.year != nowComponents.year)
+        return Pick(file: chosen, daysAgo: daysAgo, isOnThisDay: isOnThisDay)
+    }
+
+    static func randomFile(
+        from files: [RecentMarkdownFile],
+        excluding excludedPath: String? = nil
+    ) -> RecentMarkdownFile? {
+        guard !files.isEmpty else { return nil }
+        let filtered = files.filter { $0.relativePath != excludedPath }
+        return (filtered.isEmpty ? files : filtered).randomElement()
+    }
+
+    private static func reviewDate(for file: RecentMarkdownFile) -> Date {
+        file.createdAt != .distantPast ? file.createdAt : file.modifiedAt
+    }
+}
+
 struct MarkdownLibrarySnapshot: Equatable {
     var inboxItems: [MemoBlock]
     var allFiles: [RecentMarkdownFile]

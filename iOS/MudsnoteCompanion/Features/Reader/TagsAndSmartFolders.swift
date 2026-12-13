@@ -254,43 +254,39 @@ struct SmartFolderNotesView: View {
     var body: some View {
         let matchingFiles = files
         let matchingMemos = memos
-        List {
-            if matchingFiles.isEmpty, matchingMemos.isEmpty {
-                EmptyReaderStateView(
-                    title: String(localized: "No Notes"),
-                    message: String(localized: "No notes currently match this Smart Folder.")
-                )
-                .frame(maxWidth: .infinity)
-                .listRowBackground(MudsnoteColors.canvas)
-                .listRowSeparator(.hidden)
-            }
-            if !matchingFiles.isEmpty {
-                Section("Notes") {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if matchingFiles.isEmpty, matchingMemos.isEmpty {
+                    EmptyReaderStateView(
+                        title: String(localized: "No Notes"),
+                        message: String(localized: "No notes currently match this Smart Folder.")
+                    )
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 60)
+                }
+                if !matchingFiles.isEmpty {
+                    Text("Notes")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(MudsnoteColors.text)
+                        .padding(.vertical, 4)
                     ForEach(matchingFiles) { file in
-                        NoteFileButton(file: file)
+                        NoteGalleryFileButton(file: file)
                     }
                 }
-            }
-            if !matchingMemos.isEmpty {
-                Section("Quick Notes") {
+                if !matchingMemos.isEmpty {
+                    Text("Quick Notes")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(MudsnoteColors.text)
+                        .padding(.top, matchingFiles.isEmpty ? 0 : 8)
+                        .padding(.vertical, 4)
                     ForEach(matchingMemos) { memo in
-                        MemoCardView(memo: memo)
-                            .contentShape(Rectangle())
-                            .onTapGesture { appModel.selectedMemo = memo }
-                            .listRowInsets(.init(
-                                top: 6,
-                                leading: MudsnoteSpacing.safeHorizontal,
-                                bottom: 6,
-                                trailing: MudsnoteSpacing.safeHorizontal
-                            ))
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(MudsnoteColors.canvas)
+                        HomeMemoCardButton(memo: memo)
                     }
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .background(MudsnoteColors.canvas)
         .navigationTitle(definition?.name ?? String(localized: "Smart Folder"))
         .refreshable { await appModel.refreshInbox() }
@@ -317,108 +313,100 @@ struct TagsBrowserView: View {
     var body: some View {
         let matchingFiles = files
         let matchingMemos = memos
-        List {
-            Section {
-                FlowLayout(spacing: 10, rowSpacing: 10) {
-                    ForEach(appModel.tagSummaries) { tag in
-                        Menu {
-                            Button {
-                                beginRenamingTag(tag.name)
-                            } label: {
-                                Label("Rename Tag", systemImage: "pencil")
-                            }
-                            .accessibilityLabel("Rename \(tag.name)")
-                            .accessibilityIdentifier("rename-tag-\(tag.name)")
-                            .disabled(appModel.activeTagMutation != nil)
-
-                            Button(role: .destructive) {
-                                beginDeletingTag(tag.name)
-                            } label: {
-                                Label("Delete Tag", systemImage: "trash")
-                            }
-                            .accessibilityLabel("Delete \(tag.name)")
-                            .accessibilityIdentifier("delete-tag-\(tag.name)")
-                            .disabled(appModel.activeTagMutation != nil)
-                        } label: {
-                            TagFilterChip(
-                                title: tag.name,
-                                state: filter.state(for: tag.name)
-                            )
-                        } primaryAction: {
-                            filter.cycle(tag.name)
-                        }
-                        .buttonStyle(.mudsnotePlain)
-                        .accessibilityIdentifier("tag-filter-\(tag.name)")
-                        .id(tag.name)
-                    }
-                }
-                .id(tagLayoutIdentity)
-                .padding(.vertical, 8)
-
-                if filter.included.count > 1 {
-                    Picker("Match Tags", selection: $filter.matchMode) {
-                        ForEach(TagMatchMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("tag-match-mode")
-                }
-            } footer: {
-                Text("Tap once to include a tag. Tap again to exclude it.")
-            }
-
-            if matchingFiles.isEmpty, matchingMemos.isEmpty {
-                EmptyReaderStateView(
-                    title: String(localized: "No Notes"),
-                    message: String(localized: "No notes match these tags.")
-                )
-                .frame(maxWidth: .infinity)
-                .listRowBackground(MudsnoteColors.canvas)
-                .listRowSeparator(.hidden)
-            }
-
-            if !matchingFiles.isEmpty {
-                Section("Notes") {
-                    ForEach(matchingFiles) { file in
-                        NoteFileButton(file: file)
-                    }
-                }
-            }
-
-            if !matchingMemos.isEmpty {
-                Section("Quick Notes") {
-                    ForEach(matchingMemos) { memo in
-                        MemoCardView(memo: memo)
-                            .contentShape(Rectangle())
-                            .onTapGesture { appModel.selectedMemo = memo }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    appModel.deleteMemo(memo)
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
-                                }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                    FlowLayout(spacing: 8, rowSpacing: 8) {
+                        ForEach(appModel.tagSummaries) { tag in
+                            Menu {
                                 Button {
-                                    appModel.pinMemo(memo)
+                                    beginRenamingTag(tag.name)
                                 } label: {
-                                    Label("Pin", systemImage: "pin")
+                                    Label("Rename Tag", systemImage: "pencil")
                                 }
-                                .tint(.yellow)
+                                .accessibilityLabel("Rename \(tag.name)")
+                                .accessibilityIdentifier("rename-tag-\(tag.name)")
+                                .disabled(appModel.activeTagMutation != nil)
+
+                                Button(role: .destructive) {
+                                    beginDeletingTag(tag.name)
+                                } label: {
+                                    Label("Delete Tag", systemImage: "trash")
+                                }
+                                .accessibilityLabel("Delete \(tag.name)")
+                                .accessibilityIdentifier("delete-tag-\(tag.name)")
+                                .disabled(appModel.activeTagMutation != nil)
+                            } label: {
+                                TagFilterChip(
+                                    title: tag.name,
+                                    state: filter.state(for: tag.name)
+                                )
+                            } primaryAction: {
+                                filter.cycle(tag.name)
                             }
-                            .listRowInsets(.init(
-                                top: 6,
-                                leading: MudsnoteSpacing.safeHorizontal,
-                                bottom: 6,
-                                trailing: MudsnoteSpacing.safeHorizontal
-                            ))
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(MudsnoteColors.canvas)
+                            .buttonStyle(.mudsnotePlain)
+                            .accessibilityIdentifier("tag-filter-\(tag.name)")
+                            .id(tag.name)
+                        }
+                    }
+                    .id(tagLayoutIdentity)
+
+                    if filter.included.count > 1 {
+                        Picker("Match Tags", selection: $filter.matchMode) {
+                            ForEach(TagMatchMode.allCases) { mode in
+                                Text(mode.label).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("tag-match-mode")
+                    }
+
+                    Text("Tap once to include a tag. Tap again to exclude it.")
+                        .font(.caption)
+                        .foregroundStyle(MudsnoteColors.meta)
+                }
+                .padding(14)
+                .background(
+                    MudsnoteColors.noteCard,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(MudsnoteColors.line, lineWidth: 1)
+                }
+
+                if matchingFiles.isEmpty, matchingMemos.isEmpty {
+                    EmptyReaderStateView(
+                        title: String(localized: "No Notes"),
+                        message: String(localized: "No notes match these tags.")
+                    )
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 40)
+                }
+
+                if !matchingFiles.isEmpty {
+                    Text("Notes")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(MudsnoteColors.text)
+                        .padding(.top, 4)
+                    ForEach(matchingFiles) { file in
+                        NoteGalleryFileButton(file: file)
+                    }
+                }
+
+                if !matchingMemos.isEmpty {
+                    Text("Quick Notes")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(MudsnoteColors.text)
+                        .padding(.top, 8)
+                    ForEach(matchingMemos) { memo in
+                        HomeMemoCardButton(memo: memo)
                     }
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .background(MudsnoteColors.canvas)
         .navigationTitle("All Tags")
         .refreshable { await appModel.refreshInbox() }
@@ -527,65 +515,43 @@ struct TagNotesListView: View {
     var body: some View {
         let matchingFiles = files
         let matchingMemos = memos
-        List {
-            if matchingFiles.isEmpty, matchingMemos.isEmpty {
-                EmptyReaderStateView(
-                    title: String(localized: "No Notes"),
-                    message: String(
-                        format: String(localized: "notes.none_for_tag.format"),
-                        locale: .current,
-                        tag
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if matchingFiles.isEmpty, matchingMemos.isEmpty {
+                    EmptyReaderStateView(
+                        title: String(localized: "No Notes"),
+                        message: String(
+                            format: String(localized: "notes.none_for_tag.format"),
+                            locale: .current,
+                            tag
+                        )
                     )
-                )
                     .frame(maxWidth: .infinity)
-                    .listRowBackground(MudsnoteColors.canvas)
-                    .listRowSeparator(.hidden)
-            }
-            if !matchingFiles.isEmpty {
-                Section("Notes") {
+                    .padding(.top, 60)
+                }
+                if !matchingFiles.isEmpty {
+                    Text("Notes")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(MudsnoteColors.text)
+                        .padding(.vertical, 4)
                     ForEach(matchingFiles) { file in
-                        NoteFileButton(file: file)
+                        NoteGalleryFileButton(file: file)
+                    }
+                }
+                if !matchingMemos.isEmpty {
+                    Text("Quick Notes")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(MudsnoteColors.text)
+                        .padding(.top, matchingFiles.isEmpty ? 0 : 8)
+                        .padding(.vertical, 4)
+                    ForEach(matchingMemos) { memo in
+                        HomeMemoCardButton(memo: memo)
                     }
                 }
             }
-            if !matchingMemos.isEmpty {
-                Section("Quick Notes") {
-                ForEach(matchingMemos) { memo in
-                    MemoCardView(memo: memo)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            appModel.selectedMemo = memo
-                        }
-                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                            Button {
-                                memoForTagging = memo
-                            } label: {
-                                Label("Tag", systemImage: "number")
-                            }
-                            .tint(.blue)
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                appModel.deleteMemo(memo)
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                            Button {
-                                appModel.pinMemo(memo)
-                            } label: {
-                                Label("Pin", systemImage: "pin")
-                            }
-                            .tint(.yellow)
-                        }
-                        .listRowInsets(.init(top: 6, leading: MudsnoteSpacing.safeHorizontal, bottom: 6, trailing: MudsnoteSpacing.safeHorizontal))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(MudsnoteColors.canvas)
-                }
-                }
-            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .refreshable {
             await appModel.refreshInbox()
         }

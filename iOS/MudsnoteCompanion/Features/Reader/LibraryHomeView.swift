@@ -546,6 +546,7 @@ struct LibraryHomeView: View {
     @State private var topChromeContentInset: CGFloat = 116
     @State private var expandedDirectoryPaths = Set<String>()
     @State private var selectedHomeFolderPath = ""
+    @State private var selectedHomeTags: [String] = []
     @State private var homeTimelineProjection = HomeTimelineProjection()
     @State private var homePageWindow = NoteListPageWindow()
     @State private var homeTitleScrollState = HomeTitleScrollState()
@@ -553,6 +554,9 @@ struct LibraryHomeView: View {
     @AppStorage("mudsnote.ios.homeNoteSortOrder") private var sortOrderRawValue = NoteSortOrder.modified.rawValue
     @AppStorage("mudsnote.ios.homeNoteSortDirection") private var sortDirectionRawValue = NoteSortDirection.standard.rawValue
     @AppStorage("mudsnote.ios.homeGroupNotesByDate") private var groupByDate = true
+    @AppStorage("mudsnote.ios.showDailyReview") private var showDailyReview = true
+    @State private var dailyReviewShuffleOffset = 0
+    @State private var isDailyReviewDismissedForSession = false
     @State private var isSelectingNotes = false
     @State private var selectedHomeEntryIDs = Set<String>()
     @State private var isShowingAttachments = false
@@ -623,6 +627,14 @@ struct LibraryHomeView: View {
             }
             .onChange(of: groupByDate) { _, _ in
                 refreshHomeTimelineProjection(resetPagination: true)
+            }
+            .onChange(of: selectedHomeTags) { _, _ in
+                refreshHomeTimelineProjection(resetPagination: true)
+            }
+            .onChange(of: showDailyReview) { _, enabled in
+                if enabled {
+                    isDailyReviewDismissedForSession = false
+                }
             }
             .task(id: SearchTaskID(
                 query: searchQuery,
@@ -769,8 +781,10 @@ struct LibraryHomeView: View {
                             sortOrderRawValue: $sortOrderRawValue,
                             sortDirectionRawValue: $sortDirectionRawValue,
                             groupByDate: $groupByDate,
+                            showDailyReview: $showDailyReview,
                             selectNotes: { isSelectingNotes = true },
-                            viewAttachments: { isShowingAttachments = true }
+                            viewAttachments: { isShowingAttachments = true },
+                            openRandomNote: openRandomNote
                         )
                     }
 
@@ -820,7 +834,8 @@ struct LibraryHomeView: View {
                                 .audio,
                                 inFolder: selectedHomeFolderPath.isEmpty
                                     ? nil
-                                    : selectedHomeFolderPath
+                                    : selectedHomeFolderPath,
+                                prefilledTags: selectedHomeTags
                             )
                         },
                         newNote: {
@@ -829,7 +844,8 @@ struct LibraryHomeView: View {
                                 .text,
                                 inFolder: selectedHomeFolderPath.isEmpty
                                     ? nil
-                                    : selectedHomeFolderPath
+                                    : selectedHomeFolderPath,
+                                prefilledTags: selectedHomeTags
                             )
                         }
                     )
@@ -837,9 +853,13 @@ struct LibraryHomeView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if isSelectingNotes {
+                    let selection = selectedHomeEntriesSplit
                     HomeSelectedNotesActionBar(
-                        count: selectedHomeEntryIDs.count,
-                        delete: { isConfirmingSelectedDeletion = true }
+                        selectedFiles: selection.files,
+                        selectedMemos: selection.memos,
+                        destinations: appModel.allFolders,
+                        delete: { isConfirmingSelectedDeletion = true },
+                        finish: finishSelectingHomeNotes
                     )
                 }
             }
@@ -896,6 +916,30 @@ struct LibraryHomeView: View {
                     homeLargeTitleHeader
                 }
 
+                if !selectedHomeTags.isEmpty {
+                    HomeActiveTagFilterBar(
+                        tags: selectedHomeTags,
+                        removeTag: toggleHomeTag,
+                        clearAll: clearHomeTags
+                    )
+                }
+
+                if let reviewPick = activeDailyReviewPick {
+                    HomeDailyReviewCard(
+                        pick: reviewPick,
+                        open: { appModel.openFile(reviewPick.file) },
+                        shuffle: {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            dailyReviewShuffleOffset += 1
+                        },
+                        dismiss: {
+                            withAnimation(.snappy(duration: 0.24)) {
+                                isDailyReviewDismissedForSession = true
+                            }
+                        }
+                    )
+                }
+
                 LazyVStack(alignment: .leading, spacing: 22) {
                     if appModel.isInitialLibraryLoading, homeTimelineProjection.sections.isEmpty {
                         ProgressView("Loading Notes…")
@@ -907,15 +951,18 @@ struct LibraryHomeView: View {
                                 "No Notes",
                                 systemImage: "note.text",
                                 description: Text(
-                                    selectedHomeFolderPath.isEmpty
-                                        ? "Create a note or swipe right to open your folders."
-                                        : "This folder has no notes yet."
+                                    !selectedHomeTags.isEmpty
+                                        ? "No notes match the selected tags."
+                                        : selectedHomeFolderPath.isEmpty
+                                            ? "Create a note or swipe right to open your folders."
+                                            : "This folder has no notes yet."
                                 )
                             )
                             .frame(maxWidth: .infinity)
                             .padding(.top, 60)
                         }
                     } else {
+                        let activeKeys = activeHomeTagKeys
                         ForEach(homeTimelineProjection.sections) { section in
                             if viewStyle == .gallery {
                                 HomeTimelineCardSection(
@@ -923,7 +970,9 @@ struct LibraryHomeView: View {
                                     dateBasis: sortOrder.dateBasis,
                                     isSelecting: isSelectingNotes,
                                     selectedIDs: selectedHomeEntryIDs,
-                                    toggleSelection: toggleHomeSelection
+                                    activeTagKeys: activeKeys,
+                                    toggleSelection: toggleHomeSelection,
+                                    onTagTap: toggleHomeTag
                                 )
                             } else {
                                 HomeTimelineListSection(
@@ -956,18 +1005,91 @@ struct LibraryHomeView: View {
         .accessibilityIdentifier(homeContentIdentifier)
     }
 
+    private var activeHomeTagKeys: Set<String> {
+        Set(selectedHomeTags.map(MarkdownTagSyntax.key))
+    }
+
+    private func matchesSelectedHomeTags(_ tags: [String]) -> Bool {
+        let requiredKeys = activeHomeTagKeys
+        guard !requiredKeys.isEmpty else { return true }
+        let candidateKeys = Set(tags.map(MarkdownTagSyntax.key))
+        return requiredKeys.isSubset(of: candidateKeys)
+    }
+
+    private var activeDailyReviewPick: DailyReviewSelector.Pick? {
+        guard showDailyReview,
+              !isDailyReviewDismissedForSession,
+              !isSelectingNotes,
+              selectedHomeFolderPath.isEmpty,
+              selectedHomeTags.isEmpty else {
+            return nil
+        }
+        return DailyReviewSelector.pick(
+            from: appModel.libraryFiles,
+            shuffleOffset: dailyReviewShuffleOffset
+        )
+    }
+
+    private func toggleHomeTag(_ tag: String) {
+        let normalized = MarkdownTagSyntax.normalizedTag(tag) ?? tag
+        let key = MarkdownTagSyntax.key(normalized)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if let existingIndex = selectedHomeTags.firstIndex(where: {
+            MarkdownTagSyntax.key($0) == key
+        }) {
+            selectedHomeTags.remove(at: existingIndex)
+        } else {
+            selectedHomeTags.append(normalized)
+        }
+    }
+
+    private func clearHomeTags() {
+        selectedHomeTags.removeAll()
+    }
+
+    private func selectHomeTagFromDrawer(_ tag: String) {
+        let normalized = MarkdownTagSyntax.normalizedTag(tag) ?? tag
+        selectedHomeFolderPath = ""
+        searchFolderPath = ""
+        persistLibraryFolderSelection()
+        selectedHomeTags = [normalized]
+        selectedHomeEntryIDs.removeAll()
+        homeTitleScrollState.reset()
+        Task { @MainActor in
+            await Task.yield()
+            refreshHomeTimelineProjection(resetPagination: true)
+            closeDirectory()
+        }
+    }
+
+    private func openRandomNote() {
+        let pool = allHomeSelectableEntries.compactMap { entry -> RecentMarkdownFile? in
+            if case .file(let file) = entry { return file }
+            return nil
+        }
+        guard let pick = DailyReviewSelector.randomFile(
+            from: pool.isEmpty ? appModel.libraryFiles : pool,
+            excluding: appModel.selectedDocument?.relativePath
+        ) else { return }
+        appModel.openFile(pick)
+    }
+
     private func makeHomeTimelineProjection() -> HomeTimelineProjection {
         let folderPath = selectedHomeFolderPath
         let visibleFiles = appModel.libraryFiles.filter { file in
-            guard !folderPath.isEmpty else { return true }
-            return HomeFolderScope.contains(
-                fileRelativePath: file.relativePath,
-                folderRelativePath: folderPath
-            )
+            let matchesFolder = folderPath.isEmpty
+                || HomeFolderScope.contains(
+                    fileRelativePath: file.relativePath,
+                    folderRelativePath: folderPath
+                )
+            return matchesFolder && matchesSelectedHomeTags(file.tags)
         }
+        let visibleMemos = folderPath.isEmpty
+            ? appModel.inboxItems.filter { matchesSelectedHomeTags($0.tags) }
+            : []
         let unsortedEntries = (
             visibleFiles.map(HomeTimelineEntry.file)
-                + (folderPath.isEmpty ? appModel.inboxItems.map(HomeTimelineEntry.memo) : [])
+                + visibleMemos.map(HomeTimelineEntry.memo)
         )
         let entries = unsortedEntries.sorted { lhs, rhs in
             let standard: Bool
@@ -1175,14 +1297,30 @@ struct LibraryHomeView: View {
     private var allHomeSelectableEntries: [HomeTimelineEntry] {
         let folderPath = selectedHomeFolderPath
         let files = appModel.libraryFiles.filter { file in
-            guard !folderPath.isEmpty else { return true }
-            return HomeFolderScope.contains(
-                fileRelativePath: file.relativePath,
-                folderRelativePath: folderPath
-            )
+            let matchesFolder = folderPath.isEmpty
+                || HomeFolderScope.contains(
+                    fileRelativePath: file.relativePath,
+                    folderRelativePath: folderPath
+                )
+            return matchesFolder && matchesSelectedHomeTags(file.tags)
         }
-        return files.map(HomeTimelineEntry.file)
-            + (folderPath.isEmpty ? appModel.inboxItems.map(HomeTimelineEntry.memo) : [])
+        let memos = folderPath.isEmpty
+            ? appModel.inboxItems.filter { matchesSelectedHomeTags($0.tags) }
+            : []
+        return files.map(HomeTimelineEntry.file) + memos.map(HomeTimelineEntry.memo)
+    }
+
+    private var selectedHomeEntriesSplit: (files: [RecentMarkdownFile], memos: [MemoBlock]) {
+        let selected = allHomeSelectableEntries.filter { selectedHomeEntryIDs.contains($0.id) }
+        var files: [RecentMarkdownFile] = []
+        var memos: [MemoBlock] = []
+        for entry in selected {
+            switch entry {
+            case .file(let file): files.append(file)
+            case .memo(let memo): memos.append(memo)
+            }
+        }
+        return (files, memos)
     }
 
     private var allHomeEntryIDs: Set<String> {
@@ -1338,6 +1476,7 @@ struct LibraryHomeView: View {
     private func selectAllNotes() {
         selectedHomeFolderPath = ""
         searchFolderPath = ""
+        selectedHomeTags.removeAll()
         persistLibraryFolderSelection()
         selectedHomeEntryIDs.removeAll()
         homeTitleScrollState.reset()
@@ -1351,6 +1490,7 @@ struct LibraryHomeView: View {
     private func selectHomeFolder(_ folder: LibraryFolderNode) {
         selectedHomeFolderPath = folder.relativePath
         searchFolderPath = folder.relativePath
+        selectedHomeTags.removeAll()
         persistLibraryFolderSelection()
         selectedHomeEntryIDs.removeAll()
         homeTitleScrollState.reset()
@@ -1658,18 +1798,25 @@ struct LibraryHomeView: View {
             if compactDirectoryTags {
                 FlowLayout(spacing: 8, rowSpacing: 8) {
                     ForEach(appModel.tagSummaries) { tag in
-                        NavigationLink {
-                            TagNotesListView(tag: tag.name)
+                        let isActive = activeHomeTagKeys.contains(MarkdownTagSyntax.key(tag.name))
+                        Button {
+                            selectHomeTagFromDrawer(tag.name)
                         } label: {
                             Text(tag.name.hasPrefix("#") ? tag.name : "#" + tag.name)
-                                .font(.subheadline)
-                                .foregroundStyle(MudsnoteColors.text)
+                                .font(.subheadline.weight(isActive ? .semibold : .regular))
+                                .foregroundStyle(
+                                    isActive ? MudsnoteColors.primaryForeground : MudsnoteColors.text
+                                )
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 8)
-                                .background(MudsnoteColors.card, in: Capsule())
+                                .background(
+                                    isActive ? MudsnoteColors.primary : MudsnoteColors.card,
+                                    in: Capsule()
+                                )
                         }
                         .buttonStyle(.mudsnotePlain)
                         .accessibilityLabel(tag.name)
+                        .accessibilityAddTraits(isActive ? .isSelected : [])
                         .accessibilityIdentifier("tag-link-\(tag.name)")
                     }
                 }
@@ -1677,8 +1824,8 @@ struct LibraryHomeView: View {
             } else {
                 notesCard {
                     ForEach(appModel.tagSummaries) { tag in
-                        NavigationLink {
-                            TagNotesListView(tag: tag.name)
+                        Button {
+                            selectHomeTagFromDrawer(tag.name)
                         } label: {
                             TagDirectoryRow(tag: tag)
                         }

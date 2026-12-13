@@ -195,8 +195,7 @@ final class MudsnoteCompanionUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(tag))
         tag.tap()
 
-        XCTAssertTrue(app.navigationBars["#project"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Notes"].exists)
+        XCTAssertTrue(app.buttons["active-home-tag-#project"].waitForExistence(timeout: 5))
         XCTAssertTrue(
             app.buttons["markdown-file-row-Projects/UI Lifecycle.md"]
                 .waitForExistence(timeout: 5)
@@ -2170,6 +2169,10 @@ final class MudsnoteCompanionUITests: XCTestCase {
             first.frame.maxY < second.frame.minY
                 || second.frame.maxY < first.frame.minY,
             "Home cards should stack vertically one note per row"
+        )
+        XCTAssertTrue(
+            app.buttons["card-more-Projects/Scroll Fixture 8.md"].exists,
+            "Single-column flomo cards should expose a tap-accessible top-right actions menu"
         )
         XCTAssertFalse(app.buttons["folder-row-Projects"].isHittable)
 

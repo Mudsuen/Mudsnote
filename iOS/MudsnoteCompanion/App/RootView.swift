@@ -1,15 +1,37 @@
 import SwiftUI
 
 enum ReaderPresentationPolicy {
+    static let longNoteAutoExpandThreshold = 1200
+
     static func detents(isEditing: Bool) -> Set<PresentationDetent> {
         isEditing ? [.large] : [.medium, .large]
+    }
+
+    static func initialDetent(
+        isEditing: Bool,
+        isNew: Bool,
+        contentLength: Int,
+        forcesFull: Bool
+    ) -> PresentationDetent {
+        if forcesFull || isEditing || isNew || contentLength >= longNoteAutoExpandThreshold {
+            return .large
+        }
+        return .medium
+    }
+
+    static func detentAfterFinishingEdit(
+        previousDetent: PresentationDetent
+    ) -> PresentationDetent {
+        previousDetent
     }
 }
 
 struct RootView: View {
     @EnvironmentObject private var appModel: AppModel
     @State private var isFolderImporterPresented = false
+    @State private var captureDetent: PresentationDetent = .medium
     @State private var readerDetent: PresentationDetent = .medium
+    @State private var readerDetentBeforeEditing: PresentationDetent = .medium
     @State private var isReaderEditing = false
 
     private var usesFullReaderForUITests: Bool {
@@ -27,7 +49,7 @@ struct RootView: View {
             Group {
                 switch appModel.folderStatus {
                 case .loading:
-                    ProgressView("Opening Mudsnote…")
+                    ProgressView("Opening Mnote…")
                         .tint(MudsnoteColors.primary)
                         .foregroundStyle(MudsnoteColors.muted)
                 case .missing:
@@ -89,9 +111,14 @@ struct RootView: View {
         }
         .sheet(isPresented: $appModel.isCapturePresented) {
             CaptureConsoleView(initialRoute: appModel.captureRoute)
-                .presentationDetents([.large])
+                .presentationDetents([.medium, .large], selection: $captureDetent)
                 .presentationDragIndicator(.visible)
                 .presentationBackground(MudsnoteColors.panel.opacity(0.96))
+        }
+        .onChange(of: appModel.isCapturePresented) { _, presented in
+            if presented {
+                captureDetent = .medium
+            }
         }
         .sheet(item: $appModel.selectedMemo) { memo in
             MarkdownPreviewView(
@@ -124,33 +151,46 @@ struct RootView: View {
                 }
         }
         .onChange(of: appModel.selectedMemo?.id) { _, id in
-            if id != nil {
-                readerDetent = usesFullReaderForUITests || appModel.noteOpenMode == .edit
-                    ? .large
-                    : .medium
+            if let memo = appModel.selectedMemo, id != nil {
+                let initial = ReaderPresentationPolicy.initialDetent(
+                    isEditing: appModel.noteOpenMode == .edit,
+                    isNew: false,
+                    contentLength: memo.body.count,
+                    forcesFull: usesFullReaderForUITests
+                )
+                readerDetent = initial
+                readerDetentBeforeEditing = initial
                 appModel.isReaderExpanded = readerDetent == .large
             } else {
                 appModel.noteOpenMode = .read
                 appModel.isReaderExpanded = false
                 isReaderEditing = false
+                readerDetentBeforeEditing = .medium
             }
         }
         .onChange(of: appModel.selectedDocument?.id) { _, id in
             if let document = appModel.selectedDocument, id != nil {
-                readerDetent = usesFullReaderForUITests
-                    || document.isNew
-                    || appModel.noteOpenMode == .edit
-                    ? .large
-                    : .medium
+                let initial = ReaderPresentationPolicy.initialDetent(
+                    isEditing: appModel.noteOpenMode == .edit,
+                    isNew: document.isNew,
+                    contentLength: document.markdown.count,
+                    forcesFull: usesFullReaderForUITests
+                )
+                readerDetent = initial
+                readerDetentBeforeEditing = initial
                 appModel.isReaderExpanded = readerDetent == .large
             } else {
                 appModel.noteOpenMode = .read
                 appModel.isReaderExpanded = false
                 isReaderEditing = false
+                readerDetentBeforeEditing = .medium
             }
         }
         .onChange(of: readerDetent) { _, detent in
             appModel.isReaderExpanded = detent == .large
+            if !isReaderEditing {
+                readerDetentBeforeEditing = detent
+            }
         }
     }
 
@@ -175,19 +215,29 @@ struct RootView: View {
     }
 
     private func expandReaderForEditing() {
+        if !isReaderEditing {
+            readerDetentBeforeEditing = readerDetent
+        }
         appModel.noteOpenMode = .edit
         readerDetent = .large
         appModel.isReaderExpanded = true
     }
 
     private func updateReaderEditing(_ isEditing: Bool) {
+        let wasEditing = isReaderEditing
         isReaderEditing = isEditing
         if isEditing {
+            if !wasEditing {
+                readerDetentBeforeEditing = readerDetent
+            }
             expandReaderForEditing()
         } else if appModel.selectedMemo != nil || appModel.selectedDocument != nil {
             appModel.noteOpenMode = .read
-            readerDetent = .medium
-            appModel.isReaderExpanded = false
+            let restored = ReaderPresentationPolicy.detentAfterFinishingEdit(
+                previousDetent: readerDetentBeforeEditing
+            )
+            readerDetent = restored
+            appModel.isReaderExpanded = restored == .large
         }
     }
 }

@@ -4073,7 +4073,7 @@ enum MarkdownLifecycleError: LocalizedError, Equatable {
         case .invalidNoteName:
             String(localized: "Enter a valid note name.")
         case .folderContainsUnsupportedItems:
-            String(localized: "This folder contains files Mudsnote will not delete.")
+            String(localized: "This folder contains files Mnote will not delete.")
         case .invalidConflictCopy:
             String(localized: "This file is not a recoverable conflict copy.")
         case .batchRollbackFailed:

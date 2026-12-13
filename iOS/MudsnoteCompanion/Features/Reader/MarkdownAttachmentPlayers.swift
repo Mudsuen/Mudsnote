@@ -119,7 +119,7 @@ struct AudioAttachmentPlayer: View {
             )
             saveError = nil
             saveMessage = String(
-                format: String(localized: "Saved as %@ in Files > On My iPhone > Mudsnote > Saved Audio"),
+                format: String(localized: "Saved as %@ in Files > On My iPhone > Mnote > Saved Audio"),
                 locale: .current,
                 savedURL.lastPathComponent
             )

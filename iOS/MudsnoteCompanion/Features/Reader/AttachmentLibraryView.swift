@@ -418,7 +418,7 @@ struct RecentFileRow: View {
 
     private var folderName: String {
         let parent = (file.relativePath as NSString).deletingLastPathComponent
-        return parent.isEmpty ? String(localized: "Mudsnote") : (parent as NSString).lastPathComponent
+        return parent.isEmpty ? String(localized: "Mnote") : (parent as NSString).lastPathComponent
     }
 
     var body: some View {
@@ -531,42 +531,6 @@ struct NotesListRowContent: View {
             Label("Has Attachments", systemImage: "paperclip")
                 .labelStyle(.iconOnly)
                 .accessibilityLabel("Has Attachments")
-        }
-    }
-}
-
-struct MemoCardView: View {
-    var memo: MemoBlock
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(memo.dateText)
-                    .font(.system(.caption, design: .rounded, weight: .medium))
-                    .foregroundStyle(MudsnoteColors.muted)
-                Spacer()
-                if !memo.tags.isEmpty {
-                    Text(memo.tags.prefix(2).joined(separator: " "))
-                        .font(.caption2)
-                        .foregroundStyle(MudsnoteColors.muted)
-                        .lineLimit(1)
-                }
-            }
-            Text(memo.preview)
-                .font(.system(.body, design: .rounded))
-                .foregroundStyle(MudsnoteColors.text)
-                .lineLimit(4)
-                .multilineTextAlignment(.leading)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            MudsnoteColors.card,
-            in: RoundedRectangle(cornerRadius: MudsnoteRadius.card)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: MudsnoteRadius.card)
-                .stroke(MudsnoteColors.line, lineWidth: 1)
         }
     }
 }

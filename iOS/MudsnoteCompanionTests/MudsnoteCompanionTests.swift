@@ -6886,6 +6886,163 @@ final class MudsnoteCompanionTests: XCTestCase {
         )
     }
 
+    func testMarkdownChecklistToggleFlipsTargetItemWhileSkippingCodeFences() {
+        let source = """
+        ---
+        tags: [work]
+        ---
+
+        # Sprint
+
+        ```markdown
+        - [ ] Ignored inside fence
+        ```
+
+        - [ ] First real task
+        - [x] **Second** task
+        """
+        let toggledFirst = MarkdownChecklistToggle.toggling(itemAt: 0, in: source)
+        XCTAssertNotNil(toggledFirst)
+        XCTAssertTrue(toggledFirst?.contains("- [ ] Ignored inside fence") == true)
+        XCTAssertTrue(toggledFirst?.contains("- [x] First real task") == true)
+        XCTAssertTrue(toggledFirst?.contains("- [x] **Second** task") == true)
+
+        let toggledSecond = MarkdownChecklistToggle.toggling(itemAt: 1, in: source)
+        XCTAssertTrue(toggledSecond?.contains("- [ ] First real task") == true)
+        XCTAssertTrue(toggledSecond?.contains("- [ ] **Second** task") == true)
+        XCTAssertNil(MarkdownChecklistToggle.toggling(itemAt: 2, in: source))
+    }
+
+    func testDailyReviewSelectorSkipsTodayAndPrioritizesOnThisDay() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 10))!
+        let todayFile = RecentMarkdownFile(
+            id: "today.md",
+            relativePath: "today.md",
+            title: "Today",
+            modifiedAt: now,
+            createdAt: now
+        )
+        XCTAssertNil(DailyReviewSelector.pick(from: [todayFile], now: now, calendar: calendar))
+
+        let lastWeek = calendar.date(byAdding: .day, value: -10, to: now)!
+        let lastYearSameDay = calendar.date(from: DateComponents(year: 2025, month: 12, day: 13, hour: 9))!
+        let weekFile = RecentMarkdownFile(
+            id: "week.md",
+            relativePath: "week.md",
+            title: "Last Week",
+            modifiedAt: lastWeek,
+            createdAt: lastWeek
+        )
+        let anniversaryFile = RecentMarkdownFile(
+            id: "anniversary.md",
+            relativePath: "anniversary.md",
+            title: "Last Year",
+            modifiedAt: lastYearSameDay,
+            createdAt: lastYearSameDay
+        )
+
+        let pick = DailyReviewSelector.pick(
+            from: [todayFile, weekFile, anniversaryFile],
+            now: now,
+            calendar: calendar,
+            shuffleOffset: 0
+        )
+        XCTAssertEqual(pick?.file.id, "anniversary.md")
+        XCTAssertEqual(pick?.isOnThisDay, true)
+
+        let shuffled = DailyReviewSelector.pick(
+            from: [todayFile, weekFile, anniversaryFile],
+            now: now,
+            calendar: calendar,
+            shuffleOffset: 1
+        )
+        XCTAssertNotNil(shuffled)
+        XCTAssertNotEqual(shuffled?.file.id, "today.md")
+    }
+
+    func testReaderPresentationPolicyRemembersDetentAndExpandsLongNotes() {
+        XCTAssertEqual(
+            ReaderPresentationPolicy.initialDetent(
+                isEditing: false,
+                isNew: false,
+                contentLength: 200,
+                forcesFull: false
+            ),
+            .medium
+        )
+        XCTAssertEqual(
+            ReaderPresentationPolicy.initialDetent(
+                isEditing: false,
+                isNew: false,
+                contentLength: 1500,
+                forcesFull: false
+            ),
+            .large
+        )
+        XCTAssertEqual(
+            ReaderPresentationPolicy.detentAfterFinishingEdit(previousDetent: .large),
+            .large
+        )
+        XCTAssertEqual(
+            ReaderPresentationPolicy.detentAfterFinishingEdit(previousDetent: .medium),
+            .medium
+        )
+    }
+
+    @MainActor
+    func testAppModelBatchTaggingAndLegacyMemoConversion() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FolderInitializer.initialize(root)
+        try "# Note One\n\nBody one.\n".write(
+            to: root.appendingPathComponent("Note One.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Inbox\n\n## 2026-12-01 09:30\n\nLegacy inbox memo body\n".write(
+            to: root.appendingPathComponent("Inbox.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let suiteName = "MudsnoteBatchAndMemoTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let access = FolderAccessService(defaults: defaults)
+        try access.persistFolder(root)
+        let model = AppModel(
+            bootstrapImmediately: false,
+            folderAccess: access,
+            restoreDraftImmediately: false,
+            defaults: defaults
+        )
+        await model.bootstrap()
+
+        guard let noteOne = model.libraryFiles.first(where: { $0.relativePath == "Note One.md" }) else {
+            return XCTFail("Expected Note One.md in library")
+        }
+        let tagged = await model.addTag("#focus", toFiles: [noteOne])
+        XCTAssertTrue(tagged)
+        let updatedOne = model.libraryFiles.first(where: { $0.relativePath == "Note One.md" })
+        XCTAssertEqual(updatedOne?.tags, ["#focus"])
+
+        let legacyCount = await model.refreshLegacyInboxMemoCount()
+        XCTAssertEqual(legacyCount, 1)
+        let convertedCount = await model.convertAllInboxMemosToNotes()
+        XCTAssertEqual(convertedCount, 1)
+        let remainingLegacy = await model.refreshLegacyInboxMemoCount()
+        XCTAssertEqual(remainingLegacy, 0)
+        XCTAssertTrue(
+            model.libraryFiles.contains(where: {
+                $0.relativePath != "Inbox.md"
+                    && ($0.preview.contains("Legacy inbox memo body")
+                        || $0.title.contains("Legacy inbox memo body"))
+            })
+        )
+    }
+
     private func temporaryRoot() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("MudsnoteCompanionTests-\(UUID().uuidString)", isDirectory: true)

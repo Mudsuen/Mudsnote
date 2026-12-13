@@ -3,7 +3,7 @@ import Foundation
 
 struct CaptureMemoIntent: AppIntent {
     static var title: LocalizedStringResource = "Capture Memo"
-    static var description = IntentDescription("Open Mudsnote to the quick capture console.")
+    static var description = IntentDescription("Open Mnote to the quick capture console.")
     static var openAppWhenRun = true
 
     init() {}
@@ -16,7 +16,7 @@ struct CaptureMemoIntent: AppIntent {
 
 struct CaptureImageIntent: AppIntent {
     static var title: LocalizedStringResource = "Capture Image"
-    static var description = IntentDescription("Open Mudsnote to quick capture with the image tool ready.")
+    static var description = IntentDescription("Open Mnote to quick capture with the image tool ready.")
     static var openAppWhenRun = true
 
     init() {}
@@ -29,7 +29,7 @@ struct CaptureImageIntent: AppIntent {
 
 struct CaptureAudioIntent: AppIntent {
     static var title: LocalizedStringResource = "Capture Audio"
-    static var description = IntentDescription("Open Mudsnote to quick capture with the audio tool ready.")
+    static var description = IntentDescription("Open Mnote to quick capture with the audio tool ready.")
     static var openAppWhenRun = true
 
     init() {}
@@ -87,7 +87,7 @@ struct AppShortcuts: AppShortcutsProvider {
 
 struct AppendToInboxIntent: AppIntent {
     static var title: LocalizedStringResource = "Create New Note"
-    static var description = IntentDescription("Create a new note when Mudsnote has an authorized folder.")
+    static var description = IntentDescription("Create a new note when Mnote has an authorized folder.")
 
     @Parameter(title: "Text")
     var text: String
