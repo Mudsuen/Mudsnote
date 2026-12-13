@@ -949,6 +949,9 @@ struct LibraryHomeView: View {
             .padding(.bottom, 110)
         }
         .scrollClipDisabled()
+        .refreshable {
+            await appModel.refreshInbox()
+        }
         .notesTopScrollEdgeBlur(isEnabled: !isDirectoryPresented)
         .accessibilityIdentifier(homeContentIdentifier)
     }

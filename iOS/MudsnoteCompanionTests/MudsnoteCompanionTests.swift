@@ -6868,6 +6868,24 @@ final class MudsnoteCompanionTests: XCTestCase {
         )
     }
 
+    func testNoteCardDisplayTextDeduplicatesMatchingFirstLine() {
+        XCTAssertEqual(
+            NoteCardDisplayText.deduplicatedPreview(title: "Plan", preview: "Plan."),
+            ""
+        )
+        XCTAssertEqual(
+            NoteCardDisplayText.deduplicatedPreview(title: "今天复盘", preview: "今天复盘。\n补充第二行内容"),
+            "补充第二行内容"
+        )
+        XCTAssertEqual(
+            NoteCardDisplayText.deduplicatedPreview(
+                title: "UI Lifecycle",
+                preview: "Restore this note end to end."
+            ),
+            "Restore this note end to end."
+        )
+    }
+
     private func temporaryRoot() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("MudsnoteCompanionTests-\(UUID().uuidString)", isDirectory: true)

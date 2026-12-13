@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-13 — iOS: Single-column flomo-style note cards, compact grouped list, and home pull-to-refresh
+
+- Problem: iOS Home rendered notes in a 2-column fixed-height (`142pt`) grid with liquid-glass compositing on every scrolling card, hiding `#tags`, cramping CJK/Latin previews, duplicating the first line on title-less quick notes, omitting pull-to-refresh on Home, and offering a List view with nearly identical density and missing context-menu actions.
+- Fix: Converted `HomeTimelineCardSection` and `NoteGallerySection` to single-column variable-height flomo-style matte paper cards (`MudsnoteColors.noteCard` `#FFFFFF`/`#161616` + APCA `meta` `#6B7078`/`#9096A0`) with timestamp-first headers, deduplicated multi-line previews (expanded to 280 chars), full-width media/checklist previews, and `#tag` capsule strips; redesigned `HomeTimelineListSection` into a genuinely compact grouped list with full note/memo context-menu parity; added `.refreshable` to `LibraryHomeView` and updated the view-style icon to `rectangle.grid.1x2` alongside updated iOS unit and UI tests.
+- Lesson: Full-width single-column cards eliminate visual cramming on mobile while separating Cards (flomo reading stream) from List (high-density scanning), and inspecting real Light/Dark simulator renders catches subtle text duplication and density overlap immediately.
+
 ## 2026-12-13 — v1.2.3: High-readability Option A bold-marker + warm-white hand-filled Mnote icon (macOS + iOS)
 
 - Problem: The thin-outline v1.2.2 hand-doodled icon lost contrast and felt undersized at 32–48px Dock and Spotlight sizes.

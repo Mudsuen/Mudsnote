@@ -38,6 +38,8 @@ enum MudsnoteColors {
     // Dark:  bg #0A0A0A, sidebar #111111, ink #EAECEF, ink3 #AEB3BC, edge 9%, wash 7%.
     static let canvas = adaptive(light: 0xF7F7F6, dark: 0x0A0A0A)
     static let panel = adaptive(light: 0xF1F1F0, dark: 0x111111)
+    /// Elevated matte paper surface for scrolling note cards (Light #FFFFFF on #F7F7F6, Dark #161616 on #0A0A0A).
+    static let noteCard = adaptive(light: 0xFFFFFF, dark: 0x161616)
     static let card = adaptive(
         light: 0x17181A,
         dark: 0xEAECEF,
@@ -58,6 +60,14 @@ enum MudsnoteColors {
     )
     static let text = adaptive(light: 0x17181A, dark: 0xEAECEF)
     static let muted = adaptive(light: 0x52565E, dark: 0xAEB3BC)
+    /// APCA ink4 metadata tier for timestamps, folder labels, and subtle card chrome.
+    static let meta = adaptive(light: 0x6B7078, dark: 0x9096A0)
+    static let tagBackground = adaptive(
+        light: 0x17181A,
+        dark: 0xEAECEF,
+        lightAlpha: 0.045,
+        darkAlpha: 0.065
+    )
     static let primary = adaptive(light: 0x17181A, dark: 0xEAECEF)
     static let primaryForeground = adaptive(light: 0xFFFFFF, dark: 0x0A0A0A)
     /// WCAG AA (>= 4.5:1) link tint in both Light (#9A6300 on light) and Dark (#E5BF52 on dark).

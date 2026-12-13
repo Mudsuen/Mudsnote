@@ -268,7 +268,7 @@ struct HomeNoteOptionsButton: UIViewRepresentable {
 
             let viewAction = UIAction(
                 title: String(localized: viewStyle == .gallery ? "View as List" : "View as Cards"),
-                image: UIImage(systemName: viewStyle == .gallery ? "list.bullet" : "square.grid.2x2")
+                image: UIImage(systemName: viewStyle == .gallery ? "list.bullet" : "rectangle.grid.1x2")
             ) { [weak self] _ in
                 self?.parent.viewStyleRawValue = viewStyle == .gallery
                     ? NoteViewStyle.list.rawValue

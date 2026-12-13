@@ -2159,11 +2159,18 @@ final class MudsnoteCompanionUITests: XCTestCase {
         expandedTitleScreenshot.name = "Home native expanded Notes title"
         expandedTitleScreenshot.lifetime = .keepAlways
         add(expandedTitleScreenshot)
-        XCTAssertTrue(
-            first.frame.maxX < second.frame.minX
-                || second.frame.maxX < first.frame.minX
+        XCTAssertGreaterThan(
+            first.frame.width,
+            app.frame.width * 0.80,
+            "Home flomo-style cards should occupy a single full-width row"
         )
         XCTAssertEqual(first.frame.width, second.frame.width, accuracy: 2)
+        XCTAssertEqual(first.frame.minX, second.frame.minX, accuracy: 2)
+        XCTAssertTrue(
+            first.frame.maxY < second.frame.minY
+                || second.frame.maxY < first.frame.minY,
+            "Home cards should stack vertically one note per row"
+        )
         XCTAssertFalse(app.buttons["folder-row-Projects"].isHittable)
 
         XCTAssertTrue(
@@ -2213,7 +2220,9 @@ final class MudsnoteCompanionUITests: XCTestCase {
         XCTAssertTrue(app.scrollViews["home-note-gallery"].waitForExistence(timeout: 5))
 
         let gallery = app.scrollViews["home-note-gallery"]
-        let firstCardBeforeScroll = first.frame.minY
+        let scrollTrackedCard = app.buttons["markdown-file-row-Projects/Scroll Fixture 4.md"]
+        XCTAssertTrue(scrollTrackedCard.waitForExistence(timeout: 5))
+        let firstCardBeforeScroll = scrollTrackedCard.frame.minY
         gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
             .press(
                 forDuration: 0.05,
@@ -2226,7 +2235,7 @@ final class MudsnoteCompanionUITests: XCTestCase {
         XCTAssertTrue(navigationBar.frame.intersects(compactTitle.frame))
         XCTAssertFalse(largeTitle.isHittable)
         XCTAssertLessThan(
-            first.frame.minY,
+            scrollTrackedCard.frame.minY,
             firstCardBeforeScroll - 20,
             "The home gallery should move vertically when the user scrolls"
         )
@@ -2563,8 +2572,11 @@ final class MudsnoteCompanionUITests: XCTestCase {
         XCTAssertTrue(second.exists)
         XCTAssertTrue(second.label.contains("Capture the idea"))
         XCTAssertTrue(second.label.contains("Refine the draft"))
-        XCTAssertLessThan(first.frame.width, app.frame.width * 0.48)
-        XCTAssertEqual(first.frame.midY, second.frame.midY, accuracy: 3)
+        XCTAssertGreaterThan(first.frame.width, app.frame.width * 0.80)
+        XCTAssertTrue(
+            first.frame.maxY < second.frame.minY
+                || second.frame.maxY < first.frame.minY
+        )
         let folderName = app.staticTexts["gallery-folder-Projects/UI Lifecycle.md"]
         XCTAssertTrue(folderName.waitForExistence(timeout: 3))
         XCTAssertLessThan(

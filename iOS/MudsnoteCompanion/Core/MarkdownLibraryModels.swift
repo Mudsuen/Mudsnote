@@ -85,10 +85,10 @@ struct MarkdownListMetadata: Equatable {
             if !previewParts.isEmpty { previewCharacterCount += 1 }
             previewParts.append(value)
             previewCharacterCount += value.count
-            if previewCharacterCount >= 180 { break }
+            if previewCharacterCount >= 280 { break }
         }
         let joinedPreview = previewParts.joined(separator: "\n")
-        let preview = String(joinedPreview.prefix(180))
+        let preview = String(joinedPreview.prefix(280))
         let attachmentPaths = MarkdownAttachmentSearch.relativePaths(in: markdown)
         let galleryImagePath = attachmentPaths.first {
             LibraryAttachment.Kind(fileExtension: ($0 as NSString).pathExtension) == .image

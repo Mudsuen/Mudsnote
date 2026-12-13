@@ -5,14 +5,20 @@ struct FlowLayout: Layout {
     var rowSpacing: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? 0
+        let maxWidth = proposal.width ?? .greatestFiniteMagnitude
         var currentX: CGFloat = 0
         var currentY: CGFloat = 0
         var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let unconstrained = subview.sizeThatFits(.unspecified)
+            let size = CGSize(
+                width: min(unconstrained.width, maxWidth),
+                height: unconstrained.height
+            )
             if currentX > 0, currentX + size.width > maxWidth {
+                usedWidth = max(usedWidth, currentX - spacing)
                 currentX = 0
                 currentY += rowHeight + rowSpacing
                 rowHeight = 0
@@ -20,17 +26,26 @@ struct FlowLayout: Layout {
             currentX += size.width + spacing
             rowHeight = max(rowHeight, size.height)
         }
+        if currentX > 0 {
+            usedWidth = max(usedWidth, currentX - spacing)
+        }
 
-        return CGSize(width: maxWidth, height: currentY + rowHeight)
+        let resolvedWidth = proposal.width ?? usedWidth
+        return CGSize(width: resolvedWidth, height: currentY + rowHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = bounds.width
         var currentX = bounds.minX
         var currentY = bounds.minY
         var rowHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let unconstrained = subview.sizeThatFits(.unspecified)
+            let size = CGSize(
+                width: min(unconstrained.width, maxWidth),
+                height: unconstrained.height
+            )
             if currentX > bounds.minX, currentX + size.width > bounds.maxX {
                 currentX = bounds.minX
                 currentY += rowHeight + rowSpacing

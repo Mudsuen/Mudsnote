@@ -876,14 +876,9 @@ struct NoteGallerySection: View {
     var selectedPaths: Set<String>
     var toggleSelection: (RecentMarkdownFile) -> Void
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-    ]
-
     var body: some View {
         Section {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(files) { file in
                     let galleryImage = file.galleryImagePath.flatMap { galleryImagesByPath[$0] }
                     if isSelecting {
@@ -905,7 +900,7 @@ struct NoteGallerySection: View {
                 Text(title)
                     .font(.title3.weight(.bold))
                     .foregroundStyle(MudsnoteColors.text)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -920,14 +915,9 @@ struct HomeTimelineCardSection: View {
     var selectedIDs: Set<String>
     var toggleSelection: (HomeTimelineEntry) -> Void
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-    ]
-
     var body: some View {
         Section {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 let imagesByPath = appModel.imageAttachmentsByPath
                 ForEach(section.entries) { entry in
                     let galleryImage: LibraryAttachment? = {
@@ -958,9 +948,9 @@ struct HomeTimelineCardSection: View {
 
                     Spacer(minLength: 0)
                 }
-                    .padding(.vertical, 5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("home-section-header-\(section.id)")
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("home-section-header-\(section.id)")
             }
         }
     }
@@ -976,8 +966,8 @@ struct HomeTimelineListSection: View {
 
     var body: some View {
         Section {
-            LazyVStack(spacing: 10) {
-                ForEach(section.entries) { entry in
+            LazyVStack(spacing: 0) {
+                ForEach(Array(section.entries.enumerated()), id: \.element.id) { index, entry in
                     HomeTimelineListEntryButton(
                         entry: entry,
                         dateBasis: dateBasis,
@@ -985,19 +975,34 @@ struct HomeTimelineListSection: View {
                         isSelected: selectedIDs.contains(entry.id),
                         toggleSelection: { toggleSelection(entry) }
                     )
-                    .padding(.horizontal, 14)
-                    .mudsnoteGlassSurface(
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .padding(.horizontal, 16)
+                    .background(
+                        isSelecting && selectedIDs.contains(entry.id)
+                            ? MudsnoteColors.primary.opacity(0.06)
+                            : Color.clear
                     )
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(MudsnoteColors.line, lineWidth: 1)
+                    .overlay(alignment: .bottom) {
+                        if index < section.entries.count - 1 {
+                            Rectangle()
+                                .fill(NotesCloneColors.separator)
+                                .frame(height: 0.75)
+                                .padding(.leading, isSelecting ? 48 : 16)
+                        }
                     }
                     .task(id: entry.fileNeedingContent?.relativePath) {
                         guard let file = entry.fileNeedingContent else { return }
                         await appModel.loadLibraryContentIfNeeded(for: file)
                     }
                 }
+            }
+            .background(
+                MudsnoteColors.noteCard,
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(MudsnoteColors.line, lineWidth: 1)
             }
         } header: {
             if let title = section.title {
@@ -1007,7 +1012,7 @@ struct HomeTimelineListSection: View {
                         .foregroundStyle(MudsnoteColors.text)
                     Spacer(minLength: 0)
                 }
-                .padding(.vertical, 5)
+                .padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("home-section-header-\(section.id)")
             }
@@ -1027,9 +1032,6 @@ struct HomeTimelineGalleryEntryButton: View {
         if isSelecting {
             Button(action: toggleSelection) {
                 galleryContent
-                    .overlay(alignment: .topTrailing) {
-                        selectionIndicator.padding(9)
-                    }
             }
             .buttonStyle(.mudsnotePlain)
             .accessibilityIdentifier("selectable-home-note-\(entry.id)")
@@ -1047,16 +1049,20 @@ struct HomeTimelineGalleryEntryButton: View {
     private var galleryContent: some View {
         switch entry {
         case .file(let file):
-            NoteGalleryCard(file: file, dateBasis: dateBasis, galleryImage: galleryImage)
+            NoteGalleryCard(
+                file: file,
+                dateBasis: dateBasis,
+                galleryImage: galleryImage,
+                isSelecting: isSelecting,
+                isSelected: isSelected
+            )
         case .memo(let memo):
-            HomeMemoCard(memo: memo)
+            HomeMemoCard(
+                memo: memo,
+                isSelecting: isSelecting,
+                isSelected: isSelected
+            )
         }
-    }
-
-    private var selectionIndicator: some View {
-        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-            .font(.title3)
-            .foregroundStyle(isSelected ? MudsnoteColors.primary : MudsnoteColors.muted)
     }
 }
 
@@ -1069,21 +1075,20 @@ struct HomeTimelineListEntryButton: View {
     var toggleSelection: () -> Void
 
     var body: some View {
-        Button {
+        let baseButton = Button {
             if isSelecting {
                 toggleSelection()
             } else {
                 openEntry()
             }
         } label: {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
                 if isSelecting {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
                         .foregroundStyle(
-                            isSelected ? MudsnoteColors.primary : MudsnoteColors.muted
+                            isSelected ? MudsnoteColors.primary : MudsnoteColors.meta
                         )
-                        .padding(.top, 12)
                 }
                 listContent
             }
@@ -1093,15 +1098,26 @@ struct HomeTimelineListEntryButton: View {
         .accessibilityIdentifier(
             isSelecting ? "selectable-home-note-\(entry.id)" : "home-list-note-\(entry.id)"
         )
+
+        if isSelecting {
+            baseButton
+        } else {
+            switch entry {
+            case .file(let file):
+                baseButton.modifier(NoteLifecycleActions(file: file))
+            case .memo(let memo):
+                baseButton.modifier(HomeMemoLifecycleActions(memo: memo))
+            }
+        }
     }
 
     @ViewBuilder
     private var listContent: some View {
         switch entry {
         case .file(let file):
-            RecentFileRow(file: file, dateBasis: dateBasis)
+            HomeCompactFileListRow(file: file, dateBasis: dateBasis)
         case .memo(let memo):
-            HomeMemoListRow(memo: memo)
+            HomeCompactMemoListRow(memo: memo)
         }
     }
 
@@ -1113,9 +1129,50 @@ struct HomeTimelineListEntryButton: View {
     }
 }
 
-struct HomeMemoCardButton: View {
+struct HomeMemoLifecycleActions: ViewModifier {
     @EnvironmentObject private var appModel: AppModel
     @State private var isTagPickerPresented = false
+    var memo: MemoBlock
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                Button {
+                    UIPasteboard.general.string = memo.body
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
+                Button {
+                    appModel.pinMemo(memo)
+                } label: {
+                    Label("Pin", systemImage: "pin")
+                }
+                Button {
+                    isTagPickerPresented = true
+                } label: {
+                    Label("Tag", systemImage: "number")
+                }
+                Button(role: .destructive) {
+                    appModel.deleteMemo(memo)
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+            }
+            .sheet(isPresented: $isTagPickerPresented) {
+                NoteTagPickerView(
+                    noteText: memo.body,
+                    existingTags: memo.tags,
+                    addTag: { tag in
+                        await appModel.addTag(tag, to: memo)
+                    }
+                )
+                .environmentObject(appModel)
+            }
+    }
+}
+
+struct HomeMemoCardButton: View {
+    @EnvironmentObject private var appModel: AppModel
     var memo: MemoBlock
 
     var body: some View {
@@ -1126,43 +1183,241 @@ struct HomeMemoCardButton: View {
         }
         .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("home-memo-card-\(memo.id)")
-        .contextMenu {
-            Button {
-                UIPasteboard.general.string = memo.body
-            } label: {
-                Label("Copy", systemImage: "doc.on.doc")
+        .modifier(HomeMemoLifecycleActions(memo: memo))
+    }
+}
+
+enum NoteCardDisplayText {
+    static func deduplicatedPreview(title: String, preview: String) -> String {
+        let trimmedPreview = preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPreview.isEmpty else { return "" }
+        let normalizedTitle = normalizeForComparison(title)
+        guard !normalizedTitle.isEmpty else { return trimmedPreview }
+
+        var lines = trimmedPreview
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        if let first = lines.first,
+           normalizeForComparison(first) == normalizedTitle {
+            lines.removeFirst()
+            while let head = lines.first,
+                  head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lines.removeFirst()
             }
-            Button {
-                appModel.pinMemo(memo)
-            } label: {
-                Label("Pin", systemImage: "pin")
-            }
-            Button {
-                isTagPickerPresented = true
-            } label: {
-                Label("Tag", systemImage: "number")
-            }
-            Button(role: .destructive) {
-                appModel.deleteMemo(memo)
-            } label: {
-                Label("Delete", systemImage: "trash")
-            }
+            return lines.joined(separator: "\n")
         }
-        .sheet(isPresented: $isTagPickerPresented) {
-            NoteTagPickerView(
-                noteText: memo.body,
-                existingTags: memo.tags,
-                addTag: { tag in
-                    await appModel.addTag(tag, to: memo)
-                }
+        return trimmedPreview
+    }
+
+    private static func normalizeForComparison(_ value: String) -> String {
+        value
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                locale: .current
             )
-            .environmentObject(appModel)
+    }
+}
+
+struct HomeCompactFileListRow: View {
+    var file: RecentMarkdownFile
+    var dateBasis: NoteDateBasis = .modified
+
+    private var displayedDate: Date { dateBasis.date(for: file) }
+
+    private var dateText: String {
+        if Calendar.autoupdatingCurrent.isDateInToday(displayedDate) {
+            return displayedDate.formatted(date: .omitted, time: .shortened)
         }
+        return displayedDate.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private var folderName: String? {
+        let parent = (file.relativePath as NSString).deletingLastPathComponent
+        return parent.isEmpty ? nil : (parent as NSString).lastPathComponent
+    }
+
+    private var snippet: String {
+        NoteCardDisplayText
+            .deduplicatedPreview(title: file.title, preview: file.preview)
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(file.title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(MudsnoteColors.text)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if file.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(NotesCloneColors.folderYellow)
+                            .accessibilityLabel("Pinned")
+                            .accessibilityIdentifier("pin-indicator-\(file.id)")
+                    }
+                    if file.hasAttachments {
+                        Image(systemName: "paperclip")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(MudsnoteColors.meta)
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Text(dateText)
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(MudsnoteColors.meta)
+                        .fixedSize()
+
+                    if !snippet.isEmpty {
+                        Text(snippet)
+                            .font(.footnote)
+                            .foregroundStyle(MudsnoteColors.muted)
+                            .lineLimit(1)
+                    } else if let folderName {
+                        HStack(spacing: 3) {
+                            Image(systemName: "folder")
+                                .font(.caption2)
+                            Text(folderName)
+                                .lineLimit(1)
+                        }
+                        .font(.caption)
+                        .foregroundStyle(MudsnoteColors.meta)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    if !snippet.isEmpty, let folderName {
+                        Text(folderName)
+                            .font(.caption2)
+                            .foregroundStyle(MudsnoteColors.meta)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Open Markdown file")
+    }
+}
+
+struct HomeCompactMemoListRow: View {
+    var memo: MemoBlock
+
+    private var lines: [String] {
+        memo.body
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private var title: String {
+        lines.first?.trimmingCharacters(in: CharacterSet(charactersIn: "#>*+- "))
+            ?? String(localized: "Untitled memo")
+    }
+
+    private var snippet: String {
+        lines.dropFirst().joined(separator: " ")
+    }
+
+    private var timeText: String {
+        memo.dateText.split(separator: " ").last.map(String.init) ?? memo.dateText
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(MudsnoteColors.text)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if memo.hasAttachments {
+                    Image(systemName: "paperclip")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(MudsnoteColors.meta)
+                }
+            }
+
+            HStack(spacing: 6) {
+                Text(timeText)
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(MudsnoteColors.meta)
+                    .fixedSize()
+
+                if !snippet.isEmpty {
+                    Text(snippet)
+                        .font(.footnote)
+                        .foregroundStyle(MudsnoteColors.muted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+
+                Text("Inbox")
+                    .font(.caption2)
+                    .foregroundStyle(MudsnoteColors.meta)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct NoteCardTagsStrip: View {
+    var tags: [String]
+    var maxVisibleCount = 5
+
+    private var visibleTags: [String] {
+        Array(tags.prefix(maxVisibleCount))
+    }
+
+    private var overflowCount: Int {
+        max(0, tags.count - maxVisibleCount)
+    }
+
+    var body: some View {
+        FlowLayout(spacing: 6, rowSpacing: 6) {
+            ForEach(visibleTags, id: \.self) { tag in
+                Text(tag.hasPrefix("#") ? tag : "#\(tag)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(MudsnoteColors.muted)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(MudsnoteColors.tagBackground, in: Capsule())
+            }
+            if overflowCount > 0 {
+                Text("+\(overflowCount)")
+                    .font(.caption2.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(MudsnoteColors.meta)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(MudsnoteColors.tagBackground, in: Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 struct HomeMemoCard: View {
     var memo: MemoBlock
+    var isSelecting = false
+    var isSelected = false
 
     private var contentLines: [String] {
         memo.body
@@ -1178,46 +1433,86 @@ struct HomeMemoCard: View {
     }
 
     private var preview: String { contentLines.dropFirst().joined(separator: "\n") }
-    private var dateText: String {
-        memo.dateText.split(separator: " ").last.map(String.init) ?? memo.dateText
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text(memo.dateText)
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(MudsnoteColors.meta)
+                    .lineLimit(1)
+
+                Text("·")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(MudsnoteColors.meta.opacity(0.6))
+
+                HStack(spacing: 3.5) {
                     Image(systemName: "tray")
-                    Text("000-inbox").lineLimit(1)
-                    Spacer(minLength: 0)
-                    if memo.hasUncheckedChecklist { Image(systemName: "checklist") }
-                    if memo.hasAttachments { Image(systemName: "paperclip") }
+                        .font(.caption2.weight(.medium))
+                    Text("Inbox")
+                        .lineLimit(1)
                 }
                 .font(.caption)
-                .foregroundStyle(MudsnoteColors.muted)
+                .foregroundStyle(MudsnoteColors.meta)
+
+                Spacer(minLength: 8)
+
+                if memo.hasUncheckedChecklist {
+                    Image(systemName: "checklist")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(MudsnoteColors.meta)
+                }
+                if memo.hasAttachments {
+                    Image(systemName: "paperclip")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(MudsnoteColors.meta)
+                }
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? MudsnoteColors.primary : MudsnoteColors.meta)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
                 Text(title)
-                    .font(.system(.body, design: .rounded, weight: .bold))
+                    .font(preview.isEmpty ? .subheadline : .callout.weight(.semibold))
                     .foregroundStyle(MudsnoteColors.text)
-                    .lineLimit(2)
+                    .lineSpacing(preview.isEmpty ? 3 : 1.5)
+                    .lineLimit(preview.isEmpty ? 6 : 2)
+                    .multilineTextAlignment(.leading)
+
                 if !preview.isEmpty {
                     Text(preview)
                         .font(.subheadline)
                         .foregroundStyle(MudsnoteColors.muted)
+                        .lineSpacing(3)
                         .lineLimit(5)
+                        .multilineTextAlignment(.leading)
                 }
-                Spacer(minLength: 0)
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 142, alignment: .topLeading)
-            .mudsnoteGlassSurface(in: RoundedRectangle(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14).stroke(MudsnoteColors.line, lineWidth: 1)
+
+            if !memo.tags.isEmpty {
+                NoteCardTagsStrip(tags: memo.tags)
+                    .padding(.top, 2)
             }
-            Text(dateText)
-                .font(.caption)
-                .foregroundStyle(MudsnoteColors.muted)
-                .padding(.horizontal, 2)
         }
-        .contentShape(Rectangle())
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            MudsnoteColors.noteCard,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(
+                    isSelected ? MudsnoteColors.primary : MudsnoteColors.line,
+                    lineWidth: isSelected ? 1.5 : 1
+                )
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -1237,7 +1532,7 @@ struct HomeMemoListRow: View {
                 ?? String(localized: "Untitled memo"),
             dateText: memo.dateText.split(separator: " ").last.map(String.init) ?? memo.dateText,
             preview: lines.dropFirst().joined(separator: "\n"),
-            folderName: "000-inbox",
+            folderName: String(localized: "Inbox"),
             hasAttachments: memo.hasAttachments,
             hasUncheckedChecklist: memo.hasUncheckedChecklist
         )
@@ -1290,9 +1585,7 @@ struct NoteGalleryFileButton: View {
                 dateBasis: dateBasis,
                 galleryImage: file.galleryImagePath.flatMap { appModel.imageAttachmentsByPath[$0] }
             )
-                .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
         .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("markdown-file-row-\(file.id)")
         .modifier(NoteLifecycleActions(file: file))
@@ -1308,15 +1601,13 @@ struct SelectableNoteGalleryCard: View {
 
     var body: some View {
         Button(action: toggle) {
-            NoteGalleryCard(file: file, dateBasis: dateBasis, galleryImage: galleryImage)
-                .overlay(alignment: .topTrailing) {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3)
-                        .foregroundStyle(
-                            isSelected ? NotesCloneColors.folderYellow : MudsnoteColors.muted
-                        )
-                        .padding(9)
-                }
+            NoteGalleryCard(
+                file: file,
+                dateBasis: dateBasis,
+                galleryImage: galleryImage,
+                isSelecting: true,
+                isSelected: isSelected
+            )
         }
         .buttonStyle(.mudsnotePlain)
         .accessibilityIdentifier("selectable-note-row-\(file.id)")
@@ -1327,106 +1618,157 @@ struct NoteGalleryCard: View {
     var file: RecentMarkdownFile
     var dateBasis: NoteDateBasis
     var galleryImage: LibraryAttachment? = nil
+    var isSelecting = false
+    var isSelected = false
 
     private var displayedDate: Date { dateBasis.date(for: file) }
 
     private var dateText: String {
-        if Calendar.autoupdatingCurrent.isDateInToday(displayedDate) {
+        let calendar = Calendar.autoupdatingCurrent
+        if calendar.isDateInToday(displayedDate) {
             return displayedDate.formatted(date: .omitted, time: .shortened)
         }
-        return displayedDate.formatted(date: .abbreviated, time: .omitted)
+        if calendar.component(.year, from: displayedDate) == calendar.component(.year, from: Date()) {
+            return displayedDate.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        }
+        return displayedDate.formatted(.dateTime.year().month(.abbreviated).day())
     }
 
-    private var folderName: String {
+    private var folderName: String? {
         let parent = (file.relativePath as NSString).deletingLastPathComponent
-        return parent.isEmpty ? String(localized: "Mudsnote") : (parent as NSString).lastPathComponent
+        return parent.isEmpty ? nil : (parent as NSString).lastPathComponent
+    }
+
+    private var displayedPreview: String {
+        NoteCardDisplayText.deduplicatedPreview(title: file.title, preview: file.preview)
+    }
+
+    private var hasTextOrChecklistPreview: Bool {
+        !file.galleryChecklistItems.isEmpty || !displayedPreview.isEmpty
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 5) {
-                    Image(systemName: "folder")
-                    Text(folderName)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("gallery-folder-\(file.id)")
-                    Spacer(minLength: 0)
-                    if file.hasAttachments {
-                        Image(systemName: "paperclip")
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(MudsnoteColors.muted)
-                Text(file.title)
-                    .font(.system(.body, design: .rounded, weight: .bold))
-                    .foregroundStyle(MudsnoteColors.text)
-                    .lineLimit(2)
-                galleryPreview
-                Spacer(minLength: 0)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 142, alignment: .topLeading)
-            .mudsnoteGlassSurface(in: RoundedRectangle(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(MudsnoteColors.line, lineWidth: 1)
-            }
-
-            HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
                 Text(dateText)
+                    .font(.caption.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(MudsnoteColors.meta)
+                    .lineLimit(1)
+
+                if let folderName {
+                    Text("·")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(MudsnoteColors.meta.opacity(0.6))
+
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "folder")
+                            .font(.caption2.weight(.medium))
+                        Text(folderName)
+                            .lineLimit(1)
+                            .accessibilityIdentifier("gallery-folder-\(file.id)")
+                    }
                     .font(.caption)
-                    .foregroundStyle(MudsnoteColors.muted)
-                Spacer(minLength: 0)
+                    .foregroundStyle(MudsnoteColors.meta)
+                }
+
+                Spacer(minLength: 8)
+
                 if file.isPinned {
                     Image(systemName: "pin.fill")
-                        .font(.caption.weight(.semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(NotesCloneColors.folderYellow)
                         .accessibilityLabel("Pinned")
                         .accessibilityIdentifier("pin-indicator-\(file.id)")
                 }
+
+                if file.hasAttachments, galleryImage == nil {
+                    Image(systemName: "paperclip")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(MudsnoteColors.meta)
+                }
+
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? MudsnoteColors.primary : MudsnoteColors.meta)
+                }
             }
-            .padding(.horizontal, 2)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(file.title)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(MudsnoteColors.text)
+                    .lineSpacing(1.5)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                galleryPreview
+            }
+
+            if !file.tags.isEmpty {
+                NoteCardTagsStrip(tags: file.tags)
+                    .padding(.top, 2)
+            }
         }
-        .contentShape(Rectangle())
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            MudsnoteColors.noteCard,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(
+                    isSelected ? MudsnoteColors.primary : MudsnoteColors.line,
+                    lineWidth: isSelected ? 1.5 : 1
+                )
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityHint("Open Markdown file")
     }
 
     @ViewBuilder
     private var galleryPreview: some View {
-        if let galleryImage {
-            AttachmentImageThumbnail(attachment: galleryImage)
-                .frame(height: file.galleryChecklistItems.isEmpty ? 88 : 64)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(MudsnoteColors.line, lineWidth: 1)
-                }
-            if !file.galleryChecklistItems.isEmpty {
-                galleryChecklist(maximumItems: 2)
-            }
-        } else if !file.galleryChecklistItems.isEmpty {
-            galleryChecklist(maximumItems: 4)
-        } else if !file.preview.isEmpty {
-            Text(file.preview)
+        if !file.galleryChecklistItems.isEmpty {
+            galleryChecklist(maximumItems: galleryImage == nil ? 4 : 3)
+        } else if !displayedPreview.isEmpty {
+            Text(displayedPreview)
                 .font(.subheadline)
                 .foregroundStyle(MudsnoteColors.muted)
-                .lineLimit(5)
+                .lineSpacing(3)
+                .lineLimit(galleryImage == nil ? 5 : 3)
+                .multilineTextAlignment(.leading)
+        }
+
+        if let galleryImage {
+            AttachmentImageThumbnail(attachment: galleryImage)
+                .frame(maxWidth: .infinity)
+                .frame(height: hasTextOrChecklistPreview ? 148 : 176)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(MudsnoteColors.line, lineWidth: 1)
+                }
+                .padding(.top, hasTextOrChecklistPreview ? 4 : 2)
         }
     }
 
     private func galleryChecklist(maximumItems: Int) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             ForEach(Array(file.galleryChecklistItems.prefix(maximumItems).enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Image(systemName: item.isChecked ? "checkmark.circle.fill" : "circle")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(
-                            item.isChecked ? NotesCloneColors.folderYellow : MudsnoteColors.muted
+                            item.isChecked ? NotesCloneColors.folderYellow : MudsnoteColors.meta
                         )
                     Text(item.text)
-                        .font(.caption)
-                        .foregroundStyle(MudsnoteColors.muted)
+                        .font(.subheadline)
+                        .foregroundStyle(item.isChecked ? MudsnoteColors.meta : MudsnoteColors.muted)
+                        .strikethrough(item.isChecked)
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
