@@ -181,7 +181,11 @@ final class LibraryWindowController: NSWindowController,
     }
 
     var sourceCountSnapshot: [NoteSearchResult] = [] {
-        didSet { noteRelationsCache.removeAll(); refreshOverview() }
+        didSet {
+            noteRelationsCache.removeAll()
+            overviewView?.invalidateFileExistenceCache()
+            refreshOverview()
+        }
     }
 
     var trashedNotesSnapshot: [NoteSearchResult] = []
@@ -408,6 +412,8 @@ final class LibraryWindowController: NSWindowController,
     var isFullLibrarySnapshotLoading = false
 
     var fullLibrarySnapshotReloadGeneration = 0
+
+    var librarySnapshotMutationGeneration = 0
 
     var fileSystemMonitor: LibraryFileSystemMonitor?
 

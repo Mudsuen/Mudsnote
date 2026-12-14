@@ -215,6 +215,8 @@ extension LibraryWindowController {
         }
 
         activeSearchSession = nil
+        overviewView?.invalidateFileExistenceCache()
+        refreshOverview()
         scheduleSourceCountRefresh(using: sourceCountSnapshot)
         updateToolbarActionState()
         pendingDeletionBatchCount = max(0, pendingDeletionBatchCount - 1)
@@ -292,6 +294,9 @@ extension LibraryWindowController {
             }
         }
         let restoredURL = restoredURLs.first
+        if !restoredURLs.isEmpty {
+            librarySnapshotMutationGeneration += 1
+        }
         recordInternalFileSystemChanges(for: restoredSourceURLs + restoredURLs)
         removeNotesFromTrashSnapshot(at: restoredSourceURLs)
         activeSearchSession = nil

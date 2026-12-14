@@ -70,8 +70,8 @@ struct OverviewTree {
     /// Maps each node under `.root` to its top-level branch color index (0..<6), or `nil` for `.root`/`.unassigned`.
     var branchAccentIndex: [OverviewNodeID: Int] = [:]
 
-    init(_ state: NoteOverview) {
-        let totalExpected = state.areas.count + state.cards.count + 2
+    init(_ state: NoteOverview, excludingCardIDs: Set<UUID> = []) {
+        let totalExpected = state.areas.count + max(0, state.cards.count - excludingCardIDs.count) + 2
         children.reserveCapacity(max(16, state.areas.count + 2))
         parents.reserveCapacity(totalExpected)
         directChildCounts.reserveCapacity(max(16, state.areas.count + 2))
@@ -117,7 +117,7 @@ struct OverviewTree {
             append(area, to: .root, accentIndex: accent)
         }
 
-        for card in state.cards {
+        for card in state.cards where !excludingCardIDs.contains(card.id) {
             let parent: OverviewNodeID
             if let areaID = card.areaID, areaIDs.contains(areaID) {
                 parent = .area(areaID)
@@ -232,7 +232,6 @@ struct OverviewContentIndex {
         missingCardIDsOverride: Set<UUID>? = nil
     ) {
         self.state = state
-        tree = OverviewTree(state)
         areas = Dictionary(state.areas.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         cards = Dictionary(state.cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
@@ -241,8 +240,8 @@ struct OverviewContentIndex {
         let shouldCheckDisk = missingCardIDsOverride == nil && (hasVaultLookup ?? !notesByPath.isEmpty)
         var missing = missingCardIDsOverride ?? Set<UUID>()
         for card in state.cards {
-            let path = card.url.path
-            if let note = notesByPath[path] {
+            let path = LibrarySmartClassifier.fastPath(card.url)
+            if let note = notesByPath[path] ?? notesByPath[card.url.path] {
                 titles[card.id] = Self.displayTitle(note.title, fallback: card.url.deletingPathExtension().lastPathComponent)
             } else {
                 titles[card.id] = card.url.deletingPathExtension().lastPathComponent
@@ -253,6 +252,7 @@ struct OverviewContentIndex {
         }
         cardTitles = titles
         missingCardIDs = missing
+        tree = OverviewTree(state, excludingCardIDs: missing)
     }
 
     @inline(__always)
@@ -295,7 +295,7 @@ struct OverviewContentIndex {
     func withMissingCardIDs(_ updatedMissing: Set<UUID>) -> OverviewContentIndex {
         OverviewContentIndex(
             state: state,
-            tree: tree,
+            tree: OverviewTree(state, excludingCardIDs: updatedMissing),
             areas: areas,
             cards: cards,
             cardTitles: cardTitles,

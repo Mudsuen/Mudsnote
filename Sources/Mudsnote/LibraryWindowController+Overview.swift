@@ -246,6 +246,7 @@ extension LibraryWindowController {
             }
         }
 
+        overviewView?.invalidateFileExistenceCache()
         refreshOverview()
         updateSidebarScopeButton()
         overviewHost?.needsLayout = true
@@ -351,7 +352,11 @@ extension LibraryWindowController {
 
     func pickOverviewNote(area: UUID?) {
         guard let window else { return }
-        let linkedPaths = Set((overviewState?.cards ?? []).map { $0.url.standardizedFileURL.path })
+        let missingIDs = overviewView?.contentIndex.missingCardIDs ?? []
+        let linkedPaths = Set((overviewState?.cards ?? []).compactMap { card -> String? in
+            guard !missingIDs.contains(card.id) else { return nil }
+            return card.url.standardizedFileURL.path
+        })
         let picker = OverviewNotePickerController(notes: sourceCountSnapshot, linkedPaths: linkedPaths) { [weak self] selected in
             _ = self?.changeOverview { _ = $0.add(selected.url, areaID: area) }
         }
@@ -481,16 +486,23 @@ extension LibraryWindowController {
               commitOverviewEditor() else { return false }
         let tree = overviewView?.contentIndex.tree ?? OverviewTree(state)
         let removed = Set([node] + tree.descendants(of: node))
-        let cardIDs = Set(removed.compactMap(\.cardID))
+        let removedAreaIDs = Set(removed.compactMap(\.areaID))
+        let visibleCardIDs = Set(removed.compactMap(\.cardID))
+        let allRemovedCardIDs = visibleCardIDs.union(
+            state.cards.compactMap { card in
+                guard let areaID = card.areaID, removedAreaIDs.contains(areaID) else { return nil }
+                return card.id
+            }
+        )
         let parentNode = tree.parents[node] ?? .root
-        if deleteContainedNotes, !cardIDs.isEmpty {
-            let urls = state.cards.filter { cardIDs.contains($0.id) }.map(\.url)
+        if deleteContainedNotes, !visibleCardIDs.isEmpty {
+            let urls = state.cards.filter { visibleCardIDs.contains($0.id) }.map(\.url)
             guard trashOverviewNoteURLs(urls) else { return false }
         }
         let changed = changeOverview(recordUndo: !deleteContainedNotes) { overview in
             overview.areas.removeAll { removed.contains(.area($0.id)) }
-            overview.cards.removeAll { cardIDs.contains($0.id) }
-            overview.connections.removeAll { cardIDs.contains($0.from) || cardIDs.contains($0.to) }
+            overview.cards.removeAll { allRemovedCardIDs.contains($0.id) }
+            overview.connections.removeAll { allRemovedCardIDs.contains($0.from) || allRemovedCardIDs.contains($0.to) }
         }
         if changed {
             if deleteContainedNotes { overviewView?.structuralUndo.removeAllActions() }

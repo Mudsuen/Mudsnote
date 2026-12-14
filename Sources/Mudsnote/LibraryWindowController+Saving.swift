@@ -640,12 +640,14 @@ extension LibraryWindowController {
     }
 
     func removeNotesFromSourceSnapshot(at urls: [URL]) {
+        librarySnapshotMutationGeneration += 1
         let removedPaths = Set(urls.map { $0.standardizedFileURL.path })
         sourceCountSnapshot.removeAll { removedPaths.contains($0.url.standardizedFileURL.path) }
         persistCurrentLibraryPresentationCache()
     }
 
     func remapSourceSnapshotNotes(from sourceURLs: [URL], to destinationURLs: [URL]) {
+        librarySnapshotMutationGeneration += 1
         let destinationBySourcePath = Dictionary(uniqueKeysWithValues: zip(sourceURLs, destinationURLs).map {
             ($0.standardizedFileURL.path, $1.standardizedFileURL)
         })
@@ -663,6 +665,7 @@ extension LibraryWindowController {
     }
 
     func remapSourceSnapshotFolder(from sourceURL: URL, to destinationURL: URL) {
+        librarySnapshotMutationGeneration += 1
         let sourcePath = sourceURL.standardizedFileURL.path
         let destination = destinationURL.standardizedFileURL
         for tab in documentTabs {
@@ -682,6 +685,7 @@ extension LibraryWindowController {
     }
 
     func removeSourceSnapshotNotes(in folderURL: URL) {
+        librarySnapshotMutationGeneration += 1
         let folderPath = folderURL.standardizedFileURL.path
         sourceCountSnapshot.removeAll {
             $0.url.standardizedFileURL.path.hasPrefix(folderPath + "/")

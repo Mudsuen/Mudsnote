@@ -537,15 +537,23 @@ final class LibraryOverviewView: NSView,
     func update(_ nextState: NoteOverview, notes: [NoteSearchResult]) {
         // Compute a lightweight signature over linked card titles & existence only so
         // unrelated vault snapshot reloads never trigger redundant tree/UI rebuilds.
-        let hasVaultLookup = !notes.isEmpty
+        let pendingDeletions = owner?.pendingDeletionPaths ?? []
+        let hasVaultLookup: Bool
+        if !notes.isEmpty {
+            hasVaultLookup = true
+        } else if let roots = owner?.noteStore.preferredDirectories {
+            hasVaultLookup = roots.contains { FileManager.default.fileExists(atPath: $0.path) }
+        } else {
+            hasVaultLookup = false
+        }
         var notesByPath: [String: NoteSearchResult] = [:]
-        if !nextState.cards.isEmpty && hasVaultLookup {
+        if !nextState.cards.isEmpty && !notes.isEmpty {
             var neededPaths = Set<String>()
             neededPaths.reserveCapacity(nextState.cards.count)
-            for card in nextState.cards { neededPaths.insert(card.url.path) }
+            for card in nextState.cards { neededPaths.insert(LibrarySmartClassifier.fastPath(card.url)) }
             notesByPath.reserveCapacity(neededPaths.count)
             for note in notes {
-                let path = note.url.path
+                let path = LibrarySmartClassifier.fastPath(note.url)
                 if neededPaths.contains(path) {
                     notesByPath[path] = note
                     cachedFileExistenceByPath[path] = true
@@ -557,29 +565,31 @@ final class LibraryOverviewView: NSView,
         // performs redundant synchronous `FileManager.fileExists` storms on the main thread.
         var missingIDs = Set<UUID>()
         var hasher = Hasher()
+        hasher.combine(hasVaultLookup)
         for card in nextState.cards {
             hasher.combine(card.id)
-            let path = card.url.path
+            let path = LibrarySmartClassifier.fastPath(card.url)
             hasher.combine(path)
-            if let note = notesByPath[path] {
-                hasher.combine(note.title)
+            if pendingDeletions.contains(path) {
+                missingIDs.insert(card.id)
+                hasher.combine(false)
+            } else if let note = notesByPath[path] {
                 hasher.combine(true)
-            } else {
-                if hasVaultLookup {
-                    let exists: Bool
-                    if let cached = cachedFileExistenceByPath[path] {
-                        exists = cached
-                    } else {
-                        exists = FileManager.default.fileExists(atPath: path)
-                        cachedFileExistenceByPath[path] = exists
-                    }
-                    if !exists {
-                        missingIDs.insert(card.id)
-                    }
-                    hasher.combine(exists)
+                hasher.combine(note.title)
+            } else if hasVaultLookup {
+                let exists: Bool
+                if let cached = cachedFileExistenceByPath[path] {
+                    exists = cached
                 } else {
-                    hasher.combine(false)
+                    exists = FileManager.default.fileExists(atPath: path)
+                    cachedFileExistenceByPath[path] = exists
                 }
+                if !exists {
+                    missingIDs.insert(card.id)
+                }
+                hasher.combine(exists)
+            } else {
+                hasher.combine(true)
             }
         }
         let nextSignature = hasher.finalize()
@@ -1134,7 +1144,13 @@ final class LibraryOverviewView: NSView,
             _ = owner?.changeOverview { $0.removeCard(cardID) }
         } else {
             let removed = Set([node] + tree.descendants(of: node))
-            let cardIDs = Set(removed.compactMap(\.cardID))
+            let removedAreaIDs = Set(removed.compactMap(\.areaID))
+            let cardIDs = Set(removed.compactMap(\.cardID)).union(
+                state.cards.compactMap { card in
+                    guard let areaID = card.areaID, removedAreaIDs.contains(areaID) else { return nil }
+                    return card.id
+                }
+            )
             _ = owner?.changeOverview { state in
                 state.areas.removeAll { removed.contains(.area($0.id)) }
                 state.cards.removeAll { cardIDs.contains($0.id) }

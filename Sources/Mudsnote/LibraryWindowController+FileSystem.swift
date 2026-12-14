@@ -96,6 +96,8 @@ extension LibraryWindowController {
         }
         noteStore.invalidatePinnedNotePathsCache()
         activeSearchSession = nil
+        overviewView?.invalidateFileExistenceCache()
+        refreshOverview()
 
         for path in markdownPaths {
             loadedNoteCache.removeEntry(forKey: path as NSString)

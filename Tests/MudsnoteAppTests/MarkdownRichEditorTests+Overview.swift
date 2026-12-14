@@ -620,4 +620,107 @@ extension MarkdownRichEditorTests {
         let expectedAfterMove = try #require(movedURLs.first).standardizedFileURL
         #expect(try store.loadOverview().cards.first { $0.id == cardID }?.url.standardizedFileURL == expectedAfterMove)
     }
+
+    @Test func overviewHidesDeletedNotesAcrossMindMapOutlineQuickFindAndRestoresFromTrash() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "mudsnote.overview-hide-deleted." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let store = NoteStore(defaults: defaults, legacyDefaults: nil, appSupportDirectory: root.appendingPathComponent("Support"))
+        store.notesDirectory = root.appendingPathComponent("Notes")
+
+        let liveURL = try store.saveNewNote(title: "Live Note", body: "Still on disk")
+        let trashLaterURL = try store.saveNewNote(title: "Trash Later", body: "Will be deleted from library")
+        let alreadyGoneAreaURL = store.notesDirectory.appendingPathComponent("2026-11-08-note-20261108-170221.md")
+        let alreadyGoneUnassignedURL = store.notesDirectory.appendingPathComponent("2026-11-02-note-20261102-164121.md")
+
+        var model = NoteOverview(); model.areas = []; model.seeded = true
+        let activeArea = NoteOverview.Area(title: "工作")
+        let ghostOnlyArea = NoteOverview.Area(title: "仅剩已删")
+        model.areas = [activeArea, ghostOnlyArea]
+        let liveCardID = model.add(liveURL, areaID: activeArea.id)
+        let trashLaterCardID = model.add(trashLaterURL, areaID: activeArea.id)
+        let goneAreaCardID = model.add(alreadyGoneAreaURL, areaID: ghostOnlyArea.id)
+        let goneUnassignedCardID = model.add(alreadyGoneUnassignedURL)
+        try store.saveOverview(model)
+
+        let controller = LibraryWindowController(noteStore: store, onOpenInSeparateWindow: { _ in }, onSave: { _ in }, onClose: {})
+        defer { controller.close(); defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        controller.showWindowAndFocus(startsInOverview: true)
+        let overview = try #require(controller.overviewView)
+
+        // 1. Pre-existing deleted cards are hidden in MindMap, Outline, stats, Quick Find, and empty `.unassigned` disappears.
+        overview.setPresentation(.mindMap)
+        #expect(overview.contentIndex.missingCardIDs == Set([goneAreaCardID, goneUnassignedCardID]))
+        #expect(overview.plan?.frames[.card(liveCardID)] != nil)
+        #expect(overview.plan?.frames[.card(trashLaterCardID)] != nil)
+        #expect(overview.plan?.frames[.card(goneAreaCardID)] == nil)
+        #expect(overview.plan?.frames[.card(goneUnassignedCardID)] == nil)
+        #expect(overview.plan?.frames[.unassigned] == nil)
+        #expect(overview.headerStatsLabel.stringValue == "2 主题 · 2 笔记")
+
+        overview.presentQuickFind()
+        overview.quickFindBar.field.stringValue = "170221"
+        overview.quickFindBar.onQueryChanged?("170221")
+        #expect(overview.quickFindBar.countLabel.stringValue == "0/0")
+        #expect(overview.mindMapView.canvas.highlightedNodes.isEmpty)
+        overview.dismissQuickFind()
+
+        overview.setPresentation(.outline)
+        let outlineNodes = overview.outlineView.visibleNodeOrder()
+        #expect(outlineNodes.contains(.card(liveCardID)))
+        #expect(outlineNodes.contains(.card(trashLaterCardID)))
+        #expect(!outlineNodes.contains(.card(goneAreaCardID)))
+        #expect(!outlineNodes.contains(.card(goneUnassignedCardID)))
+        #expect(!outlineNodes.contains(.unassigned))
+
+        // Viewing Overview must not silently mutate persisted metadata.
+        #expect(try store.loadOverview() == model)
+
+        // 2. Deleting a topic containing ONLY hidden missing cards succeeds without modal prompt and cleans up dangling cards.
+        controller.confirmDeleteOverviewTopic(.area(ghostOnlyArea.id))
+        #expect(!overview.state.areas.contains { $0.id == ghostOnlyArea.id })
+        #expect(!overview.state.cards.contains { $0.id == goneAreaCardID })
+
+        // 3. Trashing a live linked note from the Library hides it immediately in Overview (no stale existence cache).
+        controller.showLibraryNavigationPage(.list, scope: .all)
+        controller.setNoteListViewModeForLibrary(.list)
+        let trashRow = try #require(controller.rowIndex(for: trashLaterURL.standardizedFileURL.path))
+        controller.tableView.selectRowIndexes(IndexSet(integer: trashRow), byExtendingSelection: false)
+        try controller.deleteSelectedNotesForLibrary()
+
+        controller.showOverview()
+        overview.setPresentation(.mindMap)
+        #expect(overview.plan?.frames[.card(trashLaterCardID)] == nil)
+        #expect(overview.plan?.frames[.card(liveCardID)] != nil)
+        #expect(overview.headerStatsLabel.stringValue == "1 主题 · 1 笔记")
+
+        // 4. Restoring the trashed note brings it back into Overview under its original topic.
+        controller.showLibraryNavigationPage(.list, scope: .trash)
+        controller.setNoteListViewModeForLibrary(.list)
+        let trashedRow = try #require(controller.listRows.firstIndex(where: { $0.note != nil }))
+        controller.tableView.selectRowIndexes(IndexSet(integer: trashedRow), byExtendingSelection: false)
+        _ = try controller.restoreSelectedNoteForLibrary()
+
+        controller.showOverview()
+        #expect(overview.plan?.frames[.card(trashLaterCardID)] != nil)
+        #expect(overview.headerStatsLabel.stringValue == "1 主题 · 2 笔记")
+
+        // 5. Deleting ALL remaining notes via background deletion hides them even when sourceCountSnapshot becomes empty.
+        controller.showLibraryNavigationPage(.list, scope: .all)
+        controller.setNoteListViewModeForLibrary(.list)
+        let allNoteRows = IndexSet(controller.listRows.indices.filter { controller.listRows[$0].note != nil })
+        #expect(allNoteRows.count == 2)
+        controller.tableView.selectRowIndexes(allNoteRows, byExtendingSelection: false)
+        #expect(controller.selectedMarkdownFileURLsForLibrary().count == 2)
+        try controller.deleteSelectedNotesInBackgroundForLibrary()
+        await controller.waitForBackgroundDeletionsForLibrary()
+
+        #expect(!FileManager.default.fileExists(atPath: liveURL.path))
+        #expect(!FileManager.default.fileExists(atPath: trashLaterURL.path))
+        #expect(controller.sourceCountSnapshot.isEmpty)
+        controller.showOverview()
+        #expect(overview.plan?.frames[.card(liveCardID)] == nil)
+        #expect(overview.plan?.frames[.card(trashLaterCardID)] == nil)
+        #expect(overview.headerStatsLabel.stringValue == "1 主题")
+    }
 }

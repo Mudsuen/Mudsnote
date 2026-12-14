@@ -265,6 +265,7 @@ extension LibraryWindowController {
         fullLibrarySnapshotReloadScheduled = true
         fullLibrarySnapshotReloadGeneration += 1
         let generation = fullLibrarySnapshotReloadGeneration
+        let mutationGeneration = librarySnapshotMutationGeneration
         isFullLibrarySnapshotLoading = true
         updateNoteListHeader(query: searchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
         let noteStore = noteStore
@@ -285,6 +286,7 @@ extension LibraryWindowController {
                 await MainActor.run {
                     guard let self,
                           generation == self.fullLibrarySnapshotReloadGeneration,
+                          mutationGeneration == self.librarySnapshotMutationGeneration,
                           self.isFullLibrarySnapshotLoading else { return }
                     let mergedCachedNotes = self.includingExternallyOpenedDocuments(in: cachedNotes)
                     self.sourceInboxDirectory = inboxDirectory
@@ -313,6 +315,12 @@ extension LibraryWindowController {
                       generation == self.fullLibrarySnapshotReloadGeneration else { return }
                 self.fullLibrarySnapshotReloadScheduled = false
                 self.isFullLibrarySnapshotLoading = false
+                guard mutationGeneration == self.librarySnapshotMutationGeneration else {
+                    if self.window?.isVisible == true && self.pendingDeletionBatchCount == 0 {
+                        self.scheduleSourceSnapshotValidation(loadFirstIfNeeded: false)
+                    }
+                    return
+                }
                 guard self.window?.isVisible == true else { return }
                 self.sourceInboxDirectory = inboxDirectory
                 self.trashedNotesSnapshot = trashedNotes

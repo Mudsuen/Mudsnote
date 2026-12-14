@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-14 — v1.2.4: macOS Overview hides deleted/missing notes across MindMap, Outline, and Quick Find
+
+- Problem: Notes deleted from the library, Trash, or external editors/iCloud stayed visible in macOS Overview MindMap and Outline as warning-flagged `缺失` cards, inflating topic/note counts and Quick Find matches; in addition, `cachedFileExistenceByPath` was never invalidated on library deletions and in-flight full snapshot reloads could resurrect deleted notes after Trash navigation.
+- Fix: Excluded `missingCardIDs` from `OverviewTree` in `OverviewModel.swift` so missing/deleted cards never render in MindMap, Outline, stats, Quick Find, or empty `未归属` buckets while preserving `Overview-v1.json` non-destructively (so notes restored from Trash reappear under their original topic); kept empty-vault detection active when a configured library root exists, respected `pendingDeletionPaths`, invalidated file-existence caches on snapshot/FS/deletion updates, cleaned up hidden missing cards when deleting their parent topic, and guarded `scheduleFullLibrarySnapshotReload()` with `librarySnapshotMutationGeneration` against post-mutation stale overwrites.
+- Lesson: Filtering missing cards directly at the shared `OverviewTree` projection layer keeps MindMap, Outline, Quick Find, stats, and collapse counts consistent with one source of truth without risking destructive metadata loss during transient moves or Trash restores.
+
 ## 2026-12-13 — iOS: flomo-inspired interaction polish, inline tag filters, direct checklist toggle, Daily Review, and Mnote widget craft
 
 - Problem: After switching to single-column cards, note actions still required long-pressing, Home multi-select only supported delete, tapping tags pushed a legacy plain list without the bottom bar, checklists required opening the reader to toggle, Quick Capture always opened full-screen without a continuous-capture toggle, finishing an edit forced expanded readers back to half-screen, dead `LibraryFolderView`/`MemoCardView` code persisted alongside mismatched Smart Folder/Tag lists, and Widgets/Settings still displayed legacy `Mudsnote` branding and fixed dark-yellow styling.
