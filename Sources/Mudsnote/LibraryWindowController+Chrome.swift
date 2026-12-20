@@ -451,6 +451,17 @@ extension LibraryWindowController {
         galleryCollectionView.onContextMenu = { [weak self] indexPath in
             self?.galleryContextMenuForLibrary(at: indexPath)
         }
+        galleryCollectionView.onEscape = { [weak self] in
+            guard let self else { return false }
+            if !self.searchField.stringValue.isEmpty {
+                return self.clearSearchFromKeyboard()
+            }
+            if self.selectedSmartCategory != .all {
+                self.selectSmartCategory(.all)
+                return true
+            }
+            return false
+        }
         let doubleClick = NSClickGestureRecognizer(target: self, action: #selector(galleryDoubleClicked(_:)))
         doubleClick.numberOfClicksRequired = 2
         galleryCollectionView.addGestureRecognizer(doubleClick)

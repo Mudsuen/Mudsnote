@@ -375,7 +375,6 @@ final class LibraryOverviewView: NSView,
         topicEditor.layer?.cornerRadius = 6
         topicEditor.layer?.cornerCurve = .continuous
         topicEditor.layer?.borderWidth = 1.5
-        topicEditor.layer?.borderColor = OverviewMetrics.accentStroke.cgColor
         topicEditor.setAccessibilityLabel("主题内容")
         topicEditor.setAccessibilityIdentifier("OverviewTopicEditor")
 
@@ -1028,6 +1027,7 @@ final class LibraryOverviewView: NSView,
         let newNode = OverviewNodeID.area(area.id)
         activeNode = newNode
         reloadActivePresentation()
+        revealSelectionInViewport()
         beginTopicEdit(newNode, details: false)
     }
 
@@ -1116,13 +1116,31 @@ final class LibraryOverviewView: NSView,
             collapsed.remove(parent)
             activeNode = node
             reloadActivePresentation()
-            if presentation == .outline {
-                outlineView.scrollToNode(node)
-            } else {
-                mindMapView.centerNode(node)
-            }
+            revealSelectionInViewport()
         }
         return success
+    }
+
+    func canReorderSibling(_ node: OverviewNodeID, delta: Int) -> Bool {
+        guard delta != 0, node != focusedRoot, node != .root, node != .unassigned else { return false }
+        let tree = contentIndex.tree
+        guard let parent = tree.parents[node] else { return false }
+        let sameKindSiblings = tree.children[parent, default: []].filter { $0.isCard == node.isCard }
+        guard let idx = sameKindSiblings.firstIndex(of: node) else { return false }
+        return sameKindSiblings.indices.contains(idx + delta)
+    }
+
+    @discardableResult
+    func reorderSibling(_ node: OverviewNodeID, delta: Int) -> Bool {
+        guard canReorderSibling(node, delta: delta), commitTopicEditing() else { return false }
+        let tree = contentIndex.tree
+        guard let parent = tree.parents[node] else { return false }
+        let sameKindSiblings = tree.children[parent, default: []].filter { $0.isCard == node.isCard }
+        guard let idx = sameKindSiblings.firstIndex(of: node) else { return false }
+        let targetIdx = idx + delta
+        guard sameKindSiblings.indices.contains(targetIdx) else { return false }
+        let targetSibling = sameKindSiblings[targetIdx]
+        return move(node, to: parent, relativeTo: targetSibling, after: delta > 0)
     }
 
     @discardableResult
@@ -1147,6 +1165,19 @@ final class LibraryOverviewView: NSView,
         guard node != .root, node != .unassigned, commitTopicEditing() else { return }
         let tree = contentIndex.tree
         let parentNode = tree.parents[node] ?? .root
+        let siblings = tree.children[parentNode, default: []]
+        let nextSelection: OverviewNodeID
+        if let idx = siblings.firstIndex(of: node) {
+            if idx + 1 < siblings.count {
+                nextSelection = siblings[idx + 1]
+            } else if idx > 0 {
+                nextSelection = siblings[idx - 1]
+            } else {
+                nextSelection = parentNode
+            }
+        } else {
+            nextSelection = parentNode
+        }
         if case .card(let cardID) = node {
             _ = owner?.changeOverview { $0.removeCard(cardID) }
         } else {
@@ -1164,8 +1195,9 @@ final class LibraryOverviewView: NSView,
                 state.connections.removeAll { cardIDs.contains($0.from) || cardIDs.contains($0.to) }
             }
         }
-        activeNode = parentNode
+        activeNode = nextSelection
         reloadActivePresentation()
+        revealSelectionInViewport()
     }
 
     func recordChange(from previous: NoteOverview) {
@@ -1367,21 +1399,51 @@ final class LibraryOverviewView: NSView,
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard textView === topicEditor, let edit = topicEdit else { return false }
+        let modifiers = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
+
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             _ = commitTopicEditing()
             focusFirstResponder()
             return true
         }
-        if commandSelector == #selector(NSResponder.insertNewline(_:)), !edit.details {
+        if commandSelector == #selector(NSResponder.insertNewline(_:))
+            || commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
+            || commandSelector == #selector(NSResponder.insertLineBreak(_:)) {
+            // Shift+Return or Option+Return inserts a newline inside the node title/details.
+            if modifiers.contains(.shift) || modifiers.contains(.option) {
+                textView.insertNewlineIgnoringFieldEditor(nil)
+                return true
+            }
+            // Cmd+Return always commits and exits edit mode keeping the node selected.
+            if modifiers.contains(.command) {
+                _ = commitTopicEditing()
+                focusFirstResponder()
+                return true
+            }
+            if edit.details {
+                return false
+            }
             guard commitTopicEditing() else { return true }
-            createSibling(of: edit.node)
+            if presentation == .outline {
+                // Mubu flow: Return in Outline commits and inserts a sibling right below.
+                createSibling(of: edit.node)
+            } else {
+                // XMind flow: Return in MindMap commits and keeps the node selected;
+                // pressing Return again while selected creates a sibling.
+                focusFirstResponder()
+            }
             return true
         }
         if commandSelector == #selector(NSResponder.insertTab(_:)) ||
             commandSelector == #selector(NSResponder.insertBacktab(_:)) {
             guard commitTopicEditing() else { return true }
-            if presentation == .mindMap && commandSelector == #selector(NSResponder.insertTab(_:)) {
-                createTopic(parent: edit.node)
+            if presentation == .mindMap {
+                if commandSelector == #selector(NSResponder.insertTab(_:)) {
+                    createTopic(parent: edit.node)
+                } else {
+                    _ = changeIndent(edit.node, outward: true)
+                    focusFirstResponder()
+                }
             } else {
                 _ = changeIndent(edit.node, outward: commandSelector == #selector(NSResponder.insertBacktab(_:)))
                 beginTopicEdit(edit.node, details: edit.details)
@@ -1394,10 +1456,17 @@ final class LibraryOverviewView: NSView,
     // MARK: - Keyboard Handling
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard topicEdit == nil,
-              let responder = window?.firstResponder as? NSView,
+        guard let responder = window?.firstResponder as? NSView,
               responder === self || responder.isDescendant(of: self),
               event.modifierFlags.contains(.command) else {
+            return super.performKeyEquivalent(with: event)
+        }
+        if topicEdit != nil {
+            if event.keyCode == 36 || event.keyCode == 76 {
+                _ = commitTopicEditing()
+                focusFirstResponder()
+                return true
+            }
             return super.performKeyEquivalent(with: event)
         }
         return handleKey(event) || super.performKeyEquivalent(with: event)
@@ -1409,19 +1478,34 @@ final class LibraryOverviewView: NSView,
 
     func handleKey(_ event: NSEvent) -> Bool {
         let text = event.charactersIgnoringModifiers?.lowercased() ?? ""
-        if event.modifierFlags.contains(.command) {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            .subtracting([.numericPad, .function])
+        let node = activeNode ?? focusedRoot
+
+        if modifiers.contains(.command) {
             if text == "f" {
                 presentQuickFind()
                 return true
             }
             if text == "z" {
-                event.modifierFlags.contains(.shift) ? structuralUndo.redo() : structuralUndo.undo()
+                modifiers.contains(.shift) ? structuralUndo.redo() : structuralUndo.undo()
                 return true
             }
-            if presentation == .mindMap && ["+", "=", "-", "0"].contains(text) {
+            if text == "." {
+                if node != focusedRoot, (contentIndex.tree.directChildCounts[node] ?? 0) > 0 {
+                    toggleBranch(node)
+                }
+                return true
+            }
+            if event.keyCode == 125 || event.keyCode == 126 {
+                return reorderSibling(node, delta: event.keyCode == 125 ? 1 : -1)
+            }
+            if presentation == .mindMap && ["+", "=", "-", "0", "1"].contains(text) {
                 if text == "0" {
                     mindMapView.setZoom(1.0)
                     mindMapView.centerRoot()
+                } else if text == "1" {
+                    mindMapView.fitToWindow()
                 } else {
                     mindMapView.changeZoom(by: text == "-" ? -0.15 : 0.15)
                 }
@@ -1429,9 +1513,11 @@ final class LibraryOverviewView: NSView,
             }
             return false
         }
-        if !event.modifierFlags.intersection([.option, .control]).isEmpty { return false }
+        if modifiers == .option && (event.keyCode == 125 || event.keyCode == 126) {
+            return reorderSibling(node, delta: event.keyCode == 125 ? 1 : -1)
+        }
+        if !modifiers.intersection([.option, .control]).isEmpty { return false }
 
-        let node = activeNode ?? focusedRoot
         switch event.keyCode {
         case 36, 76: // Return / Enter
             if case .card(let cardID) = node {
@@ -1441,7 +1527,7 @@ final class LibraryOverviewView: NSView,
             }
             return true
         case 48: // Tab / Shift-Tab
-            if event.modifierFlags.contains(.shift) {
+            if modifiers.contains(.shift) {
                 _ = changeIndent(node, outward: true)
             } else if presentation == .outline {
                 _ = changeIndent(node, outward: false)
@@ -1449,6 +1535,16 @@ final class LibraryOverviewView: NSView,
                 owner?.openOverviewCard(cardID)
             } else {
                 createTopic(parent: node)
+            }
+            return true
+        case 49, 120: // Space / F2 -> seamless inline edit without clearing text
+            if !node.isCard, node != .unassigned {
+                beginTopicEdit(node, details: false)
+            }
+            return true
+        case 44: // '/' -> fold/expand branch (XMind/Mubu standard)
+            if node != focusedRoot, (contentIndex.tree.directChildCounts[node] ?? 0) > 0 {
+                toggleBranch(node)
             }
             return true
         case 51, 117: // Delete / Forward Delete -> safe remove from overview only (undoable!)
@@ -1526,7 +1622,15 @@ final class LibraryOverviewView: NSView,
             }
             return true
         case 125, 126: // Down / Up
-            let order = presentation == .outline ? outlineView.visibleNodeOrder() : (mindMapView.mapLayout?.order ?? [])
+            let goingDown = event.keyCode == 125
+            if presentation == .mindMap {
+                if let nextNode = nextVerticalMindMapNode(from: node, goingDown: goingDown) {
+                    _ = select(nextNode)
+                    revealSelectionInViewport()
+                }
+                return true
+            }
+            let order = outlineView.visibleNodeOrder()
             guard let idx = order.firstIndex(of: node) else {
                 if let first = order.first {
                     _ = select(first)
@@ -1534,14 +1638,14 @@ final class LibraryOverviewView: NSView,
                 }
                 return true
             }
-            let next = idx + (event.keyCode == 125 ? 1 : -1)
+            let next = idx + (goingDown ? 1 : -1)
             if order.indices.contains(next) {
                 _ = select(order[next])
                 revealSelectionInViewport()
             }
             return true
         default:
-            let isPrintableText = !text.isEmpty && text.unicodeScalars.allSatisfy { scalar in
+            let isPrintableText = !text.isEmpty && text != " " && text != "/" && text.unicodeScalars.allSatisfy { scalar in
                 !CharacterSet.controlCharacters.contains(scalar)
                     && !(0xF700...0xF8FF).contains(scalar.value)
             }
@@ -1555,12 +1659,50 @@ final class LibraryOverviewView: NSView,
         }
     }
 
+    private func nextVerticalMindMapNode(from node: OverviewNodeID, goingDown: Bool) -> OverviewNodeID? {
+        guard let layout = mindMapView.mapLayout,
+              let current = layout.node(for: node) else { return nil }
+        if node == focusedRoot {
+            let depthOne = layout.nodes.filter { $0.depth == 1 }
+            guard !depthOne.isEmpty else { return nil }
+            return (goingDown ? depthOne.min(by: { $0.frame.midY < $1.frame.midY }) : depthOne.max(by: { $0.frame.midY < $1.frame.midY }))?.id
+        }
+
+        // 1. Prefer immediate sibling on the same side in visual Y order (XMind intuition).
+        if let parent = contentIndex.tree.parents[node] {
+            let siblingsOnSide = contentIndex.tree.children[parent, default: []]
+                .compactMap { layout.node(for: $0) }
+                .filter { $0.side == current.side }
+                .sorted { $0.frame.midY < $1.frame.midY }
+            if let idx = siblingsOnSide.firstIndex(where: { $0.id == node }) {
+                let nextIdx = idx + (goingDown ? 1 : -1)
+                if siblingsOnSide.indices.contains(nextIdx) {
+                    return siblingsOnSide[nextIdx].id
+                }
+            }
+        }
+
+        // 2. Otherwise jump to the visually closest node on the same side at the same depth (or any depth on same side).
+        let sameSideCandidates = layout.nodes.filter { candidate in
+            guard candidate.id != node, candidate.id != focusedRoot, candidate.side == current.side else { return false }
+            return goingDown ? (candidate.frame.midY > current.frame.midY + 1) : (candidate.frame.midY < current.frame.midY - 1)
+        }
+        let sameDepth = sameSideCandidates.filter { $0.depth == current.depth }
+        let pool = sameDepth.isEmpty ? sameSideCandidates : sameDepth
+        return pool.min { lhs, rhs in
+            let dyL = abs(lhs.frame.midY - current.frame.midY)
+            let dyR = abs(rhs.frame.midY - current.frame.midY)
+            if abs(dyL - dyR) > 4 { return dyL < dyR }
+            return abs(lhs.frame.midX - current.frame.midX) < abs(rhs.frame.midX - current.frame.midX)
+        }?.id
+    }
+
     private func revealSelectionInViewport() {
         guard let activeNode else { return }
         if presentation == .outline {
             outlineView.scrollToNode(activeNode)
         } else {
-            mindMapView.centerNode(activeNode)
+            mindMapView.ensureNodeVisible(activeNode)
         }
     }
 
@@ -1657,6 +1799,16 @@ final class LibraryOverviewView: NSView,
         if node != focusedRoot {
             menu.addItem(.separator())
             menu.addItem(OverviewMenuItem("进入主题") { [weak self] in self?.focus(node) })
+            if canReorderSibling(node, delta: -1) {
+                menu.addItem(OverviewMenuItem("上移 (⌘↑)") { [weak self] in
+                    _ = self?.reorderSibling(node, delta: -1)
+                })
+            }
+            if canReorderSibling(node, delta: 1) {
+                menu.addItem(OverviewMenuItem("下移 (⌘↓)") { [weak self] in
+                    _ = self?.reorderSibling(node, delta: 1)
+                })
+            }
             if (contentIndex.tree.directChildCounts[node] ?? 0) > 0 {
                 menu.addItem(OverviewMenuItem(collapsed.contains(node) ? "展开主题" : "折叠主题") { [weak self] in
                     self?.toggleBranch(node)
@@ -1704,9 +1856,25 @@ final class LibraryOverviewView: NSView,
     func mindMapToggleBranch(_ node: OverviewNodeID) { toggleBranch(node) }
     func mindMapCreateChild(of node: OverviewNodeID) { createTopic(parent: node) }
     func mindMapMoveNode(_ node: OverviewNodeID, to parent: OverviewNodeID) -> Bool { move(node, to: parent) }
+    func mindMapMoveNode(_ node: OverviewNodeID, placement: OverviewMindMapDropPlacement) -> Bool {
+        switch placement {
+        case .onto(let target):
+            return move(node, to: target)
+        case .before(let sibling, let parent):
+            return move(node, to: parent, relativeTo: sibling, after: false)
+        case .after(let sibling, let parent):
+            return move(node, to: parent, relativeTo: sibling, after: true)
+        }
+    }
     func mindMapCanMoveNode(_ node: OverviewNodeID, to parent: OverviewNodeID) -> Bool { canMove(node, to: parent) }
     func mindMapContextMenu(for node: OverviewNodeID?) -> NSMenu? { makeContextMenu(for: node) }
     func mindMapHandleKeyDown(_ event: NSEvent) -> Bool { handleKey(event) }
+    func mindMapSpaceTapped() {
+        let node = activeNode ?? focusedRoot
+        if !node.isCard, node != .unassigned {
+            beginTopicEdit(node, details: false)
+        }
+    }
     func mindMapToggleStructure() {
         setStructure(mapStructure == .balanced ? .right : .balanced)
     }

@@ -117,6 +117,9 @@ extension NoteStore {
         }
 
         let fallbackTitle = url.deletingPathExtension().lastPathComponent
+        if MarkdownEditorDocument.isBodyRedundantWithTitle(title: fallbackTitle, body: trimmedBody) {
+            return (fallbackTitle, "")
+        }
         return (fallbackTitle, trimmedBody)
     }
 
@@ -511,7 +514,7 @@ extension NoteStore {
             notes.append(NoteSearchResult(
                 url: fileURL,
                 title: note.title,
-                snippet: MarkdownEditorDocument.firstPreviewLine(in: note.body) ?? "",
+                snippet: MarkdownEditorDocument.firstPreviewLine(in: note.body, excludingTitle: note.title) ?? "",
                 modifiedAt: modifiedAt,
                 tags: note.tags,
                 hasAttachments: MarkdownEditorDocument.containsAttachmentReference(in: note.body),
@@ -907,7 +910,8 @@ extension NoteStore {
         let content: String
         if trimmedTitle.isEmpty {
             content = trimmedBody.isEmpty ? "" : "\(trimmedBody)\n"
-        } else if trimmedBody.isEmpty {
+        } else if trimmedBody.isEmpty
+            || MarkdownEditorDocument.isBodyRedundantWithTitle(title: trimmedTitle, body: trimmedBody) {
             content = "# \(trimmedTitle)\n"
         } else {
             content = "# \(trimmedTitle)\n\n\(trimmedBody)\n"

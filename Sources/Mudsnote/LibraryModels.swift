@@ -156,8 +156,8 @@ func libraryFilteredTrashedNotes(noteStore: NoteStore, query: String, limit: Int
     )
 }
 
-func libraryFirstMeaningfulLine(from body: String) -> String? {
-    MarkdownEditorDocument.firstPreviewLine(in: body)
+func libraryFirstMeaningfulLine(from body: String, excludingTitle title: String? = nil) -> String? {
+    MarkdownEditorDocument.firstPreviewLine(in: body, excludingTitle: title)
 }
 
 enum InlineFolderEditOperation: Equatable {

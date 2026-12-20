@@ -113,7 +113,7 @@ extension LibraryWindowController {
                 guard let loaded = try? noteStore.loadNoteDocument(at: url) else { return nil }
                 let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey])
                 return NoteSearchResult(url: url, title: loaded.title,
-                    snippet: MarkdownEditorDocument.firstPreviewLine(in: loaded.body) ?? "",
+                    snippet: MarkdownEditorDocument.firstPreviewLine(in: loaded.body, excludingTitle: loaded.title) ?? "",
                     modifiedAt: values?.contentModificationDate ?? Date(),
                     createdAt: values?.creationDate,
                     tags: loaded.tags,

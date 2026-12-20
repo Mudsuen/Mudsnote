@@ -338,4 +338,282 @@ struct MacOSAppFeatureRegressionTests {
         #expect(controller.resultTitlesForTesting == ["Media Note"])
         #expect(controller.searchInfoForTesting == "1 篇含附件笔记")
     }
+
+    @Test
+    func flomoSingleColumnSecondScreenLayoutCentersCardsAndNavigatesByKeyboard() async throws {
+        // 1. Always 1 column per row across narrow, default, and wide desktop viewports.
+        for width: CGFloat in [360, 680, 960, 1440] {
+            #expect(LibraryWaterfallLayout.columnCount(for: width) == 1)
+        }
+        let centered = LibraryWaterfallLayout.cardColumnFrame(in: 1200)
+        #expect(centered.width == LibraryWaterfallLayout.maxCardWidth)
+        #expect(centered.x == floor((1200 - LibraryWaterfallLayout.maxCardWidth) / 2))
+
+        // 2. Real second-screen stream renders 1 centered card per row and supports Up/Down/Return navigation.
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mudsnote-flomo-feed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suiteName = "mudsnote.flomo-feed.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let store = NoteStore(
+            defaults: defaults,
+            legacyDefaults: nil,
+            appSupportDirectory: root.appendingPathComponent("AppSupport", isDirectory: true)
+        )
+        let notesDir = root.appendingPathComponent("Notes", isDirectory: true)
+        store.notesDirectory = notesDir
+        try store.ensureNotesDirectory()
+        _ = try store.saveNewNote(title: "第一条随记", body: "单列阅读更聚焦", tags: ["flomo"], in: notesDir)
+        _ = try store.saveNewNote(title: "第二条随记", body: "第二条正文内容", in: notesDir)
+        _ = try store.saveNewNote(title: "第三条随记", body: "第三条正文内容", in: notesDir)
+
+        let controller = LibraryWindowController(
+            noteStore: store,
+            onOpenInSeparateWindow: { _ in },
+            onSave: { _ in },
+            onClose: {}
+        )
+        defer { controller.close() }
+        controller.showWindowAndFocus()
+        controller.window?.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: true)
+        controller.showNotesStream()
+        controller.window?.contentView?.layoutSubtreeIfNeeded()
+
+        let layout = try #require(controller.galleryCollectionView.collectionViewLayout as? LibraryWaterfallLayout)
+        let item0 = try #require(layout.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)))
+        let item1 = try #require(layout.layoutAttributesForItem(at: IndexPath(item: 1, section: 0)))
+        let item2 = try #require(layout.layoutAttributesForItem(at: IndexPath(item: 2, section: 0)))
+        #expect(item0.frame.width == LibraryWaterfallLayout.maxCardWidth)
+        #expect(item0.frame.minX == item1.frame.minX && item1.frame.minX == item2.frame.minX)
+        #expect(item0.frame.maxY < item1.frame.minY)
+        #expect(item1.frame.maxY < item2.frame.minY)
+
+        // Keyboard navigation: Down moves to next card, Up moves back, Return opens in editor.
+        controller.galleryCollectionView.selectionIndexPaths = []
+        #expect(controller.handleGalleryKeyCommand(.moveDown))
+        #expect(controller.galleryCollectionView.selectionIndexPaths == [IndexPath(item: 0, section: 0)])
+        #expect(controller.handleGalleryKeyCommand(.moveDown))
+        #expect(controller.galleryCollectionView.selectionIndexPaths == [IndexPath(item: 1, section: 0)])
+        #expect(controller.handleGalleryKeyCommand(.moveUp))
+        #expect(controller.galleryCollectionView.selectionIndexPaths == [IndexPath(item: 0, section: 0)])
+        #expect(controller.handleGalleryKeyCommand(.open))
+        #expect(!controller.isShowingWaterfallCanvas)
+    }
+
+    @Test
+    func titleMatchingBodyDoesNotSynthesizeDuplicateBodyOrDuplicateCardPreview() throws {
+        // 1. Single-phrase QuickCapture omits duplicate body, while multi-sentence input keeps full body.
+        let singlePhrase = QuickCaptureDocumentState(title: "", bodyMarkdown: "明天买咖啡")
+        #expect(singlePhrase.document.title == "明天买咖啡")
+        #expect(singlePhrase.document.body.isEmpty)
+
+        let multiSentence = QuickCaptureDocumentState(title: "", bodyMarkdown: "第一句。第二句补充")
+        #expect(multiSentence.document.title == "第一句。")
+        #expect(multiSentence.document.body == "第一句。第二句补充")
+
+        // 2. NoteStore does not write or load redundant duplicate body when title == body.
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mudsnote-dedup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suiteName = "mudsnote.dedup.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let store = NoteStore(
+            defaults: defaults,
+            legacyDefaults: nil,
+            appSupportDirectory: root.appendingPathComponent("AppSupport", isDirectory: true)
+        )
+        let notesDir = root.appendingPathComponent("Notes", isDirectory: true)
+        store.notesDirectory = notesDir
+        try store.ensureNotesDirectory()
+
+        let savedURL = try store.saveNewNote(title: "灵感碎片", body: "灵感碎片", in: notesDir)
+        let rawOnDisk = try String(contentsOf: savedURL, encoding: .utf8)
+        #expect(rawOnDisk == "# 灵感碎片\n")
+        let loaded = try store.loadNote(at: savedURL)
+        #expect(loaded.title == "灵感碎片")
+        #expect(loaded.body.isEmpty)
+
+        // 3. Headingless note matching filename loads without synthesizing duplicate body.
+        let headinglessURL = notesDir.appendingPathComponent("短记.md")
+        try "短记\n".write(to: headinglessURL, atomically: true, encoding: .utf8)
+        let headinglessLoaded = try store.loadNote(at: headinglessURL)
+        #expect(headinglessLoaded.title == "短记")
+        #expect(headinglessLoaded.body.isEmpty)
+
+        // 4. Existing legacy `# Title\n\nTitle` files suppress duplicate preview on cards and lists.
+        let legacyDupURL = notesDir.appendingPathComponent("重复标题.md")
+        try "# 重复标题\n\n重复标题\n".write(to: legacyDupURL, atomically: true, encoding: .utf8)
+        let legacyWithMoreURL = notesDir.appendingPathComponent("重复带正文.md")
+        try "# 重复带正文\n\n重复带正文\n真正正文\n".write(to: legacyWithMoreURL, atomically: true, encoding: .utf8)
+
+        let indexed = store.listNotesRefreshingIndex(limit: 20, roots: [notesDir])
+        let dupResult = try #require(indexed.first { $0.url.standardizedFileURL == legacyDupURL.standardizedFileURL })
+        let moreResult = try #require(indexed.first { $0.url.standardizedFileURL == legacyWithMoreURL.standardizedFileURL })
+        #expect(dupResult.snippet.isEmpty)
+        #expect(moreResult.snippet == "真正正文")
+
+        let item = LibraryGalleryItem()
+        item.loadView()
+        item.configure(
+            title: "重复标题",
+            preview: "重复标题",
+            date: "刚刚",
+            metadata: "#灵感",
+            thumbnail: nil
+        )
+        #expect(item.previewTextLabel.isHidden)
+        let titleOnlyH = LibraryGalleryItem.preferredHeight(title: "重复标题", snippet: "重复标题", hasImage: false, columnWidth: 680)
+        let withBodyH = LibraryGalleryItem.preferredHeight(title: "重复标题", snippet: "这是完全不同的正文内容", hasImage: false, columnWidth: 680)
+        #expect(titleOnlyH < withBodyH)
+    }
+
+    @Test
+    func mindMapAndOutlineXMindMubuKeyboardDragReorderCollapseAndUndo() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mudsnote-xmind-mubu-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suiteName = "mudsnote.xmind-mubu.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let store = NoteStore(
+            defaults: defaults,
+            legacyDefaults: nil,
+            appSupportDirectory: root.appendingPathComponent("AppSupport", isDirectory: true)
+        )
+        store.notesDirectory = root.appendingPathComponent("Notes", isDirectory: true)
+
+        var model = NoteOverview()
+        model.seeded = true
+        model.title = "中心主题"
+        let first = NoteOverview.Area(title: "分支一")
+        let childA = NoteOverview.Area(title: "子项 A", parentID: first.id)
+        let childB = NoteOverview.Area(title: "子项 B", parentID: first.id)
+        let second = NoteOverview.Area(title: "分支二")
+        let third = NoteOverview.Area(title: "分支三")
+        model.areas = [first, childA, childB, second, third]
+        try store.saveOverview(model)
+
+        let controller = LibraryWindowController(
+            noteStore: store,
+            onOpenInSeparateWindow: { _ in },
+            onSave: { _ in },
+            onClose: {}
+        )
+        defer { controller.close() }
+        controller.showWindowAndFocus(startsInOverview: true)
+        controller.window?.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: true)
+        let overview = try #require(controller.overviewView)
+        overview.setPresentation(.mindMap)
+        overview.setStructure(.balanced)
+        overview.layoutSubtreeIfNeeded()
+
+        func keyEvent(keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [], chars: String = "") throws -> NSEvent {
+            try #require(NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: 0,
+                windowNumber: controller.window?.windowNumber ?? 0,
+                context: nil,
+                characters: chars,
+                charactersIgnoringModifiers: chars,
+                isARepeat: false,
+                keyCode: keyCode
+            ))
+        }
+
+        // 1. Space / F2 enters inline edit WITHOUT wiping node title; Return in MindMap commits keeping selection.
+        _ = overview.select(.area(first.id))
+        #expect(overview.handleKey(try keyEvent(keyCode: 49, chars: " ")))
+        #expect(overview.topicEdit?.node == .area(first.id))
+        #expect(overview.topicEditor.string == "分支一")
+        let countBeforeCommit = overview.state.areas.count
+        #expect(overview.textView(overview.topicEditor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        #expect(overview.topicEdit == nil)
+        #expect(overview.activeNode == .area(first.id))
+        #expect(overview.state.areas.count == countBeforeCommit)
+
+        // 2. '/' and Cmd+'.' fold/expand branch without overwriting text.
+        #expect(!overview.collapsed.contains(.area(first.id)))
+        #expect(overview.handleKey(try keyEvent(keyCode: 44, chars: "/")))
+        #expect(overview.collapsed.contains(.area(first.id)))
+        #expect(overview.nodeTitle(.area(first.id)) == "分支一")
+        #expect(overview.handleKey(try keyEvent(keyCode: 47, modifiers: [.command], chars: ".")))
+        #expect(!overview.collapsed.contains(.area(first.id)))
+
+        // 3. Cmd+Down / Opt+Up reorder siblings atomically with Undo/Redo.
+        _ = overview.select(.area(childA.id))
+        #expect(overview.handleKey(try keyEvent(keyCode: 125, modifiers: [.command])))
+        let reordered = overview.contentIndex.tree.children[.area(first.id)]
+        #expect(reordered == [.area(childB.id), .area(childA.id)])
+
+        overview.structuralUndo.undo()
+        #expect(overview.contentIndex.tree.children[.area(first.id)] == [.area(childA.id), .area(childB.id)])
+
+        _ = overview.select(.area(childB.id))
+        #expect(overview.handleKey(try keyEvent(keyCode: 126, modifiers: [.option])))
+        #expect(overview.contentIndex.tree.children[.area(first.id)] == [.area(childB.id), .area(childA.id)])
+        overview.structuralUndo.undo()
+        #expect(overview.contentIndex.tree.children[.area(first.id)] == [.area(childA.id), .area(childB.id)])
+
+        // 4. Spatial Down/Up stays on the same side in balanced MindMap (never teleports across root).
+        let plan = try #require(overview.plan)
+        let firstSide = try #require(plan.sides[.area(first.id)])
+        let sameSideTopBranches = [first, second, third].filter { plan.sides[.area($0.id)] == firstSide }
+        #expect(sameSideTopBranches.count >= 2)
+        _ = overview.select(.area(sameSideTopBranches[0].id))
+        #expect(overview.handleKey(try keyEvent(keyCode: 125)))
+        #expect(overview.activeNode == .area(sameSideTopBranches[1].id))
+        // Pressing Down past bottom of same side must NOT jump to opposite side.
+        #expect(overview.handleKey(try keyEvent(keyCode: 125)))
+        if let active = overview.activeNode, let activeSide = overview.plan?.sides[active] {
+            #expect(activeSide == firstSide)
+        }
+
+        // 5. Drag-and-drop placement detects .before / .after / .onto and reorders siblings cleanly.
+        let childBFrame = try #require(overview.plan?.frames[.area(childB.id)])
+        let topEdgePoint = NSPoint(x: childBFrame.midX, y: childBFrame.minY + 2)
+        let centerPoint = NSPoint(x: childBFrame.midX, y: childBFrame.midY)
+        let bottomEdgePoint = NSPoint(x: childBFrame.midX, y: childBFrame.maxY - 2)
+
+        #expect(
+            overview.mindMapView.canvas.validDropPlacement(for: .area(childA.id), at: topEdgePoint)
+                == .before(.area(childB.id), parent: .area(first.id))
+        )
+        #expect(
+            overview.mindMapView.canvas.validDropPlacement(for: .area(childA.id), at: centerPoint)
+                == .onto(.area(childB.id))
+        )
+        #expect(
+            overview.mindMapView.canvas.validDropPlacement(for: .area(childA.id), at: bottomEdgePoint)
+                == .after(.area(childB.id), parent: .area(first.id))
+        )
+
+        #expect(overview.mindMapMoveNode(.area(childA.id), placement: .after(.area(childB.id), parent: .area(first.id))))
+        #expect(overview.contentIndex.tree.children[.area(first.id)] == [.area(childB.id), .area(childA.id)])
+
+        // 6. Deleting a sibling selects the remaining sibling and protects .root.
+        overview.removeFromOverview(.area(childB.id))
+        #expect(overview.activeNode == .area(childA.id))
+        let countBeforeRootDelete = overview.state.areas.count
+        overview.removeFromOverview(.root)
+        #expect(overview.state.areas.count == countBeforeRootDelete)
+    }
 }

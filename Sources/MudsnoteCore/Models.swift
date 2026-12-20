@@ -194,12 +194,48 @@ public struct MarkdownEditorDocument: Equatable, Sendable {
             return trimmedBody
         }
 
-        if trimmedBody.isEmpty {
+        if trimmedBody.isEmpty || isBodyRedundantWithTitle(title: trimmedTitle, body: trimmedBody) {
             return "# \(trimmedTitle)"
         }
 
         let separator = hasMetadataTags ? "\n" : "\n\n"
         return "# \(trimmedTitle)\(separator)\(trimmedBody)"
+    }
+
+    /// Returns true when `body` adds no content beyond `title` (a single non-empty line matching
+    /// `title` after trimming outer whitespace and optional leading Markdown `#` heading syntax).
+    public static func isBodyRedundantWithTitle(title: String, body: String) -> Bool {
+        let normalizedTitle = normalizedSingleLineComparison(title)
+        guard !normalizedTitle.isEmpty else { return false }
+
+        let nonEmptyBodyLines = body
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard nonEmptyBodyLines.count == 1, let onlyLine = nonEmptyBodyLines.first else {
+            return false
+        }
+        let normalizedBody = normalizedSingleLineComparison(onlyLine)
+        return !normalizedBody.isEmpty
+            && normalizedBody.localizedCaseInsensitiveCompare(normalizedTitle) == .orderedSame
+    }
+
+    /// Returns a trimmed preview snippet, or `""` when the snippet merely repeats `title`.
+    public static func nonRedundantPreview(title: String, snippet: String) -> String {
+        let trimmed = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        return isBodyRedundantWithTitle(title: title, body: trimmed) ? "" : trimmed
+    }
+
+    private static func normalizedSingleLineComparison(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let withoutHeading = extractedTitle(from: trimmed)
+        return withoutHeading
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     public static func wordCount(in text: String) -> Int {
@@ -267,9 +303,22 @@ public struct MarkdownEditorDocument: Equatable, Sendable {
     }
 
     public static func firstPreviewLine(in body: String) -> String? {
+        firstPreviewLine(in: body, excludingTitle: nil)
+    }
+
+    public static func firstPreviewLine(in body: String, excludingTitle title: String?) -> String? {
+        let normalizedTitle = title.map(normalizedSingleLineComparison) ?? ""
+        var skippedLeadingTitleMatch = false
         var found: String?
         body.enumerateLines { line, stop in
             if let preview = previewText(fromMarkdownLine: line), !preview.isEmpty {
+                if !skippedLeadingTitleMatch,
+                   !normalizedTitle.isEmpty,
+                   normalizedSingleLineComparison(preview)
+                       .localizedCaseInsensitiveCompare(normalizedTitle) == .orderedSame {
+                    skippedLeadingTitleMatch = true
+                    return
+                }
                 found = preview
                 stop = true
             }

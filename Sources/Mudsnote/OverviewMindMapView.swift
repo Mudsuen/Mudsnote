@@ -2,6 +2,19 @@ import AppKit
 import CoreText
 import MudsnoteCore
 
+enum OverviewMindMapDropPlacement: Equatable {
+    case onto(OverviewNodeID)
+    case before(OverviewNodeID, parent: OverviewNodeID)
+    case after(OverviewNodeID, parent: OverviewNodeID)
+
+    var anchorNodeID: OverviewNodeID {
+        switch self {
+        case .onto(let id), .before(let id, _), .after(let id, _):
+            return id
+        }
+    }
+}
+
 @MainActor
 protocol OverviewMindMapViewDelegate: AnyObject {
     func mindMapSelectNode(_ node: OverviewNodeID?)
@@ -11,9 +24,11 @@ protocol OverviewMindMapViewDelegate: AnyObject {
     func mindMapToggleBranch(_ node: OverviewNodeID)
     func mindMapCreateChild(of node: OverviewNodeID)
     func mindMapMoveNode(_ node: OverviewNodeID, to parent: OverviewNodeID) -> Bool
+    func mindMapMoveNode(_ node: OverviewNodeID, placement: OverviewMindMapDropPlacement) -> Bool
     func mindMapCanMoveNode(_ node: OverviewNodeID, to parent: OverviewNodeID) -> Bool
     func mindMapContextMenu(for node: OverviewNodeID?) -> NSMenu?
     func mindMapHandleKeyDown(_ event: NSEvent) -> Bool
+    func mindMapSpaceTapped()
     func mindMapToggleStructure()
 }
 
@@ -58,8 +73,8 @@ final class OverviewZoomBar: NSStackView {
             (zoomOut, "缩小 (⌘-)", 26),
             (zoomValue, "重置为 100% (⌘0)", 44),
             (zoomIn, "放大 (⌘+)", 26),
-            (fit, "适应全部内容", 28),
-            (center, "回到中心主题", 28)
+            (fit, "适应全部内容 (⌘1)", 28),
+            (center, "回到中心主题 (⌘0)", 28)
         ]
         for (button, label, width) in configs {
             button.setAccessibilityLabel(label)
@@ -188,9 +203,12 @@ final class OverviewMindMapCanvas: NSView {
         case none
         case pan(startInWindow: NSPoint, startOrigin: NSPoint)
         case pendingNode(node: OverviewNodeID, startInWindow: NSPoint, grabOffset: CGPoint)
-        case draggingNode(node: OverviewNodeID, currentPoint: NSPoint, grabOffset: CGPoint, dropTarget: OverviewNodeID?)
+        case draggingNode(node: OverviewNodeID, currentPoint: NSPoint, grabOffset: CGPoint, placement: OverviewMindMapDropPlacement?)
     }
     private var dragMode: DragMode = .none
+    private var pushedClosedHandCursor = false
+    private(set) var isSpacePanning = false
+    private var didPanDuringSpace = false
 
     // Reusable scratch buffers for zero-allocation viewport queries during draw().
     private var visibleEdgeIndices: [Int] = []
@@ -246,7 +264,38 @@ final class OverviewMindMapCanvas: NSView {
         hoverTrackingArea = area
     }
 
+    private func setClosedHandCursor(_ active: Bool) {
+        guard pushedClosedHandCursor != active else { return }
+        pushedClosedHandCursor = active
+        if active {
+            NSCursor.closedHand.push()
+        } else {
+            NSCursor.pop()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            isSpacePanning = false
+            didPanDuringSpace = false
+            dragMode = .none
+            setClosedHandCursor(false)
+        }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        isSpacePanning = false
+        didPanDuringSpace = false
+        setClosedHandCursor(false)
+        return super.resignFirstResponder()
+    }
+
     override func mouseMoved(with event: NSEvent) {
+        if isSpacePanning {
+            NSCursor.openHand.set()
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         setHoverPart(hitTestHoverPart(at: point))
     }
@@ -328,6 +377,13 @@ final class OverviewMindMapCanvas: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        if isSpacePanning {
+            didPanDuringSpace = true
+            let origin = enclosingScrollView?.contentView.bounds.origin ?? .zero
+            dragMode = .pan(startInWindow: event.locationInWindow, startOrigin: origin)
+            setClosedHandCursor(true)
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         switch hitTestElement(at: point) {
         case .foldBadge(let id):
@@ -362,6 +418,7 @@ final class OverviewMindMapCanvas: NSView {
             delegate?.mindMapSelectNode(nil)
             let origin = enclosingScrollView?.contentView.bounds.origin ?? .zero
             dragMode = .pan(startInWindow: event.locationInWindow, startOrigin: origin)
+            setClosedHandCursor(true)
         }
     }
 
@@ -384,53 +441,87 @@ final class OverviewMindMapCanvas: NSView {
             let dist = hypot(event.locationInWindow.x - startInWindow.x, event.locationInWindow.y - startInWindow.y)
             guard dist > 5 else { return }
             let point = convert(event.locationInWindow, from: nil)
-            let target = validDropTarget(for: node, at: point)
-            dragMode = .draggingNode(node: node, currentPoint: point, grabOffset: grabOffset, dropTarget: target)
-            NSCursor.closedHand.push()
+            let placement = validDropPlacement(for: node, at: point)
+            dragMode = .draggingNode(node: node, currentPoint: point, grabOffset: grabOffset, placement: placement)
+            setClosedHandCursor(true)
             invalidateNode(node)
-            invalidateNode(target)
+            invalidateDropPlacement(placement)
             setNeedsDisplay(dragGhostRect(for: node, point: point, grabOffset: grabOffset).insetBy(dx: -16, dy: -16))
-        case .draggingNode(let node, let oldPoint, let grabOffset, let oldTarget):
+        case .draggingNode(let node, let oldPoint, let grabOffset, let oldPlacement):
             let point = convert(event.locationInWindow, from: nil)
-            let target = validDropTarget(for: node, at: point)
+            let placement = validDropPlacement(for: node, at: point)
             let oldGhost = dragGhostRect(for: node, point: oldPoint, grabOffset: grabOffset)
             let newGhost = dragGhostRect(for: node, point: point, grabOffset: grabOffset)
-            dragMode = .draggingNode(node: node, currentPoint: point, grabOffset: grabOffset, dropTarget: target)
-            if oldTarget != target {
-                invalidateNode(oldTarget)
-                invalidateNode(target)
+            dragMode = .draggingNode(node: node, currentPoint: point, grabOffset: grabOffset, placement: placement)
+            if oldPlacement != placement {
+                invalidateDropPlacement(oldPlacement)
+                invalidateDropPlacement(placement)
             }
-            setNeedsDisplay(oldGhost.union(newGhost).insetBy(dx: -16, dy: -16))
+            setNeedsDisplay(oldGhost.union(newGhost).insetBy(dx: -24, dy: -24))
         }
     }
 
     override func mouseUp(with event: NSEvent) {
         switch dragMode {
-        case .draggingNode(let node, let lastPoint, let grabOffset, let dropTarget):
-            NSCursor.pop()
+        case .draggingNode(let node, let lastPoint, let grabOffset, let placement):
+            setClosedHandCursor(false)
             dragMode = .none
             invalidateNode(node)
-            invalidateNode(dropTarget)
-            setNeedsDisplay(dragGhostRect(for: node, point: lastPoint, grabOffset: grabOffset).insetBy(dx: -16, dy: -16))
-            if let dropTarget {
-                _ = delegate?.mindMapMoveNode(node, to: dropTarget)
+            invalidateDropPlacement(placement)
+            setNeedsDisplay(dragGhostRect(for: node, point: lastPoint, grabOffset: grabOffset).insetBy(dx: -24, dy: -24))
+            if let placement {
+                _ = delegate?.mindMapMoveNode(node, placement: placement)
             }
-        case .pan, .pendingNode, .none:
+        case .pan:
+            setClosedHandCursor(false)
+            dragMode = .none
+            if isSpacePanning {
+                NSCursor.openHand.set()
+            }
+        case .pendingNode, .none:
             dragMode = .none
         }
     }
 
     override func keyDown(with event: NSEvent) {
-        if case .draggingNode(let node, let lastPoint, let grabOffset, let dropTarget) = dragMode, event.keyCode == 53 {
-            NSCursor.pop()
+        if case .draggingNode(let node, let lastPoint, let grabOffset, let placement) = dragMode, event.keyCode == 53 {
+            setClosedHandCursor(false)
             dragMode = .none
             invalidateNode(node)
-            invalidateNode(dropTarget)
-            setNeedsDisplay(dragGhostRect(for: node, point: lastPoint, grabOffset: grabOffset).insetBy(dx: -16, dy: -16))
+            invalidateDropPlacement(placement)
+            setNeedsDisplay(dragGhostRect(for: node, point: lastPoint, grabOffset: grabOffset).insetBy(dx: -24, dy: -24))
+            return
+        }
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            .subtracting([.numericPad, .function])
+        if event.keyCode == 49, modifiers.isEmpty {
+            if !event.isARepeat && !isSpacePanning {
+                isSpacePanning = true
+                didPanDuringSpace = false
+                NSCursor.openHand.set()
+            }
             return
         }
         if delegate?.mindMapHandleKeyDown(event) == true { return }
         super.keyDown(with: event)
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49, isSpacePanning {
+            let panned = didPanDuringSpace
+            isSpacePanning = false
+            didPanDuringSpace = false
+            if case .pan = dragMode {
+                dragMode = .none
+            }
+            setClosedHandCursor(false)
+            NSCursor.arrow.set()
+            if !panned {
+                delegate?.mindMapSpaceTapped()
+            }
+            return
+        }
+        super.keyUp(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -447,14 +538,34 @@ final class OverviewMindMapCanvas: NSView {
         }
     }
 
-    private func validDropTarget(for dragged: OverviewNodeID, at point: NSPoint) -> OverviewNodeID? {
+    private func invalidateDropPlacement(_ placement: OverviewMindMapDropPlacement?) {
+        guard let placement, let node = mapLayout?.node(for: placement.anchorNodeID) else { return }
+        setNeedsDisplay(node.hitBounds.insetBy(dx: -18, dy: -18))
+    }
+
+    func validDropPlacement(for dragged: OverviewNodeID, at point: NSPoint) -> OverviewMindMapDropPlacement? {
         guard let mapLayout else { return nil }
         let candidates = mapLayout.spatialGrid.candidateNodeIndices(at: point)
         for idx in candidates.reversed() {
             let candidate = mapLayout.nodes[idx]
-            guard candidate.frame.insetBy(dx: -6, dy: -6).contains(point) else { continue }
+            guard candidate.id != dragged else { continue }
+            guard candidate.frame.insetBy(dx: -10, dy: -9).contains(point) else { continue }
+
+            // Non-root sibling top/bottom 25% edges trigger sibling insertion before/after.
+            if candidate.id != mapLayout.root,
+               !candidate.isUnassigned,
+               let parentID = candidate.parentID,
+               delegate?.mindMapCanMoveNode(dragged, to: parentID) == true {
+                let edgeBand = max(7, candidate.frame.height * 0.25)
+                if point.y <= candidate.frame.minY + edgeBand {
+                    return .before(candidate.id, parent: parentID)
+                }
+                if point.y >= candidate.frame.maxY - edgeBand {
+                    return .after(candidate.id, parent: parentID)
+                }
+            }
             if delegate?.mindMapCanMoveNode(dragged, to: candidate.id) == true {
-                return candidate.id
+                return .onto(candidate.id)
             }
             return nil
         }
@@ -552,12 +663,19 @@ final class OverviewMindMapCanvas: NSView {
         drawVisibleEdges(in: ctx, dirtyRect: dirtyRect, layout: mapLayout, isDark: isDark)
 
         let draggedID: OverviewNodeID?
+        let dropPlacement: OverviewMindMapDropPlacement?
         let dropTargetID: OverviewNodeID?
-        if case .draggingNode(let id, _, _, let target) = dragMode {
+        if case .draggingNode(let id, _, _, let placement) = dragMode {
             draggedID = id
-            dropTargetID = target
+            dropPlacement = placement
+            if case .onto(let target) = placement {
+                dropTargetID = target
+            } else {
+                dropTargetID = nil
+            }
         } else {
             draggedID = nil
+            dropPlacement = nil
             dropTargetID = nil
         }
 
@@ -578,6 +696,35 @@ final class OverviewMindMapCanvas: NSView {
                 isDimmedByDrag: node.id == draggedID,
                 isEditing: node.id == editingNode
             )
+        }
+
+        // 2b. Crisp XMind/Mubu sibling reorder insertion bar (before/after).
+        if let dropPlacement {
+            switch dropPlacement {
+            case .before(let siblingID, _), .after(let siblingID, _):
+                if let sibling = mapLayout.node(for: siblingID) {
+                    let isBefore: Bool
+                    if case .before = dropPlacement { isBefore = true } else { isBefore = false }
+                    let barY = isBefore ? (sibling.frame.minY - 5) : (sibling.frame.maxY + 5)
+                    let startX = sibling.frame.minX
+                    let endX = sibling.frame.maxX
+                    let indicatorRect = CGRect(x: startX - 6, y: barY - 6, width: (endX - startX) + 12, height: 12)
+                    if indicatorRect.intersects(dirtyRect) {
+                        ctx.saveGState()
+                        ctx.setStrokeColor(OverviewMetrics.accentStroke.cgColor)
+                        ctx.setFillColor(OverviewMetrics.accentStroke.cgColor)
+                        ctx.setLineWidth(2)
+                        ctx.setLineCap(.round)
+                        ctx.move(to: CGPoint(x: startX + 3, y: barY))
+                        ctx.addLine(to: CGPoint(x: endX, y: barY))
+                        ctx.strokePath()
+                        ctx.fillEllipse(in: CGRect(x: startX - 3, y: barY - 3, width: 6, height: 6))
+                        ctx.restoreGState()
+                    }
+                }
+            case .onto:
+                break
+            }
         }
 
         // 3. Floating drag ghost preview.
@@ -1198,6 +1345,39 @@ final class OverviewMindMapView: NSView {
     func centerNode(_ node: OverviewNodeID) {
         guard let target = mapLayout?.node(for: node) else { return }
         centerCanvasPoint(NSPoint(x: target.frame.midX, y: target.frame.midY))
+    }
+
+    /// Pans smoothly by the minimal delta needed to keep `node` comfortably in view without
+    /// jarring re-centering jumps during keyboard navigation or topic insertion.
+    func ensureNodeVisible(_ node: OverviewNodeID, padding: CGFloat = 72) {
+        guard let target = mapLayout?.node(for: node) else { return }
+        let visible = scrollView.contentView.bounds
+        guard visible.width > 1, visible.height > 1 else { return }
+        let padded = target.frame.insetBy(dx: -padding, dy: -padding)
+        if visible.contains(padded) { return }
+
+        var origin = visible.origin
+        if padded.width >= visible.width {
+            origin.x = target.frame.midX - visible.width / 2
+        } else if padded.minX < visible.minX {
+            origin.x = padded.minX
+        } else if padded.maxX > visible.maxX {
+            origin.x = padded.maxX - visible.width
+        }
+
+        if padded.height >= visible.height {
+            origin.y = target.frame.midY - visible.height / 2
+        } else if padded.minY < visible.minY {
+            origin.y = padded.minY
+        } else if padded.maxY > visible.maxY {
+            origin.y = padded.maxY - visible.height
+        }
+
+        var nextBounds = visible
+        nextBounds.origin = origin
+        scrollView.contentView.scroll(to: scrollView.contentView.constrainBoundsRect(nextBounds).origin)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        syncZoomBar()
     }
 
     func centerCanvasPoint(_ point: NSPoint) {

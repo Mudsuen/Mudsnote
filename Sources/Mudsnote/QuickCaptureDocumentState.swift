@@ -21,7 +21,12 @@ struct QuickCaptureDocumentState {
     }
 
     var document: MarkdownEditorDocument {
-        MarkdownEditorDocument(title: normalizedTitle, body: normalizedBody, tags: tags)
+        let derived = normalizedTitle
+        let rawBody = normalizedBody
+        let effectiveBody = MarkdownEditorDocument.isBodyRedundantWithTitle(title: derived, body: rawBody)
+            ? ""
+            : rawBody
+        return MarkdownEditorDocument(title: derived, body: effectiveBody, tags: tags)
     }
 
     var hasMeaningfulContent: Bool {

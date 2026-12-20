@@ -32,7 +32,7 @@ enum LibraryGalleryProjection {
     }
 }
 
-// MARK: - High-Performance Multi-Column Masonry Waterfall Layout (O(N) prepare, O(visible) query)
+// MARK: - Single-Column Flomo Card Stream Layout (O(N) prepare, O(visible) query)
 
 @MainActor
 protocol LibraryWaterfallLayoutDelegate: AnyObject {
@@ -42,13 +42,15 @@ protocol LibraryWaterfallLayoutDelegate: AnyObject {
 
 @MainActor
 final class LibraryWaterfallLayout: NSCollectionViewLayout {
+    static let maxCardWidth: CGFloat = 680
+
     weak var delegate: LibraryWaterfallLayoutDelegate?
 
     var horizontalInset: CGFloat = 22
     var verticalInset: CGFloat = 14
     var columnSpacing: CGFloat = 14
-    var itemSpacing: CGFloat = 14
-    var sectionSpacing: CGFloat = 16
+    var itemSpacing: CGFloat = 12
+    var sectionSpacing: CGFloat = 18
 
     private var itemAttributes: [[NSCollectionViewLayoutAttributes]] = []
     private var headerAttributes: [Int: NSCollectionViewLayoutAttributes] = [:]
@@ -58,12 +60,14 @@ final class LibraryWaterfallLayout: NSCollectionViewLayout {
     private var lastPreparedWidth: CGFloat = 0
 
     static func columnCount(for availableWidth: CGFloat) -> Int {
-        switch availableWidth {
-        case ..<500: return 2
-        case 500..<760: return 3
-        case 760..<1060: return 4
-        default: return 5
-        }
+        1
+    }
+
+    static func cardColumnFrame(in viewportWidth: CGFloat, horizontalInset: CGFloat = 22) -> (x: CGFloat, width: CGFloat) {
+        let innerWidth = max(180, viewportWidth - horizontalInset * 2)
+        let cardWidth = min(maxCardWidth, innerWidth)
+        let cardX = floor((viewportWidth - cardWidth) / 2)
+        return (cardX, cardWidth)
     }
 
     override func prepare() {
@@ -83,9 +87,9 @@ final class LibraryWaterfallLayout: NSCollectionViewLayout {
             return
         }
 
-        let innerWidth = max(180, width - horizontalInset * 2)
-        let columns = Self.columnCount(for: innerWidth)
-        let colWidth = floor((innerWidth - CGFloat(columns - 1) * columnSpacing) / CGFloat(columns))
+        let column = Self.cardColumnFrame(in: width, horizontalInset: horizontalInset)
+        let colWidth = column.width
+        let cardX = column.x
 
         var allAttrs: [NSCollectionViewLayoutAttributes] = []
         var cursorY = verticalInset
@@ -98,7 +102,7 @@ final class LibraryWaterfallLayout: NSCollectionViewLayout {
                     forSupplementaryViewOfKind: NSCollectionView.elementKindSectionHeader,
                     with: headerIndexPath
                 )
-                attr.frame = CGRect(x: horizontalInset, y: cursorY, width: innerWidth, height: headerH)
+                attr.frame = CGRect(x: cardX, y: cursorY, width: colWidth, height: headerH)
                 headerAttributes[section] = attr
                 allAttrs.append(attr)
                 cursorY += headerH + 6
@@ -108,31 +112,23 @@ final class LibraryWaterfallLayout: NSCollectionViewLayout {
             var sectionAttrs: [NSCollectionViewLayoutAttributes] = []
             sectionAttrs.reserveCapacity(itemCount)
 
-            var columnHeights = Array(repeating: cursorY, count: columns)
             for item in 0..<itemCount {
-                // Place card into the shortest column for rhythmic balanced waterfall density.
-                var targetCol = 0
-                var minH = columnHeights[0]
-                for c in 1..<columns where columnHeights[c] < minH {
-                    minH = columnHeights[c]
-                    targetCol = c
-                }
-
                 let indexPath = IndexPath(item: item, section: section)
-                let cardH = ceil(delegate?.waterfallLayout(self, heightForItemAt: indexPath, columnWidth: colWidth) ?? 140)
-                let x = horizontalInset + CGFloat(targetCol) * (colWidth + columnSpacing)
-                let y = columnHeights[targetCol]
-
+                let cardH = ceil(delegate?.waterfallLayout(self, heightForItemAt: indexPath, columnWidth: colWidth) ?? 96)
                 let attr = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
-                attr.frame = CGRect(x: x, y: y, width: colWidth, height: cardH)
+                attr.frame = CGRect(x: cardX, y: cursorY, width: colWidth, height: cardH)
                 sectionAttrs.append(attr)
                 allAttrs.append(attr)
-                columnHeights[targetCol] = y + cardH + itemSpacing
+                cursorY += cardH + itemSpacing
             }
 
             itemAttributes.append(sectionAttrs)
-            let sectionBottom = columnHeights.max() ?? cursorY
-            cursorY = sectionBottom + (section < sectionCount - 1 ? sectionSpacing : 0)
+            if itemCount > 0 {
+                cursorY -= itemSpacing
+            }
+            if section < sectionCount - 1 {
+                cursorY += sectionSpacing
+            }
         }
 
         let totalHeight = max(cursorY + verticalInset, 0)
@@ -201,10 +197,17 @@ final class LibraryWaterfallLayout: NSCollectionViewLayout {
 final class LibraryGalleryCollectionView: NSCollectionView {
     var onKeyCommand: ((LibraryNoteKeyCommand) -> Bool)?
     var onContextMenu: ((IndexPath) -> NSMenu?)?
+    var onEscape: (() -> Bool)?
 
     override func keyDown(with event: NSEvent) {
-        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty else {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            .subtracting([.numericPad, .function])
+        guard modifiers.isEmpty else {
             super.keyDown(with: event)
+            return
+        }
+
+        if event.keyCode == 53, onEscape?() == true {
             return
         }
 
@@ -214,6 +217,10 @@ final class LibraryGalleryCollectionView: NSCollectionView {
             command = .open
         case 51, 117:
             command = .delete
+        case 125:
+            command = .moveDown
+        case 126:
+            command = .moveUp
         default:
             command = nil
         }
@@ -235,13 +242,20 @@ final class LibraryGalleryCollectionView: NSCollectionView {
     }
 }
 
-// MARK: - MudsUI APCA Paper Masonry Card Item
+// MARK: - MudsUI Single-Column Flomo Paper Card Item
 
 @MainActor
 final class LibraryGalleryItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("LibraryGalleryItem")
-    private static let cardTitleFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
-    private static let cardBodyFont = NSFont.systemFont(ofSize: 12.5, weight: .regular)
+    private static let cardTitleFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    private static let cardBodyFont = NSFont.systemFont(ofSize: 13.5, weight: .regular)
+    private static let cardDateFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+    private static let cardHorizontalPadding: CGFloat = 16
+    private static let cardVerticalPadding: CGFloat = 14
+    private static let headerRowHeight: CGFloat = 18
+    private static let headerToBodyGap: CGFloat = 7
+    private static let imagePreviewHeight: CGFloat = 168
+    private static let bodyToImageGap: CGFloat = 10
 
     let previewSurface = LibraryAdaptiveSurfaceView(color: OverviewMetrics.topicFill)
     let previewImageView = NSImageView()
@@ -256,8 +270,7 @@ final class LibraryGalleryItem: NSCollectionViewItem {
     var onQuickOpen: (() -> Void)?
 
     private var imageHeightConstraint: NSLayoutConstraint?
-    private var bodyTopToImageConstraint: NSLayoutConstraint?
-    private var bodyTopToSurfaceConstraint: NSLayoutConstraint?
+    private var imageTopConstraint: NSLayoutConstraint?
     private var isCardHovered = false
     private var isPinnedNote = false
     private var hasThumbnailImage = false
@@ -270,13 +283,13 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         }
         root.onWidthChanged = { [weak self] width in
             guard let self else { return }
-            let textW = max(80, width - 28)
+            let textW = max(120, width - Self.cardHorizontalPadding * 2)
             self.titleLabel.preferredMaxLayoutWidth = textW
             self.previewTextLabel.preferredMaxLayoutWidth = textW
         }
 
         previewSurface.wantsLayer = true
-        previewSurface.layer?.cornerRadius = 14
+        previewSurface.layer?.cornerRadius = 12
         previewSurface.layer?.cornerCurve = .continuous
         previewSurface.layer?.masksToBounds = true
         previewSurface.layer?.borderWidth = 1
@@ -288,6 +301,9 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         previewImageView.imageAlignment = .alignCenter
         previewImageView.wantsLayer = true
         previewImageView.layer?.contentsGravity = .resizeAspectFill
+        previewImageView.layer?.cornerRadius = 8
+        previewImageView.layer?.cornerCurve = .continuous
+        previewImageView.layer?.borderWidth = 1
         previewImageView.layer?.masksToBounds = true
         previewImageView.isHidden = true
 
@@ -312,22 +328,23 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         previewTextLabel.cell?.isScrollable = false
         previewTextLabel.lineBreakMode = .byWordWrapping
         previewTextLabel.cell?.truncatesLastVisibleLine = true
-        previewTextLabel.maximumNumberOfLines = 5
+        previewTextLabel.maximumNumberOfLines = 4
         previewTextLabel.setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
 
-        metadataLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        metadataLabel.textColor = OverviewMetrics.tertiaryText
-        metadataLabel.maximumNumberOfLines = 1
-        metadataLabel.lineBreakMode = .byTruncatingTail
-
-        dateLabel.font = OverviewMetrics.outlineMetaFont
+        dateLabel.font = Self.cardDateFont
         dateLabel.textColor = OverviewMetrics.tertiaryText
-        dateLabel.alignment = .right
+        dateLabel.alignment = .left
         dateLabel.maximumNumberOfLines = 1
         dateLabel.setContentHuggingPriority(.required, for: .horizontal)
         dateLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        pinBadgeView.image = OverviewMetrics.symbol("pin.fill", pointSize: 9.5, weight: .medium)
+        metadataLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
+        metadataLabel.textColor = OverviewMetrics.tertiaryText
+        metadataLabel.maximumNumberOfLines = 1
+        metadataLabel.lineBreakMode = .byTruncatingTail
+        metadataLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        pinBadgeView.image = OverviewMetrics.symbol("pin.fill", pointSize: 10, weight: .medium)
         pinBadgeView.contentTintColor = OverviewMetrics.controlActiveText
         pinBadgeView.isHidden = true
         pinBadgeView.translatesAutoresizingMaskIntoConstraints = false
@@ -338,37 +355,33 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         openHoverButton.invoke = { [weak self] in self?.onQuickOpen?() }
         openHoverButton.translatesAutoresizingMaskIntoConstraints = false
 
+        let headerMetaRow = NSStackView(views: [pinBadgeView, dateLabel, metadataLabel, NSView()])
+        headerMetaRow.orientation = .horizontal
+        headerMetaRow.alignment = .centerY
+        headerMetaRow.spacing = 8
+        headerMetaRow.detachesHiddenViews = true
+        headerMetaRow.translatesAutoresizingMaskIntoConstraints = false
+
         let bodyStack = NSStackView(views: [titleLabel, previewTextLabel])
         bodyStack.orientation = .vertical
         bodyStack.alignment = .leading
-        bodyStack.spacing = 6
+        bodyStack.spacing = 5
+        bodyStack.detachesHiddenViews = true
         bodyStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let footerRow = NSStackView(views: [metadataLabel, NSView(), dateLabel])
-        footerRow.orientation = .horizontal
-        footerRow.alignment = .centerY
-        footerRow.spacing = 6
-        footerRow.translatesAutoresizingMaskIntoConstraints = false
 
         previewSurface.translatesAutoresizingMaskIntoConstraints = false
         previewImageView.translatesAutoresizingMaskIntoConstraints = false
 
-        previewSurface.addSubview(previewImageView)
-        previewSurface.addSubview(imageDivider)
+        previewSurface.addSubview(headerMetaRow)
         previewSurface.addSubview(bodyStack)
-        previewSurface.addSubview(footerRow)
-        previewSurface.addSubview(pinBadgeView)
+        previewSurface.addSubview(previewImageView)
         previewSurface.addSubview(openHoverButton)
         root.addSubview(previewSurface)
 
         let imgH = previewImageView.heightAnchor.constraint(equalToConstant: 0)
         imageHeightConstraint = imgH
-        let topToImg = bodyStack.topAnchor.constraint(equalTo: previewImageView.bottomAnchor, constant: 11)
-        let topToSurface = bodyStack.topAnchor.constraint(equalTo: previewSurface.topAnchor, constant: 13)
-        bodyTopToImageConstraint = topToImg
-        bodyTopToSurfaceConstraint = topToSurface
-        topToImg.isActive = false
-        topToSurface.isActive = true
+        let imgTop = previewImageView.topAnchor.constraint(equalTo: bodyStack.bottomAnchor, constant: 0)
+        imageTopConstraint = imgTop
 
         NSLayoutConstraint.activate([
             previewSurface.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -376,36 +389,30 @@ final class LibraryGalleryItem: NSCollectionViewItem {
             previewSurface.topAnchor.constraint(equalTo: root.topAnchor),
             previewSurface.bottomAnchor.constraint(equalTo: root.bottomAnchor),
 
-            previewImageView.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor),
-            previewImageView.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor),
-            previewImageView.topAnchor.constraint(equalTo: previewSurface.topAnchor),
-            imgH,
+            headerMetaRow.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor, constant: Self.cardHorizontalPadding),
+            headerMetaRow.trailingAnchor.constraint(equalTo: openHoverButton.leadingAnchor, constant: -8),
+            headerMetaRow.topAnchor.constraint(equalTo: previewSurface.topAnchor, constant: Self.cardVerticalPadding),
+            headerMetaRow.heightAnchor.constraint(equalToConstant: Self.headerRowHeight),
 
-            imageDivider.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor),
-            imageDivider.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor),
-            imageDivider.topAnchor.constraint(equalTo: previewImageView.bottomAnchor),
-            imageDivider.heightAnchor.constraint(equalToConstant: 1),
+            pinBadgeView.widthAnchor.constraint(equalToConstant: 11),
+            pinBadgeView.heightAnchor.constraint(equalToConstant: 11),
 
-            bodyStack.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor, constant: 14),
-            bodyStack.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -14),
-            bodyStack.bottomAnchor.constraint(lessThanOrEqualTo: footerRow.topAnchor, constant: -10),
+            openHoverButton.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -10),
+            openHoverButton.centerYAnchor.constraint(equalTo: headerMetaRow.centerYAnchor),
+            openHoverButton.widthAnchor.constraint(equalToConstant: 24),
+            openHoverButton.heightAnchor.constraint(equalToConstant: 24),
+
+            bodyStack.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor, constant: Self.cardHorizontalPadding),
+            bodyStack.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -Self.cardHorizontalPadding),
+            bodyStack.topAnchor.constraint(equalTo: headerMetaRow.bottomAnchor, constant: Self.headerToBodyGap),
             titleLabel.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
             previewTextLabel.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
 
-            footerRow.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor, constant: 14),
-            footerRow.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -14),
-            footerRow.bottomAnchor.constraint(equalTo: previewSurface.bottomAnchor, constant: -11),
-            footerRow.heightAnchor.constraint(equalToConstant: 16),
-
-            pinBadgeView.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -11),
-            pinBadgeView.topAnchor.constraint(equalTo: previewSurface.topAnchor, constant: 11),
-            pinBadgeView.widthAnchor.constraint(equalToConstant: 12),
-            pinBadgeView.heightAnchor.constraint(equalToConstant: 12),
-
-            openHoverButton.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -8),
-            openHoverButton.topAnchor.constraint(equalTo: previewSurface.topAnchor, constant: 8),
-            openHoverButton.widthAnchor.constraint(equalToConstant: 24),
-            openHoverButton.heightAnchor.constraint(equalToConstant: 24)
+            previewImageView.leadingAnchor.constraint(equalTo: previewSurface.leadingAnchor, constant: Self.cardHorizontalPadding),
+            previewImageView.trailingAnchor.constraint(equalTo: previewSurface.trailingAnchor, constant: -Self.cardHorizontalPadding),
+            imgTop,
+            imgH,
+            previewImageView.bottomAnchor.constraint(lessThanOrEqualTo: previewSurface.bottomAnchor, constant: -Self.cardVerticalPadding)
         ])
 
         view = root
@@ -437,15 +444,15 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         thumbnail: NSImage?
     ) {
         titleLabel.stringValue = title
-        let trimmedPreview = preview.trimmingCharacters(in: .whitespacesAndNewlines)
-        previewTextLabel.stringValue = trimmedPreview
-        previewTextLabel.isHidden = trimmedPreview.isEmpty
+        let dedupedPreview = MarkdownEditorDocument.nonRedundantPreview(title: title, snippet: preview)
+        previewTextLabel.stringValue = dedupedPreview
+        previewTextLabel.isHidden = dedupedPreview.isEmpty
         dateLabel.stringValue = date
-        metadataLabel.stringValue = metadata
+        metadataLabel.stringValue = metadata.isEmpty ? "" : "·  \(metadata)"
         metadataLabel.isHidden = metadata.isEmpty
         isPinnedNote = isPinned
         pinBadgeView.alphaValue = 1
-        pinBadgeView.isHidden = !isPinned || isCardHovered
+        pinBadgeView.isHidden = !isPinned
         hasThumbnailImage = hasImageSlot || thumbnail != nil
         updateThumbnail(thumbnail, hasImageSlot: hasImageSlot)
         updateCardAppearance()
@@ -457,18 +464,15 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         hasThumbnailImage = showImage
         previewImageView.image = thumbnail
         previewImageView.isHidden = !showImage
-        imageDivider.isHidden = !showImage
-        previewTextLabel.maximumNumberOfLines = showImage ? 3 : 5
-        imageHeightConstraint?.constant = showImage ? 124 : 0
-        bodyTopToImageConstraint?.isActive = showImage
-        bodyTopToSurfaceConstraint?.isActive = !showImage
+        previewTextLabel.maximumNumberOfLines = showImage ? 3 : 4
+        imageHeightConstraint?.constant = showImage ? Self.imagePreviewHeight : 0
+        imageTopConstraint?.constant = showImage ? Self.bodyToImageGap : 0
     }
 
     private func setCardHovered(_ hovered: Bool) {
         guard isCardHovered != hovered else { return }
         isCardHovered = hovered
         openHoverButton.isHidden = !hovered
-        pinBadgeView.isHidden = !isPinnedNote || hovered
         updateCardAppearance()
     }
 
@@ -488,7 +492,7 @@ final class LibraryGalleryItem: NSCollectionViewItem {
                 previewSurface.layer?.borderColor = (isCardHovered ? OverviewMetrics.edgeStrong : OverviewMetrics.edge).cgColor
             }
             previewImageView.layer?.backgroundColor = OverviewMetrics.surface2.cgColor
-            imageDivider.layer?.backgroundColor = OverviewMetrics.edge.cgColor
+            previewImageView.layer?.borderColor = OverviewMetrics.edge.cgColor
             openHoverButton.layer?.backgroundColor = OverviewMetrics.raisedSurface.cgColor
             openHoverButton.layer?.borderWidth = 1
             openHoverButton.layer?.borderColor = OverviewMetrics.edge.cgColor
@@ -497,56 +501,52 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         }
     }
 
-    /// Computes exact variable masonry card height matching the Auto Layout stack above (O(1) fast path).
+    /// Computes exact variable flomo card height matching the single-column Auto Layout stack above (O(1) fast path).
     static func preferredHeight(
         title: String,
         snippet: String,
         hasImage: Bool,
         columnWidth: CGFloat
     ) -> CGFloat {
-        let textW = max(80, columnWidth - 28)
+        let textW = max(120, columnWidth - cardHorizontalPadding * 2)
         let titleFont = cardTitleFont
         let bodyFont = cardBodyFont
 
+        let titleLineH: CGFloat = 22
         let titleLines: CGFloat
         if OverviewMetrics.definitelyFitsSingleLine(title, maxWidth: textW, font: titleFont) {
             titleLines = 1
         } else {
-            let measured = OverviewMetrics.measureText(title, maxWidth: textW, font: titleFont, lineHeight: 19)
-            titleLines = min(2, max(1, ceil(measured.height / 19)))
+            let measured = OverviewMetrics.measureText(title, maxWidth: textW, font: titleFont, lineHeight: titleLineH)
+            titleLines = min(2, max(1, ceil(measured.height / titleLineH)))
         }
-        let titleH = titleLines * 19
+        let titleH = titleLines * titleLineH
 
-        let trimmed: String
-        if let first = snippet.utf8.first, let last = snippet.utf8.last,
-           first > 32, last > 32 {
-            trimmed = snippet
-        } else {
-            trimmed = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+        let trimmed = MarkdownEditorDocument.nonRedundantPreview(title: title, snippet: snippet)
+        let bodyLineH: CGFloat = 20
         let bodyH: CGFloat
         if trimmed.isEmpty {
             bodyH = 0
         } else {
-            let maxLines: CGFloat = hasImage ? 3 : 5
+            let maxLines: CGFloat = hasImage ? 3 : 4
             if OverviewMetrics.definitelyFitsSingleLine(trimmed, maxWidth: textW, font: bodyFont) {
-                bodyH = 6 + 18
+                bodyH = 5 + bodyLineH
             } else {
-                // Fast length estimate first; exact CoreText only when near cap.
-                let approxLines = ceil(CGFloat(trimmed.utf16.count) * 10.5 / textW)
+                let approxLines = ceil(CGFloat(trimmed.utf16.count) * 11.0 / textW)
                 if approxLines >= maxLines + 2 {
-                    bodyH = 6 + maxLines * 18
+                    bodyH = 5 + maxLines * bodyLineH
                 } else {
-                    let measured = OverviewMetrics.measureText(trimmed, maxWidth: textW, font: bodyFont, lineHeight: 18)
-                    let clampedLines = min(maxLines, max(1, ceil(measured.height / 18)))
-                    bodyH = 6 + clampedLines * 18
+                    let measured = OverviewMetrics.measureText(trimmed, maxWidth: textW, font: bodyFont, lineHeight: bodyLineH)
+                    let clampedLines = min(maxLines, max(1, ceil(measured.height / bodyLineH)))
+                    bodyH = 5 + clampedLines * bodyLineH
                 }
             }
         }
 
-        let imagePart: CGFloat = hasImage ? (124 + 11) : 13
-        let footerPart: CGFloat = 10 + 16 + 11
-        return ceil(max(hasImage ? 210 : 104, imagePart + titleH + bodyH + footerPart))
+        let headerPart = cardVerticalPadding + headerRowHeight + headerToBodyGap
+        let imagePart: CGFloat = hasImage ? (bodyToImageGap + imagePreviewHeight) : 0
+        let total = headerPart + titleH + bodyH + imagePart + cardVerticalPadding
+        return ceil(max(hasImage ? 236 : 76, total))
     }
 }
 
@@ -663,7 +663,7 @@ final class LibraryViewModeSwitcher: NSView {
 
         waterfallButton.identifier = NSUserInterfaceItemIdentifier("LibraryViewModeWaterfallButton")
         listButton.identifier = NSUserInterfaceItemIdentifier("LibraryViewModeListButton")
-        configure(waterfallButton, symbol: "square.grid.2x2", label: "瀑布流视图", action: #selector(selectWaterfall))
+        configure(waterfallButton, symbol: "rectangle.grid.1x2", label: "卡片流视图", action: #selector(selectWaterfall))
         configure(listButton, symbol: "list.bullet", label: "列表视图", action: #selector(selectList))
         addSubview(waterfallButton)
         addSubview(listButton)
@@ -1187,16 +1187,18 @@ final class LibraryWaterfallContainerView: NSView, NSTextFieldDelegate {
     override func layout() {
         super.layout()
         let width = max(1, bounds.width)
-        let headerH: CGFloat = 50
+        let headerH: CGFloat = 52
         headerView.frame = NSRect(x: 0, y: 0, width: width, height: headerH)
 
-        let padX: CGFloat = 22
+        let column = LibraryWaterfallLayout.cardColumnFrame(in: width, horizontalInset: 22)
+        let colLeading = column.x
+        let colTrailing = column.x + column.width
         let newBtnW: CGFloat = 76
         let newBtnH: CGFloat = 28
-        let searchW: CGFloat = min(240, max(150, width * 0.28))
+        let searchW: CGFloat = min(220, max(140, column.width * 0.34))
         let searchH: CGFloat = 28
 
-        var rx = width - padX
+        var rx = colTrailing
         rx -= newBtnW
         newNoteButton.frame = NSRect(x: rx, y: (headerH - newBtnH) / 2, width: newBtnW, height: newBtnH)
 
@@ -1212,23 +1214,23 @@ final class LibraryWaterfallContainerView: NSView, NSTextFieldDelegate {
             : ceil((countLabel.stringValue as NSString).size(withAttributes: [.font: countLabel.font!]).width) + 4
         let titleSize = ceil((titleLabel.stringValue as NSString).size(withAttributes: [.font: titleLabel.font!]).width)
         let reservedForCount: CGFloat = countTextWidth > 0 ? (countTextWidth + 16) : 12
-        let maxTitleW = max(60, rx - padX - reservedForCount)
+        let maxTitleW = max(60, rx - colLeading - reservedForCount)
         let actualTitleW = min(titleSize + 4, maxTitleW)
-        titleLabel.frame = NSRect(x: padX, y: (headerH - 22) / 2, width: actualTitleW, height: 22)
+        titleLabel.frame = NSRect(x: colLeading, y: (headerH - 22) / 2, width: actualTitleW, height: 22)
         countLabel.frame = NSRect(x: titleLabel.frame.maxX + 8, y: (headerH - 15) / 2 + 1, width: max(40, countTextWidth), height: 15)
 
         var contentTop = headerH
         if !categoryScrollView.isHidden {
             let barH: CGFloat = 34
             categoryScrollView.frame = NSRect(x: 0, y: contentTop, width: width, height: barH)
-            var chipX = padX
+            var chipX = colLeading
             let chipH: CGFloat = 26
             for chip in categoryChips {
                 let w = chip.preferredWidth
                 chip.frame = NSRect(x: chipX, y: (barH - chipH) / 2, width: w, height: chipH)
                 chipX += w + 8
             }
-            categoryContentView.frame = NSRect(x: 0, y: 0, width: max(width, chipX + padX - 8), height: barH)
+            categoryContentView.frame = NSRect(x: 0, y: 0, width: max(width, chipX + colLeading - 8), height: barH)
             contentTop += barH + 2
         }
 
@@ -1238,7 +1240,7 @@ final class LibraryWaterfallContainerView: NSView, NSTextFieldDelegate {
         if widthChanged, let collection = galleryScrollView.documentView as? NSCollectionView {
             collection.collectionViewLayout?.invalidateLayout()
         }
-        emptyLabel.frame = NSRect(x: 24, y: contentTop + max(40, gridRect.height * 0.36), width: max(100, width - 48), height: 42)
+        emptyLabel.frame = NSRect(x: colLeading, y: contentTop + max(40, gridRect.height * 0.36), width: max(100, column.width), height: 42)
     }
 
     func controlTextDidBeginEditing(_ obj: Notification) {

@@ -523,7 +523,7 @@ extension NoteStore {
             return NoteSearchResult(
                 url: note.url,
                 title: loaded.map { displayTitle(for: note.url, loadedTitle: $0.title) } ?? note.title,
-                snippet: loaded.flatMap { MarkdownEditorDocument.firstPreviewLine(in: $0.body) } ?? "",
+                snippet: loaded.flatMap { MarkdownEditorDocument.firstPreviewLine(in: $0.body, excludingTitle: $0.title) } ?? "",
                 modifiedAt: note.modifiedAt,
                 tags: loaded?.tags ?? [],
                 hasAttachments: loaded.map { MarkdownEditorDocument.containsAttachmentReference(in: $0.body) } ?? false,
@@ -1438,7 +1438,7 @@ extension NoteStore {
         let note = loadedNote(from: text, at: fileURL)
         guard !cancellationCheck() else { return nil }
         let title = displayTitle(for: fileURL, loadedTitle: note.title)
-        let snippet = MarkdownEditorDocument.firstPreviewLine(in: note.body) ?? ""
+        let snippet = MarkdownEditorDocument.firstPreviewLine(in: note.body, excludingTitle: note.title) ?? ""
 
         return NoteSearchIndexEntry(
             url: fileURL,

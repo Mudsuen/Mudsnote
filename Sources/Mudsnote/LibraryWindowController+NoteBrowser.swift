@@ -413,26 +413,31 @@ extension LibraryWindowController {
               let note = galleryNote(at: indexPath) else {
             return item
         }
-        let rawPreview = note.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle = noteListDisplayTitle(for: note)
+        let rawPreview = MarkdownEditorDocument.nonRedundantPreview(title: displayTitle, snippet: note.snippet)
         let isPinned = noteStore.libraryPinnedNotePathSet.contains(note.url.standardizedFileURL.path)
             || floatingNotePaths.contains(note.url.standardizedFileURL.path)
+        let formattedTags = note.tags.prefix(3)
+            .map { libraryBareTag($0) }
+            .filter { !$0.isEmpty }
+            .map { "#\($0)" }
+            .joined(separator: " ")
         let metadataText: String
         switch sidebarPresentation {
         case .tags:
-            let formattedTags = note.tags.prefix(3)
-                .map { libraryBareTag($0) }
-                .filter { !$0.isEmpty }
-                .map { "#\($0)" }
-                .joined(separator: " ")
             metadataText = formattedTags.isEmpty ? noteListFolderText(for: note) : formattedTags
         case .tree:
             metadataText = noteListFolderText(for: note)
         case .list:
-            let smartCat = smartClassification.category(for: note)
-            metadataText = smartCat?.title ?? noteListFolderText(for: note)
+            let folderOrCategory = smartClassification.category(for: note)?.title ?? noteListFolderText(for: note)
+            if !formattedTags.isEmpty {
+                metadataText = folderOrCategory.isEmpty ? formattedTags : "\(folderOrCategory) · \(formattedTags)"
+            } else {
+                metadataText = folderOrCategory
+            }
         }
         galleryItem.configure(
-            title: noteListDisplayTitle(for: note),
+            title: displayTitle,
             preview: rawPreview,
             date: LibrarySmartClassifier.relativeDateText(for: noteListDisplayDateForLibrary(note)),
             metadata: metadataText,
@@ -448,10 +453,11 @@ extension LibraryWindowController {
     }
 
     func waterfallLayout(_ layout: LibraryWaterfallLayout, heightForItemAt indexPath: IndexPath, columnWidth: CGFloat) -> CGFloat {
-        guard let note = galleryNote(at: indexPath) else { return 128 }
+        guard let note = galleryNote(at: indexPath) else { return 96 }
+        let displayTitle = noteListDisplayTitle(for: note)
         return LibraryGalleryItem.preferredHeight(
-            title: noteListDisplayTitle(for: note),
-            snippet: note.snippet,
+            title: displayTitle,
+            snippet: MarkdownEditorDocument.nonRedundantPreview(title: displayTitle, snippet: note.snippet),
             hasImage: note.thumbnailURL != nil,
             columnWidth: columnWidth
         )
@@ -723,14 +729,43 @@ extension LibraryWindowController {
     func handleGalleryKeyCommand(_ command: LibraryNoteKeyCommand) -> Bool {
         switch command {
         case .open:
-            guard !galleryCollectionView.selectionIndexPaths.isEmpty else { return false }
+            if galleryCollectionView.selectionIndexPaths.isEmpty {
+                return selectGalleryIndexPath(step: 1)
+            }
             openSelectedGalleryNoteInList()
             return true
         case .delete:
             return handleNoteListKeyCommand(.delete)
-        case .moveDown, .moveUp:
-            return false
+        case .moveDown:
+            return selectGalleryIndexPath(step: 1)
+        case .moveUp:
+            return selectGalleryIndexPath(step: -1)
         }
+    }
+
+    @discardableResult
+    private func selectGalleryIndexPath(step: Int) -> Bool {
+        var allPaths: [IndexPath] = []
+        for (sectionIdx, section) in gallerySections.enumerated() {
+            for itemIdx in section.notes.indices {
+                allPaths.append(IndexPath(item: itemIdx, section: sectionIdx))
+            }
+        }
+        guard !allPaths.isEmpty else { return false }
+
+        let target: IndexPath
+        if let current = galleryCollectionView.selectionIndexPaths.sorted().first,
+           let currentIdx = allPaths.firstIndex(of: current) {
+            let nextIdx = min(allPaths.count - 1, max(0, currentIdx + step))
+            target = allPaths[nextIdx]
+        } else {
+            target = step >= 0 ? allPaths[0] : allPaths[allPaths.count - 1]
+        }
+        galleryCollectionView.selectionIndexPaths = [target]
+        synchronizeTableSelectionFromGallery()
+        handleNoteBrowserSelectionChange()
+        galleryCollectionView.scrollToItems(at: [target], scrollPosition: .nearestVerticalEdge)
+        return true
     }
 
     func openWaterfallNoteInEditor(at url: URL) {

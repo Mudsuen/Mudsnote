@@ -144,7 +144,7 @@ extension LibraryWindowController {
             snapshot: snapshot,
             savedURL: savedURL,
             savedAt: savedAt,
-            snippet: libraryFirstMeaningfulLine(from: snapshot.body) ?? "",
+            snippet: libraryFirstMeaningfulLine(from: snapshot.body, excludingTitle: snapshot.title) ?? "",
             hasAttachments: MarkdownEditorDocument.containsAttachmentReference(in: snapshot.body),
             thumbnailURL: MarkdownEditorDocument.firstLocalImageURL(
                 in: snapshot.body,
@@ -509,7 +509,7 @@ extension LibraryWindowController {
             title: title,
             tags: selectedTags,
             modifiedAt: savedAt,
-            snippet: libraryFirstMeaningfulLine(from: body) ?? "",
+            snippet: libraryFirstMeaningfulLine(from: body, excludingTitle: title) ?? "",
             hasAttachments: MarkdownEditorDocument.containsAttachmentReference(in: body),
             thumbnailURL: MarkdownEditorDocument.firstLocalImageURL(in: body, relativeTo: savedURL)
         )

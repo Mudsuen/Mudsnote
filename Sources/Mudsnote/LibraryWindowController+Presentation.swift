@@ -23,7 +23,8 @@ extension LibraryWindowController {
     }
 
     func noteListSnippetText(for note: NoteSearchResult) -> String {
-        let snippet = note.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle = noteListDisplayTitle(for: note)
+        let snippet = MarkdownEditorDocument.nonRedundantPreview(title: displayTitle, snippet: note.snippet)
         let preview = snippet.isEmpty ? LibraryCopy.noAdditionalText : snippet
         let dateText = noteListDateText(for: noteListDisplayDateForLibrary(note))
         let cleanedPreview = noteListPreviewText(preview, removingDuplicateDateText: dateText)

@@ -270,7 +270,7 @@ extension LibraryWindowController {
                         title: document.title,
                         tags: document.tags,
                         modifiedAt: modifiedAt,
-                        snippet: libraryFirstMeaningfulLine(from: document.body) ?? "",
+                        snippet: libraryFirstMeaningfulLine(from: document.body, excludingTitle: document.title) ?? "",
                         hasAttachments: MarkdownEditorDocument.containsAttachmentReference(in: document.body),
                         thumbnailURL: MarkdownEditorDocument.firstLocalImageURL(
                             in: document.body, relativeTo: restoredURL
@@ -359,7 +359,7 @@ extension LibraryWindowController {
         let note = NoteSearchResult(
             url: standardizedURL,
             title: loaded.title,
-            snippet: libraryFirstMeaningfulLine(from: loaded.body) ?? "",
+            snippet: libraryFirstMeaningfulLine(from: loaded.body, excludingTitle: loaded.title) ?? "",
             modifiedAt: modifiedAt,
             tags: loaded.tags,
             hasAttachments: MarkdownEditorDocument.containsAttachmentReference(in: loaded.body),
