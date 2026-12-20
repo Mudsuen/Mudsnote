@@ -252,7 +252,8 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
             ("标题", .title),
             ("正文", .body),
             ("标签", .tags),
-            ("含附件", .attachments)
+            ("含附件", .attachments),
+            ("有待办", .openTasks)
         ]
         filterPopUp.removeAllItems()
         for (title, filter) in filters {
@@ -457,7 +458,11 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         }
 
         if payload.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            infoLabel.stringValue = results.isEmpty ? "暂无最近笔记" : "\(results.count) 条最近笔记"
+            if selectedSearchFilter == .openTasks {
+                infoLabel.stringValue = results.isEmpty ? "暂无未完成待办" : "\(results.count) 篇含未完成待办"
+            } else {
+                infoLabel.stringValue = results.isEmpty ? "暂无最近笔记" : "\(results.count) 条最近笔记"
+            }
         } else {
             infoLabel.stringValue = results.isEmpty
                 ? "\(payload.searchRootCount) 个文件夹中无匹配"

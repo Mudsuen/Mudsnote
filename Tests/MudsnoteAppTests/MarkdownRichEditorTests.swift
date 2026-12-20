@@ -4381,7 +4381,7 @@ struct MarkdownRichEditorTests {
         )
         store.notesDirectory = root.appendingPathComponent("Notes", isDirectory: true)
         _ = try store.saveNewNote(title: "Alpha", body: "First")
-        _ = try store.saveNewNote(title: "Beta", body: "Second")
+        _ = try store.saveNewNote(title: "Beta", body: "- [ ] Second")
 
         let controller = SearchWindowController(noteStore: store, onOpen: { _ in }, onClose: {})
         defer { controller.close() }
@@ -4397,6 +4397,13 @@ struct MarkdownRichEditorTests {
 
         #expect(controller.resultTitlesForTesting == ["Beta"])
         #expect(controller.searchInfoForTesting.contains("1 条匹配"))
+
+        controller.searchField.stringValue = ""
+        controller.filterPopUp.selectItem(withTitle: "有待办")
+        controller.filterPopUp.sendAction(controller.filterPopUp.action, to: controller.filterPopUp.target)
+        await controller.waitForSearchForTesting()
+        #expect(controller.resultTitlesForTesting == ["Beta"])
+        #expect(controller.searchInfoForTesting.contains("含未完成待办"))
     }
 
     @MainActor

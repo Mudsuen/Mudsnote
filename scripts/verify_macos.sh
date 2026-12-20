@@ -15,9 +15,17 @@ run_macos_tests() {
     frameworks="$developer_dir/Platforms/MacOSX.platform/Developer/Library/Frameworks"
     runner="$bin_path/mudsnote-macos-test-runner"
     xcrun swiftc -parse-as-library "$ROOT_DIR/scripts/MacOSTestMain.swift" \
-        -F "$frameworks" -Xlinker -rpath -Xlinker "$frameworks" -o "$runner"
-    MUDSNOTE_TEST_BUNDLE_PATH="$bin_path/MudsnotePackageTests.xctest/Contents/MacOS/MudsnotePackageTests" \
-        "$runner" "$@"
+        -F "$frameworks" -Xlinker -rpath -Xlinker "$frameworks" \
+        -Xlinker -rpath -Xlinker "$developer_dir/Platforms/MacOSX.platform/Developer/usr/lib" -o "$runner"
+    # Swift Build emits one test bundle per target. Older SwiftPM uses one package bundle.
+    local suite suites=(MudsnotePackageTests)
+    if [[ -d "$bin_path/MudsnoteCoreTests.xctest" ]]; then
+        suites=(MudsnoteCoreTests MudsnoteAppTests)
+    fi
+    for suite in "${suites[@]}"; do
+        MUDSNOTE_TEST_BUNDLE_PATH="$bin_path/$suite.xctest/Contents/MacOS/$suite" \
+            "$runner" "$@"
+    done
 }
 
 PERFORMANCE_TESTS='StaysInteractiveAtSnapshotLimit|richMarkdownSerializationStaysInteractiveForDenseFormatting|cachedNoteVersionValidationDoesNotBlockKeyboardNavigation'

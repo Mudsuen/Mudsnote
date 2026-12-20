@@ -17,10 +17,11 @@ public struct NoteSearchQuery: Sendable {
     public func matches(title: String, body: String, tags: [String]) -> Bool {
         guard !terms.isEmpty else { return true }
         let title = Self.normalized(title)
+        if terms.allSatisfy({ title.contains($0) }) { return true }
         let body = Self.normalized(body)
-        let tags = tags.map(Self.normalized)
+        let normalizedTags = tags.map(Self.normalized)
         return terms.allSatisfy { term in
-            title.contains(term) || body.contains(term) || tags.contains { $0.contains(term) }
+            title.contains(term) || body.contains(term) || normalizedTags.contains { $0.contains(term) }
         }
     }
 

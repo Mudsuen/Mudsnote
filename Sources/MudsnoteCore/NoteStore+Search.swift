@@ -1,6 +1,44 @@
 import Foundation
 import MudsnoteSharedCore
 
+private extension NoteSearchIndexEntry {
+    func accepts(_ filter: NoteSearchFilter) -> Bool {
+        switch filter {
+        case .attachments: return hasAttachments
+        case .openTasks: return containsOpenChecklistItem(body)
+        default: return true
+        }
+    }
+}
+
+/// Inspect the indexed Markdown only when the user requests unfinished tasks.
+func containsOpenChecklistItem(_ body: String) -> Bool {
+    guard body.contains("[ ]") else { return false }
+    var fence: (marker: Character, length: Int)?
+    var found = false
+    body.enumerateLines { line, stop in
+        let text = line.drop(while: { $0.isWhitespace })
+        guard let first = text.first else { return }
+        if first == "`" || first == "~" {
+            let length = text.prefix(while: { $0 == first }).count
+            if let opening = fence {
+                if first == opening.marker, length >= opening.length,
+                   text.dropFirst(length).allSatisfy({ $0.isWhitespace }) { fence = nil }
+            } else if length >= 3 {
+                fence = (first, length)
+            }
+            return
+        }
+        guard fence == nil, first == "-" || first == "*" || first == "+",
+              text.dropFirst().first?.isWhitespace == true else { return }
+        let item = text.dropFirst().drop(while: { $0.isWhitespace })
+        guard item.hasPrefix("[ ]"), item.dropFirst(3).first?.isWhitespace != false else { return }
+        found = true
+        stop = true
+    }
+    return found
+}
+
 public final class NoteSearchSession: @unchecked Sendable {
     private let noteStore: NoteStore
     private let entries: [NoteSearchIndexEntry]
@@ -32,11 +70,13 @@ public final class NoteSearchSession: @unchecked Sendable {
     ) -> [NoteSearchResult] {
         guard limit > 0, !cancellationCheck() else { return [] }
         if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return entries.lazy
-                .filter { filter != .attachments || $0.hasAttachments }
-                .sorted { $0.modifiedAt > $1.modifiedAt }
-                .prefix(limit)
-                .map(\.result)
+            var matches: [NoteSearchIndexEntry] = []
+            for entry in entries {
+                if cancellationCheck() { return [] }
+                if entry.accepts(filter) { matches.append(entry) }
+            }
+            matches.sort { $0.modifiedAt > $1.modifiedAt }
+            return matches.prefix(limit).map(\.result)
         }
         return noteStore.rankedSearchResults(
             query: query,
@@ -612,7 +652,9 @@ extension NoteStore {
             results.append(NoteSearchResult(
                 url: entry.url,
                 title: entry.title,
-                snippet: parsedQuery.snippet(in: entry.body, fallback: entry.snippet),
+                snippet: filter == .title || filter == .tags
+                    ? entry.snippet
+                    : parsedQuery.snippet(in: entry.body, fallback: entry.snippet),
                 modifiedAt: entry.modifiedAt,
                 createdAt: entry.createdAt,
                 tags: entry.tags,
@@ -697,7 +739,7 @@ extension NoteStore {
 
     private func matchScore(for entry: NoteSearchIndexEntry, query: NoteSearchQuery,
                             filter: NoteSearchFilter) -> Int? {
-        guard filter != .attachments || entry.hasAttachments else { return nil }
+        guard entry.accepts(filter) else { return nil }
         var score = 0
         for term in query.terms {
             let titleMatches = filter != .body && filter != .tags && entry.titleLower.contains(term)

@@ -405,8 +405,8 @@ extension LibraryWindowController {
         let includesArchived = noteStore.includesArchivedNotesInSearch
         let candidateRoots = includesArchived ? [] : noteStore.knownSearchRoots().map(\.standardizedFileURL)
         return Array(candidates.lazy.filter { note in
-            (includesArchived || !self.noteStore.isArchivedNote(at: note.url, candidateRoots: candidateRoots))
-                && parsedQuery.matches(title: note.title, body: note.snippet, tags: note.tags)
+            parsedQuery.matches(title: note.title, body: note.snippet, tags: note.tags)
+                && (includesArchived || !self.noteStore.isArchivedNote(at: note.url, candidateRoots: candidateRoots))
         }.prefix(limit))
     }
 
@@ -427,7 +427,9 @@ extension LibraryWindowController {
             limit: limit,
             searchesAllNotes: searchesAllNotes,
             includesSubfolderNotes: noteStore.libraryIncludesSubfolderNotes,
-            recentlyEditedPaths: Set(recentNoteResults(limit: 80, allNotes: sourceCountSnapshot).map { $0.url.standardizedFileURL.path })
+            recentlyEditedPaths: !searchesAllNotes && scope == .recent
+                ? Set(recentNoteResults(limit: 80, allNotes: sourceCountSnapshot).map { $0.url.standardizedFileURL.path })
+                : []
         )
         if !searchesAllNotes && sidebarPresentation == .tags && scope == .all {
             return rawResults.filter { !$0.tags.isEmpty }

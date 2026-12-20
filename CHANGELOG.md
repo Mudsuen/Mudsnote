@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-20 — v1.2.5 macOS checklist search
+
+- Problem — Open Markdown tasks were hard to find across notes. Searching titles or tags also scanned full bodies to generate previews.
+- Fix — Add the 有待办 filter to search with or without a keyword. Exclude completed items and fenced examples. Reuse indexed previews for title and tag matches.
+- Lesson — Keep checklist discovery read-only and scoped to the selected libraries.
+
 ## 2026-12-14 — v1.2.4: macOS Overview hides deleted/missing notes across MindMap, Outline, and Quick Find
 
 - Problem: Notes deleted from the library, Trash, or external editors/iCloud stayed visible in macOS Overview MindMap and Outline as warning-flagged `缺失` cards, inflating topic/note counts and Quick Find matches; in addition, `cachedFileExistenceByPath` was never invalidated on library deletions and in-flight full snapshot reloads could resurrect deleted notes after Trash navigation.

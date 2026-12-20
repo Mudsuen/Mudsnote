@@ -3,6 +3,24 @@ import Testing
 @testable import MudsnoteCore
 
 struct MacOSFeatureRegressionTests {
+    @Test func unfinishedChecklistSearchOmitsCompletedTasksAndFencedExamples() throws {
+        let (store, root, defaults, suiteName) = try makeStore()
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let open = try store.saveNewNote(title: "Launch", body: "- [x] Test\n  - [ ] Review")
+        _ = try store.saveNewNote(title: "Closed", body: "- [X] Review\nExample [ ]")
+        _ = try store.saveNewNote(title: "Sample", body: "```md\n- [ ] Review\n```")
+        let session = store.makeSearchSession()
+        #expect(session.searchNotes(query: "", filter: .openTasks).map(\.url) == [open])
+        #expect(session.searchNotes(query: "review", filter: .openTasks).map(\.url) == [open])
+        #expect(session.searchNotes(query: "closed", filter: .openTasks).isEmpty)
+        #expect(containsOpenChecklistItem("~~~\n* [ ] code\n~~~\n+ [ ] actual"))
+        #expect(!containsOpenChecklistItem("~~~md\n- [ ] sample\n~~~"))
+        #expect(!containsOpenChecklistItem("- [ ]invalid"))
+    }
+
     @Test func multiTermSearchMatchesMixedScriptsAcrossFieldsAndKeepsFilters() throws {
         let (store, root, defaults, suiteName) = try makeStore()
         defer {

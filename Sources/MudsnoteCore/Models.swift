@@ -95,6 +95,7 @@ public enum NoteSearchFilter: String, CaseIterable, Sendable {
     case body
     case tags
     case attachments
+    case openTasks
 }
 
 public struct DraftSnapshot: Codable, Equatable, Sendable {
