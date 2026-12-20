@@ -616,4 +616,153 @@ struct MacOSAppFeatureRegressionTests {
         overview.removeFromOverview(.root)
         #expect(overview.state.areas.count == countBeforeRootDelete)
     }
+
+    @Test
+    func renderVisualSnapshots() async throws {
+        guard let outputDirPath = ProcessInfo.processInfo.environment["MNOTE_RENDER_SNAPSHOTS"],
+              !outputDirPath.isEmpty else {
+            return
+        }
+        let outDir = URL(fileURLWithPath: outputDirPath, isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        func saveSnapshot(window: NSWindow, appearanceName: NSAppearance.Name, filename: String) throws {
+            let appearance = try #require(NSAppearance(named: appearanceName))
+            window.appearance = appearance
+            guard let contentView = window.contentView else {
+                Issue.record("Missing window contentView")
+                return
+            }
+            contentView.appearance = appearance
+            contentView.needsLayout = true
+            contentView.needsDisplay = true
+            contentView.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+            contentView.layoutSubtreeIfNeeded()
+            contentView.displayIfNeeded()
+
+            let bounds = contentView.bounds
+            let scale = 2
+            let rep = try #require(NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(bounds.width) * scale,
+                pixelsHigh: Int(bounds.height) * scale,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ))
+            rep.size = bounds.size
+            appearance.performAsCurrentDrawingAppearance {
+                contentView.cacheDisplay(in: bounds, to: rep)
+            }
+            let data = try #require(rep.representation(using: .png, properties: [:]))
+            try data.write(to: outDir.appendingPathComponent(filename))
+        }
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mudsnote-visual-snap-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suiteName = "mudsnote.visual-snap.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let store = NoteStore(
+            defaults: defaults,
+            legacyDefaults: nil,
+            appSupportDirectory: root.appendingPathComponent("AppSupport", isDirectory: true)
+        )
+        let notesDir = root.appendingPathComponent("Notes", isDirectory: true)
+        let workDir = notesDir.appendingPathComponent("产品思考", isDirectory: true)
+        store.notesDirectory = notesDir
+        try store.ensureNotesDirectory()
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+
+        let pinnedURL = try store.saveNewNote(
+            title: "Mnote 第二屏单列流重构复盘",
+            body: "切换为 680pt 居中单列卡片流之后，阅读节奏更接近 flomo：首行仅保留时间戳、置顶标记与分类标签，标题与正文层次分明。\n同时支持方向键浏览、回车直达正文与 Esc 快速退出筛选。",
+            tags: ["产品", "MudsUI"],
+            in: workDir
+        )
+        store.setLibraryNotePinned(true, at: pinnedURL)
+        _ = try store.saveNewNote(
+            title: "下午顺路买一袋埃塞俄比亚水洗豆",
+            body: "下午顺路买一袋埃塞俄比亚水洗豆",
+            tags: ["日常"],
+            in: notesDir
+        )
+        _ = try store.saveNewNote(
+            title: "XMind 与幕布键盘肌肉记忆对齐",
+            body: "导图模式支持 Space / F2 原地编辑、Space 拖拽平移画布、Return 确认不误建节点，大纲模式保持 Return 新建同级与 Tab 缩进，两者统一用 Cmd+↑/↓ 调整同级顺序并接入完整撤销栈。",
+            tags: ["效率", "交互"],
+            in: workDir
+        )
+        _ = try store.saveNewNote(
+            title: "本周书单摘录：《设计的法则》",
+            body: "留白不是未使用的空间，而是让界面元素建立秩序与呼吸感的显性结构。减少多余边框与装饰渐变，内容自然成为主角。",
+            tags: ["阅读"],
+            in: notesDir
+        )
+
+        var model = NoteOverview()
+        model.seeded = true
+        model.title = "Mnote 知识体系"
+        let b1 = NoteOverview.Area(title: "日常随记")
+        let b1a = NoteOverview.Area(title: "闪念卡片流", parentID: b1.id)
+        let b1b = NoteOverview.Area(title: "标题正文去重", parentID: b1.id)
+        let b2 = NoteOverview.Area(title: "产品思考")
+        let b2a = NoteOverview.Area(title: "单列阅读节奏", parentID: b2.id)
+        let b2b = NoteOverview.Area(title: "MudsUI 极简克制", parentID: b2.id)
+        let b2c = NoteOverview.Area(title: "浅深双色一致性", parentID: b2.id)
+        let b3 = NoteOverview.Area(title: "导图与大纲")
+        let b3a = NoteOverview.Area(title: "XMind 快捷键对齐", parentID: b3.id)
+        let b3b = NoteOverview.Area(title: "同级拖拽排序与撤销", parentID: b3.id)
+        let b4 = NoteOverview.Area(title: "阅读摘录")
+        let b4a = NoteOverview.Area(title: "设计原则笔记", parentID: b4.id)
+        let b4b = NoteOverview.Area(title: "工程实践复盘", parentID: b4.id)
+        model.areas = [b1, b1a, b1b, b2, b2a, b2b, b2c, b3, b3a, b3b, b4, b4a, b4b]
+        try store.saveOverview(model)
+
+        let controller = LibraryWindowController(
+            noteStore: store,
+            onOpenInSeparateWindow: { _ in },
+            onSave: { _ in },
+            onClose: {}
+        )
+        defer { controller.close() }
+        controller.showWindowAndFocus()
+        let window = try #require(controller.window)
+        window.setFrame(NSRect(x: 0, y: 0, width: 1200, height: 800), display: true)
+
+        // 1. Flomo second screen (Light + Dark)
+        controller.showNotesStream()
+        controller.galleryCollectionView.selectionIndexPaths = [IndexPath(item: 1, section: 0)]
+        try saveSnapshot(window: window, appearanceName: .aqua, filename: "mnote-flomo-light.png")
+        try saveSnapshot(window: window, appearanceName: .darkAqua, filename: "mnote-flomo-dark.png")
+
+        // 2. Overview MindMap (Light + Dark)
+        controller.showOverview()
+        let overview = try #require(controller.overviewView)
+        overview.setPresentation(.mindMap)
+        overview.setStructure(.balanced)
+        overview.toggleBranch(.area(b4.id))
+        _ = overview.select(.area(b2.id))
+        overview.mindMapView.fitToWindow()
+        try saveSnapshot(window: window, appearanceName: .aqua, filename: "mnote-mindmap-light.png")
+        try saveSnapshot(window: window, appearanceName: .darkAqua, filename: "mnote-mindmap-dark.png")
+
+        // 3. Overview Outline (Light + Dark)
+        overview.setPresentation(.outline)
+        overview.toggleBranch(.area(b4.id))
+        _ = overview.select(.area(b2a.id))
+        try saveSnapshot(window: window, appearanceName: .aqua, filename: "mnote-outline-light.png")
+        try saveSnapshot(window: window, appearanceName: .darkAqua, filename: "mnote-outline-dark.png")
+    }
 }

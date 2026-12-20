@@ -226,7 +226,7 @@ struct LibraryNavigationAndUXRegressionTests {
         }
         #expect(dotCandidates.isEmpty)
         #expect(item.isSelected)
-        #expect(item.previewSurface.layer?.borderWidth == 2)
+        #expect(item.previewSurface.layer?.borderWidth == 1.5)
         #expect(isMonochrome(item.previewSurface.layer?.borderColor))
         #expect(isMonochrome(item.pinBadgeView.contentTintColor))
     }

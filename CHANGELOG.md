@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-20 — v1.3.1: macOS flomo card visual spacing, focus ring, and metadata rhythm polish
+
+- Problem — Visual inspection of Light & Dark screenshots of the new macOS single-column flomo stream (`LibraryGalleryItem`) revealed excess vertical bottom padding (~12–16pt) inside multi-line preview cards due to overestimated natural line heights in `preferredHeight`, an overly stark 2pt pure black/white selection border, and uneven spacing around the leading `·` metadata separator.
+- Fix — Added airy `2.5pt` body line spacing on `previewTextLabel`, calibrated `LibraryGalleryItem.preferredHeight` to match actual rendered header/title/body line metrics for balanced top/bottom padding, softened the selected card border to a refined `1.5pt` monochrome MudsUI focus ring (`primaryText` at 42% light / 56% dark), normalized header metadata separator spacing (`6pt` stack spacing + single-space `·`), and added an env-gated (`MNOTE_RENDER_SNAPSHOTS`) visual snapshot test for Light/Dark verification.
+- Lesson — Rendering offscreen Light & Dark Retina snapshots catches subtle optical spacing, focus-weight, and typography rhythm discrepancies that layout unit assertions alone miss.
+
 ## 2026-12-20 — v1.3.0: macOS single-column flomo second screen, non-duplicated title/body, and XMind/Mubu MindMap & Outline polish
 
 - Problem — Mnote macOS's second screen (`笔记`) squeezed cards into a 2–5 column masonry grid that hurt scanability; single-phrase Quick Captures and headingless notes whose content matched the title synthesized duplicate `# Title\n\nTitle` bodies and repeated the same text twice in cards and lists; and MindMap/Outline interactions lacked mature XMind/Mubu keyboard ergonomics (`Space`/`F2` edit vs `Space`+drag pan, `Return` commit vs sibling creation, `Shift+Return` newline, `/` and `⌘.` fold, `⌘↑`/`⌘↓` & `⌥↑`/`⌥↓` sibling reorder, same-side vertical navigation, smooth minimal-pan viewport auto-follow, and MindMap drag-and-drop sibling insertion bars).

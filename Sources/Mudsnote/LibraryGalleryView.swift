@@ -252,8 +252,9 @@ final class LibraryGalleryItem: NSCollectionViewItem {
     private static let cardDateFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
     private static let cardHorizontalPadding: CGFloat = 16
     private static let cardVerticalPadding: CGFloat = 14
-    private static let headerRowHeight: CGFloat = 18
-    private static let headerToBodyGap: CGFloat = 7
+    private static let headerRowHeight: CGFloat = 16
+    private static let headerToBodyGap: CGFloat = 6
+    private static let bodyLineSpacing: CGFloat = 2.5
     private static let imagePreviewHeight: CGFloat = 168
     private static let bodyToImageGap: CGFloat = 10
 
@@ -358,7 +359,7 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         let headerMetaRow = NSStackView(views: [pinBadgeView, dateLabel, metadataLabel, NSView()])
         headerMetaRow.orientation = .horizontal
         headerMetaRow.alignment = .centerY
-        headerMetaRow.spacing = 8
+        headerMetaRow.spacing = 6
         headerMetaRow.detachesHiddenViews = true
         headerMetaRow.translatesAutoresizingMaskIntoConstraints = false
 
@@ -445,10 +446,10 @@ final class LibraryGalleryItem: NSCollectionViewItem {
     ) {
         titleLabel.stringValue = title
         let dedupedPreview = MarkdownEditorDocument.nonRedundantPreview(title: title, snippet: preview)
-        previewTextLabel.stringValue = dedupedPreview
+        applyPreviewText(dedupedPreview)
         previewTextLabel.isHidden = dedupedPreview.isEmpty
         dateLabel.stringValue = date
-        metadataLabel.stringValue = metadata.isEmpty ? "" : "·  \(metadata)"
+        metadataLabel.stringValue = metadata.isEmpty ? "" : "· \(metadata)"
         metadataLabel.isHidden = metadata.isEmpty
         isPinnedNote = isPinned
         pinBadgeView.alphaValue = 1
@@ -476,17 +477,40 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         updateCardAppearance()
     }
 
+    private func applyPreviewText(_ text: String) {
+        guard !text.isEmpty else {
+            previewTextLabel.stringValue = ""
+            return
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = Self.bodyLineSpacing
+        paragraph.lineBreakMode = .byWordWrapping
+        previewTextLabel.attributedStringValue = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: Self.cardBodyFont,
+                .foregroundColor: OverviewMetrics.secondaryText,
+                .paragraphStyle: paragraph
+            ]
+        )
+    }
+
     private func updateCardAppearance() {
         guard isViewLoaded else { return }
         titleLabel.textColor = OverviewMetrics.primaryText
         previewTextLabel.textColor = OverviewMetrics.secondaryText
+        if !previewTextLabel.isHidden, !previewTextLabel.stringValue.isEmpty {
+            applyPreviewText(previewTextLabel.stringValue)
+        }
         metadataLabel.textColor = OverviewMetrics.tertiaryText
         dateLabel.textColor = OverviewMetrics.tertiaryText
         pinBadgeView.contentTintColor = OverviewMetrics.controlActiveText
+        let isDark = OverviewMetrics.isDarkAppearance(previewSurface.effectiveAppearance)
         previewSurface.effectiveAppearance.performAsCurrentDrawingAppearance {
             if isSelected {
-                previewSurface.layer?.borderWidth = 2
-                previewSurface.layer?.borderColor = OverviewMetrics.primaryText.cgColor
+                previewSurface.layer?.borderWidth = 1.5
+                previewSurface.layer?.borderColor = OverviewMetrics.primaryText
+                    .withAlphaComponent(isDark ? 0.56 : 0.42).cgColor
             } else {
                 previewSurface.layer?.borderWidth = 1
                 previewSurface.layer?.borderColor = (isCardHovered ? OverviewMetrics.edgeStrong : OverviewMetrics.edge).cgColor
@@ -512,41 +536,43 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         let titleFont = cardTitleFont
         let bodyFont = cardBodyFont
 
-        let titleLineH: CGFloat = 22
+        let titleLineH: CGFloat = 19.5
         let titleLines: CGFloat
         if OverviewMetrics.definitelyFitsSingleLine(title, maxWidth: textW, font: titleFont) {
             titleLines = 1
         } else {
             let measured = OverviewMetrics.measureText(title, maxWidth: textW, font: titleFont, lineHeight: titleLineH)
-            titleLines = min(2, max(1, ceil(measured.height / titleLineH)))
+            titleLines = min(2, max(1, (measured.height / titleLineH).rounded()))
         }
         let titleH = titleLines * titleLineH
 
         let trimmed = MarkdownEditorDocument.nonRedundantPreview(title: title, snippet: snippet)
-        let bodyLineH: CGFloat = 20
+        let bodyLineH: CGFloat = 17
+        let measureStep: CGFloat = bodyLineH + bodyLineSpacing
         let bodyH: CGFloat
         if trimmed.isEmpty {
             bodyH = 0
         } else {
             let maxLines: CGFloat = hasImage ? 3 : 4
+            let bodyLines: CGFloat
             if OverviewMetrics.definitelyFitsSingleLine(trimmed, maxWidth: textW, font: bodyFont) {
-                bodyH = 5 + bodyLineH
+                bodyLines = 1
             } else {
                 let approxLines = ceil(CGFloat(trimmed.utf16.count) * 11.0 / textW)
                 if approxLines >= maxLines + 2 {
-                    bodyH = 5 + maxLines * bodyLineH
+                    bodyLines = maxLines
                 } else {
-                    let measured = OverviewMetrics.measureText(trimmed, maxWidth: textW, font: bodyFont, lineHeight: bodyLineH)
-                    let clampedLines = min(maxLines, max(1, ceil(measured.height / bodyLineH)))
-                    bodyH = 5 + clampedLines * bodyLineH
+                    let measured = OverviewMetrics.measureText(trimmed, maxWidth: textW, font: bodyFont, lineHeight: measureStep)
+                    bodyLines = min(maxLines, max(1, (measured.height / measureStep).rounded()))
                 }
             }
+            bodyH = 5 + bodyLines * bodyLineH + max(0, bodyLines - 1) * bodyLineSpacing
         }
 
         let headerPart = cardVerticalPadding + headerRowHeight + headerToBodyGap
         let imagePart: CGFloat = hasImage ? (bodyToImageGap + imagePreviewHeight) : 0
         let total = headerPart + titleH + bodyH + imagePart + cardVerticalPadding
-        return ceil(max(hasImage ? 236 : 76, total))
+        return ceil(max(hasImage ? 232 : 70, total))
     }
 }
 
