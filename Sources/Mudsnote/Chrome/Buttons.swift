@@ -12,6 +12,22 @@ private final class OffsetImageButtonCell: NSButtonCell {
 }
 
 @MainActor
+private func centeredPressScaleTransform(for bounds: NSRect, scale: CGFloat) -> CATransform3D {
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+        return CATransform3DIdentity
+    }
+    guard bounds.width > 0, bounds.height > 0 else {
+        return CATransform3DMakeScale(scale, scale, 1)
+    }
+    let cx = bounds.midX
+    let cy = bounds.midY
+    var t = CATransform3DMakeTranslation(cx, cy, 0)
+    t = CATransform3DScale(t, scale, scale, 1)
+    t = CATransform3DTranslate(t, -cx, -cy, 0)
+    return t
+}
+
+@MainActor
 func styleSecondaryButton(_ button: NSButton) {
     button.bezelStyle = .rounded
     button.controlSize = .regular
@@ -137,7 +153,7 @@ final class HoverToolbarButton: NSButton {
         layer?.borderColor = NSColor.clear.cgColor
         alphaValue = isWindowFocused ? 1.0 : 0.92
         layer?.transform = isPressing
-            ? CATransform3DMakeScale(0.97, 0.97, 1)
+            ? centeredPressScaleTransform(for: bounds, scale: 0.97)
             : CATransform3DIdentity
         contentTintColor = foregroundColor
         if !title.isEmpty {
@@ -236,10 +252,12 @@ class ModernPillButton: NSButton {
         let palette = currentPalette()
         layer?.cornerRadius = 11
         layer?.cornerCurve = .continuous
-        layer?.backgroundColor = palette.background.cgColor
-        layer?.borderWidth = 1
-        layer?.borderColor = palette.border.cgColor
-        layer?.shadowColor = palette.shadowColor.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = palette.background.cgColor
+            layer?.borderWidth = 1
+            layer?.borderColor = palette.border.cgColor
+            layer?.shadowColor = palette.shadowColor.cgColor
+        }
         layer?.shadowOpacity = palette.shadowOpacity
         layer?.shadowRadius = palette.shadowRadius
         layer?.shadowOffset = palette.shadowOffset
@@ -268,10 +286,7 @@ final class FocusAwareAccentButton: ModernPillButton {
         if !isEnabled {
             background = accent.withAlphaComponent(0.34)
             border = .clear
-        } else if isHighlighted {
-            background = accent.withAlphaComponent(isWindowFocused ? 0.92 : 0.70)
-            border = .clear
-        } else if isHovered {
+        } else if isHovered || isHighlighted {
             background = accent.withAlphaComponent(isWindowFocused ? 0.96 : 0.72)
             border = .clear
         } else {
@@ -379,7 +394,7 @@ final class FocusAwareGhostButton: NSButton {
         layer?.shadowOpacity = 0
         alphaValue = isWindowFocused ? 1.0 : 0.92
         layer?.transform = isPressing
-            ? CATransform3DMakeScale(0.97, 0.97, 1)
+            ? centeredPressScaleTransform(for: bounds, scale: 0.97)
             : CATransform3DIdentity
         contentTintColor = foreground
         image?.isTemplate = true

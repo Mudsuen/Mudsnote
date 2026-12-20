@@ -299,7 +299,7 @@ actor MarkdownFileStore {
                 ))
                 continue
             }
-            guard url.pathExtension.lowercased() == "md" else { continue }
+            guard Self.isMarkdownURL(url) else { continue }
             if Self.isConflictCopyPath(relativePath) {
                 state.conflictWarnings.append(relativePath)
             }
@@ -424,6 +424,14 @@ actor MarkdownFileStore {
         let activePaths = Set(state.markdownFiles.map(\.relativePath))
         if state.isComplete {
             listMetadataCache = listMetadataCache.filter { activePaths.contains($0.key) }
+            let staleIndexedPaths = Array(sqliteIndexedPaths.subtracting(activePaths))
+            if !staleIndexedPaths.isEmpty, let sqliteMetadataIndex {
+                _ = sqliteMetadataIndex.applyIncrementalChanges(
+                    rootsKey: [root.standardizedFileURL.path],
+                    upserts: [],
+                    deletes: staleIndexedPaths
+                )
+            }
             sqliteIndexedPaths.formIntersection(activePaths)
         }
         let pinnedPaths = storedPinnedPaths.intersection(activePaths)
@@ -487,7 +495,7 @@ actor MarkdownFileStore {
         defer { if accessed { root.stopAccessingSecurityScopedResource() } }
         guard Self.isPinnableNotePath(relativePath),
               let url = AuthorizedLibraryPath.resolve(relativePath, within: root),
-              url.pathExtension.lowercased() == "md",
+              Self.isMarkdownURL(url),
               fileManager.fileExists(atPath: url.path) else {
             throw MarkdownLifecycleError.noteNotFound
         }
@@ -563,7 +571,7 @@ actor MarkdownFileStore {
         for relativePath in paths {
             guard Self.isPinnableNotePath(relativePath),
                   let url = AuthorizedLibraryPath.resolve(relativePath, within: root),
-                  url.pathExtension.lowercased() == "md",
+                  Self.isMarkdownURL(url),
                   fileManager.fileExists(atPath: url.path) else {
                 throw MarkdownLifecycleError.noteNotFound
             }
@@ -662,7 +670,7 @@ actor MarkdownFileStore {
             if accessed { root.stopAccessingSecurityScopedResource() }
         }
         guard let fileURL = AuthorizedLibraryPath.resolve(relativePath, within: root),
-              fileURL.pathExtension.lowercased() == "md" else {
+              Self.isMarkdownURL(fileURL) else {
             throw MarkdownDocumentError.invalidPath
         }
 
@@ -770,7 +778,6 @@ actor MarkdownFileStore {
         let ftsHitPaths: Set<String>?
         if let sqliteMetadataIndex,
            !sqliteIndexedPaths.isEmpty,
-           terms.contains(where: { $0.count >= 3 }),
            let hits = sqliteMetadataIndex.search(query: query, limit: .max) {
             ftsHitPaths = Set(hits.map(\.path))
         } else {
@@ -1145,7 +1152,7 @@ actor MarkdownFileStore {
                 continue
             }
             guard values.isRegularFile == true,
-                  url.pathExtension.lowercased() == "md" else { continue }
+                  Self.isMarkdownURL(url) else { continue }
             let original = try Data(contentsOf: url, options: .mappedIfSafe)
             guard let markdown = String(data: original, encoding: .utf8),
                   let rewrite = MarkdownTagSyntax.rewriting(
@@ -1226,19 +1233,6 @@ actor MarkdownFileStore {
             operationID: pendingID
         )
         let preferredStem = Self.captureNoteFilenameStem(for: draft)
-        let markdown = Self.markdownBlock(
-            body: Self.captureBodyPreservingContent(from: draft.body, filenameStem: preferredStem),
-            tags: draft.tags,
-            attachmentReferences: zip(attachmentWrites, draft.attachments).map {
-                MarkdownAttachmentReference(relativePath: $0.0.relativePath, kind: $0.1.referenceKind)
-            },
-            attachmentTags: draft.attachments.map(\.markdownTag),
-            now: now,
-            createdAt: draft.createdAt,
-            locationStamp: draft.locationStamp,
-            weatherStamp: draft.weatherStamp
-        )
-
         let directory = try userFolderURL(
             relativePath: draft.target.relativeFolderPath,
             root: root,
@@ -1247,13 +1241,21 @@ actor MarkdownFileStore {
         let target = uniquePendingNoteURL(
             for: directory.appendingPathComponent("\(preferredStem).md")
         )
+        let targetRelativePath = Self.relativePath(for: target, root: root)
+        let markdown = Self.buildCapturedMarkdownBlock(
+            for: draft,
+            preferredStem: preferredStem,
+            noteRelativePath: targetRelativePath,
+            attachmentWrites: attachmentWrites,
+            now: now
+        )
         reservedPendingTargets.insert(target.standardizedFileURL.path)
 
         return PendingWrite(
             id: pendingID,
             createdAt: now,
             libraryID: LibraryIdentity.identifier(for: root),
-            targetRelativePath: Self.relativePath(for: target, root: root),
+            targetRelativePath: targetRelativePath,
             markdownBlock: markdown,
             attachments: attachmentWrites.map {
                 PendingAttachment(relativePath: $0.relativePath, base64Data: $0.data.base64EncodedString())
@@ -1298,7 +1300,7 @@ actor MarkdownFileStore {
     ) throws -> MarkdownDocument {
         guard let root else { throw FolderAccessError.missingFolder }
         guard let fileURL = AuthorizedLibraryPath.resolve(relativePath, within: root),
-              fileURL.pathExtension.lowercased() == "md" else {
+              Self.isMarkdownURL(fileURL) else {
             throw MarkdownDocumentError.invalidPath
         }
         let accessed = root.startAccessingSecurityScopedResource()
@@ -1341,7 +1343,7 @@ actor MarkdownFileStore {
     ) throws -> MarkdownDocument {
         guard let root else { throw FolderAccessError.missingFolder }
         guard let source = AuthorizedLibraryPath.resolve(relativePath, within: root),
-              source.pathExtension.lowercased() == "md" else {
+              Self.isMarkdownURL(source) else {
             throw MarkdownDocumentError.invalidPath
         }
         let accessed = root.startAccessingSecurityScopedResource()
@@ -1586,7 +1588,7 @@ actor MarkdownFileStore {
         defer { if accessed { root.stopAccessingSecurityScopedResource() } }
         guard Self.isMutableNotePath(relativePath),
               let source = AuthorizedLibraryPath.resolve(relativePath, within: root),
-              source.pathExtension.lowercased() == "md",
+              Self.isMarkdownURL(source),
               (try? source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
             throw MarkdownLifecycleError.protectedNote
         }
@@ -1594,8 +1596,9 @@ actor MarkdownFileStore {
             throw MarkdownLifecycleError.noteNotFound
         }
         let stem = source.deletingPathExtension().lastPathComponent
+        let ext = source.pathExtension.isEmpty ? "md" : source.pathExtension
         let requested = source.deletingLastPathComponent()
-            .appendingPathComponent("\(stem) Copy.md")
+            .appendingPathComponent("\(stem) Copy.\(ext)")
         let destination = uniqueMarkdownURL(for: requested)
         try coordinatedCopy(from: source, to: destination)
         do {
@@ -1621,7 +1624,7 @@ actor MarkdownFileStore {
         defer { if accessed { root.stopAccessingSecurityScopedResource() } }
         guard Self.isMutableNotePath(relativePath),
               let source = AuthorizedLibraryPath.resolve(relativePath, within: root),
-              source.pathExtension.lowercased() == "md" else {
+              Self.isMarkdownURL(source) else {
             throw MarkdownLifecycleError.protectedNote
         }
         guard fileManager.fileExists(atPath: source.path) else {
@@ -1632,8 +1635,9 @@ actor MarkdownFileStore {
         if source.deletingPathExtension().lastPathComponent == stem {
             return try recentFile(at: source, root: root)
         }
+        let ext = source.pathExtension.isEmpty ? "md" : source.pathExtension
         let requested = source.deletingLastPathComponent()
-            .appendingPathComponent("\(stem).md")
+            .appendingPathComponent("\(stem).\(ext)")
         let destination = uniqueMarkdownURL(for: requested)
         let destinationPath = Self.relativePath(for: destination, root: root)
         try coordinatedMove(from: source, to: destination)
@@ -1662,7 +1666,7 @@ actor MarkdownFileStore {
         guard Self.isMutableNotePath(relativePath),
               Self.isConflictCopyPath(relativePath),
               let source = AuthorizedLibraryPath.resolve(relativePath, within: root),
-              source.pathExtension.lowercased() == "md" else {
+              Self.isMarkdownURL(source) else {
             throw MarkdownLifecycleError.invalidConflictCopy
         }
         let accessed = root.startAccessingSecurityScopedResource()
@@ -1673,8 +1677,9 @@ actor MarkdownFileStore {
         let recoveredStem = Self.recoveredConflictStem(
             source.deletingPathExtension().lastPathComponent
         )
+        let ext = source.pathExtension.isEmpty ? "md" : source.pathExtension
         let requested = source.deletingLastPathComponent()
-            .appendingPathComponent("\(recoveredStem).md")
+            .appendingPathComponent("\(recoveredStem).\(ext)")
         let destination = uniqueMarkdownURL(for: requested)
         let destinationPath = Self.relativePath(for: destination, root: root)
         try coordinatedMove(from: source, to: destination)
@@ -1699,7 +1704,7 @@ actor MarkdownFileStore {
         defer { if accessed { root.stopAccessingSecurityScopedResource() } }
         guard Self.isTrashableNotePath(relativePath),
               let source = AuthorizedLibraryPath.resolve(relativePath, within: root),
-              source.pathExtension.lowercased() == "md" else {
+              Self.isMarkdownURL(source) else {
             throw MarkdownLifecycleError.protectedNote
         }
         guard fileManager.fileExists(atPath: source.path) else {
@@ -1751,7 +1756,7 @@ actor MarkdownFileStore {
         for relativePath in paths {
             guard Self.isTrashableNotePath(relativePath),
                   let source = AuthorizedLibraryPath.resolve(relativePath, within: root),
-                  source.pathExtension.lowercased() == "md",
+                  Self.isMarkdownURL(source),
                   fileManager.fileExists(atPath: source.path) else {
                 throw MarkdownLifecycleError.protectedNote
             }
@@ -1901,7 +1906,7 @@ actor MarkdownFileStore {
         defer { if accessed { root.stopAccessingSecurityScopedResource() } }
         guard Self.isMutableNotePath(relativePath),
               let source = AuthorizedLibraryPath.resolve(relativePath, within: root),
-              source.pathExtension.lowercased() == "md" else {
+              Self.isMarkdownURL(source) else {
             throw MarkdownLifecycleError.protectedNote
         }
         guard fileManager.fileExists(atPath: source.path) else {
@@ -1956,7 +1961,7 @@ actor MarkdownFileStore {
         let sources: [(path: String, url: URL)] = try paths.map { path in
             guard Self.isMutableNotePath(path),
                   let source = AuthorizedLibraryPath.resolve(path, within: root),
-                  source.pathExtension.lowercased() == "md" else {
+                  Self.isMarkdownURL(source) else {
                 throw MarkdownLifecycleError.protectedNote
             }
             guard fileManager.fileExists(atPath: source.path) else {
@@ -2460,9 +2465,10 @@ actor MarkdownFileStore {
         guard fileManager.fileExists(atPath: requested.path) else { return requested }
         let directory = requested.deletingLastPathComponent()
         let stem = requested.deletingPathExtension().lastPathComponent
+        let ext = requested.pathExtension.isEmpty ? "md" : requested.pathExtension
         var suffix = 2
         while true {
-            let candidate = directory.appendingPathComponent("\(stem) \(suffix).md")
+            let candidate = directory.appendingPathComponent("\(stem) \(suffix).\(ext)")
             if !fileManager.fileExists(atPath: candidate.path) { return candidate }
             suffix += 1
         }
@@ -2529,7 +2535,9 @@ actor MarkdownFileStore {
 
     private static func validatedNoteName(_ name: String) throws -> String {
         var value = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.lowercased().hasSuffix(".md") {
+        if value.lowercased().hasSuffix(".markdown") {
+            value = String(value.dropLast(9)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else if value.lowercased().hasSuffix(".md") {
             value = String(value.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         guard !value.isEmpty,
@@ -2590,7 +2598,7 @@ actor MarkdownFileStore {
             }
             if values.isDirectory == true {
                 directories.append(url)
-            } else if values.isRegularFile == true, url.pathExtension.lowercased() == "md" {
+            } else if values.isRegularFile == true, Self.isMarkdownURL(url) {
                 notes.append(Self.relativePath(for: url, root: root))
             } else {
                 throw MarkdownLifecycleError.folderContainsUnsupportedItems
@@ -2618,7 +2626,7 @@ actor MarkdownFileStore {
                 enumerator.skipDescendants()
                 continue
             }
-            if values.isRegularFile == true, url.pathExtension.lowercased() == "md" {
+            if values.isRegularFile == true, Self.isMarkdownURL(url) {
                 paths.append(Self.relativePath(for: url, root: root))
             }
         }
@@ -2695,7 +2703,7 @@ actor MarkdownFileStore {
                 continue
             }
             guard values.isRegularFile == true,
-                  url.pathExtension.lowercased() == "md" else { continue }
+                  Self.isMarkdownURL(url) else { continue }
             let currentPath = Self.relativePath(for: url, root: root)
             let sourceBefore = originalPathByCurrentPath[currentPath] ?? currentPath
             let originalData = try Data(contentsOf: url, options: .mappedIfSafe)
@@ -2749,19 +2757,41 @@ actor MarkdownFileStore {
     }
 
     private func loadPinnedPaths(root: URL) throws -> Set<String> {
-        let url = root.appendingPathComponent(".mudsnote/pins.json")
-        guard fileManager.fileExists(atPath: url.path) else {
-            if let manifest = VaultMetadataManifest.load(in: root) {
-                return Set(manifest.pinnedRelativePaths.filter(Self.isPinnableNotePath))
+        let pinsURL = root.appendingPathComponent(".mudsnote/pins.json")
+        let manifestURL = VaultMetadataManifest.manifestURL(in: root)
+        let manifest = VaultMetadataManifest.load(in: root)
+
+        let decodedPins: Set<String>?
+        if fileManager.fileExists(atPath: pinsURL.path) {
+            let size = try pinsURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            if size <= 1_048_576,
+               let data = try? coordinatedRead(at: pinsURL),
+               let paths = try? JSONDecoder().decode([String].self, from: data) {
+                decodedPins = Set(paths.filter(Self.isPinnableNotePath))
+            } else {
+                decodedPins = nil
             }
-            return []
+        } else {
+            decodedPins = nil
         }
-        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size <= 1_048_576,
-              let data = try? coordinatedRead(at: url),
-              let paths = try? JSONDecoder().decode([String].self, from: data)
-        else { return [] }
-        return Set(paths.filter(Self.isPinnableNotePath))
+
+        if let manifest {
+            let manifestPins = Set(manifest.pinnedRelativePaths.filter(Self.isPinnableNotePath))
+            guard let decodedPins else {
+                return manifestPins
+            }
+            let pinsModifiedAt = (try? pinsURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let manifestModifiedAt = max(
+                manifest.updatedAt,
+                (try? manifestURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            )
+            if manifestModifiedAt > pinsModifiedAt {
+                return manifestPins
+            }
+            return decodedPins
+        }
+
+        return decodedPins ?? []
     }
 
     private func loadSmartFolders(root: URL) throws -> [SmartFolderDefinition] {
@@ -2821,11 +2851,12 @@ actor MarkdownFileStore {
         let data = try JSONEncoder().encode(sorted)
         try coordinatedWrite(data, to: url, options: .atomic)
         let existing = VaultMetadataManifest.load(in: root)
-        let updatedManifest = VaultMetadataManifest(
-            pinnedRelativePaths: sorted,
-            folderOrder: existing?.folderOrder ?? [],
-            folderIcons: existing?.folderIcons ?? [:]
+        let localTimestamp = max(Date(), (existing?.updatedAt ?? .distantPast).addingTimeInterval(0.001))
+        let localManifest = VaultMetadataManifest(
+            updatedAt: localTimestamp,
+            pinnedRelativePaths: sorted
         )
+        let updatedManifest = existing.map { localManifest.merged(with: $0) } ?? localManifest
         try? VaultMetadataManifest.save(updatedManifest, in: root)
     }
 
@@ -2868,11 +2899,28 @@ actor MarkdownFileStore {
     private func invalidateAfterMutation(relativePaths: [String]) {
         cachedLibrarySnapshot = nil
         libraryInventoryState = nil
+        var deletedPaths: [String] = []
         for path in relativePaths {
             searchCache.removeValue(forKey: path)
             listMetadataCache.removeValue(forKey: path)
             sqliteIndexedPaths.remove(path)
+            if let root,
+               let url = AuthorizedLibraryPath.resolve(path, within: root),
+               !fileManager.fileExists(atPath: url.path) {
+                deletedPaths.append(path)
+            }
         }
+        if !deletedPaths.isEmpty, let root, let sqliteMetadataIndex {
+            _ = sqliteMetadataIndex.applyIncrementalChanges(
+                rootsKey: [root.standardizedFileURL.path],
+                upserts: [],
+                deletes: deletedPaths
+            )
+        }
+    }
+
+    private static func isMarkdownURL(_ url: URL) -> Bool {
+        MarkdownConflictContract.isMarkdownFilename(url.lastPathComponent)
     }
 
     private static func isMutableNotePath(_ relativePath: String) -> Bool {
@@ -2884,11 +2932,11 @@ actor MarkdownFileStore {
     private static func isTrashableNotePath(_ relativePath: String) -> Bool {
         !relativePath.hasPrefix("Attachments/")
             && !relativePath.hasPrefix(".mudsnote/")
-            && relativePath.lowercased().hasSuffix(".md")
+            && MarkdownConflictContract.isMarkdownFilename(relativePath)
     }
 
     static func isConflictCopyPath(_ relativePath: String) -> Bool {
-        guard relativePath.lowercased().hasSuffix(".md") else { return false }
+        guard MarkdownConflictContract.isMarkdownFilename(relativePath) else { return false }
         let stem = ((relativePath as NSString).lastPathComponent as NSString)
             .deletingPathExtension
             .lowercased()
@@ -2975,7 +3023,7 @@ actor MarkdownFileStore {
     private static func isPinnableNotePath(_ relativePath: String) -> Bool {
         !relativePath.hasPrefix("Attachments/")
             && !relativePath.hasPrefix(".mudsnote/")
-            && relativePath.lowercased().hasSuffix(".md")
+            && MarkdownConflictContract.isMarkdownFilename(relativePath)
     }
 
     private func boundedSearchText(from url: URL) throws -> String {
@@ -3116,7 +3164,7 @@ actor MarkdownFileStore {
             if accessed { root.stopAccessingSecurityScopedResource() }
         }
         guard let target = AuthorizedLibraryPath.resolve(pending.targetRelativePath, within: root),
-              target.pathExtension.lowercased() == "md" else {
+              Self.isMarkdownURL(target) else {
             throw PendingWriteValidationError.invalidTargetPath
         }
         guard !pending.markdownBlock.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -3144,12 +3192,12 @@ actor MarkdownFileStore {
                 withIntermediateDirectories: true
             )
             if fileManager.fileExists(atPath: attachmentURL.path) {
-                let existing = try Data(contentsOf: attachmentURL)
+                let existing = try coordinatedRead(at: attachmentURL)
                 guard SHA256.hash(data: existing) == SHA256.hash(data: attachment.data) else {
                     throw PendingWriteValidationError.attachmentAlreadyExists
                 }
             } else {
-                try attachment.data.write(to: attachmentURL, options: .withoutOverwriting)
+                try coordinatedWrite(attachment.data, to: attachmentURL, options: .withoutOverwriting)
             }
         }
 
@@ -3202,8 +3250,8 @@ actor MarkdownFileStore {
         now: Date,
         operationID: UUID
     ) throws -> [(relativePath: String, data: Data)] {
-        let month = Self.monthFormatter.string(from: now)
-        let timestamp = Self.attachmentFormatter.string(from: now)
+        let month = Self.formattedMonth(now)
+        let timestamp = Self.formattedAttachmentTimestamp(now)
         let operationSuffix = operationID.uuidString.lowercased()
         return attachments.enumerated().map { index, attachment in
             let suffix = attachments.count > 1 ? "-\(index + 1)" : ""
@@ -3296,7 +3344,7 @@ actor MarkdownFileStore {
                 continue
             }
             guard values.isRegularFile == true,
-                  url.pathExtension.lowercased() == "md" else { continue }
+                  Self.isMarkdownURL(url) else { continue }
             let relativePath = Self.relativePath(for: url, root: root)
             guard relativePath != documentRelativePath else { continue }
             if let cached = searchCache[relativePath] {
@@ -3362,8 +3410,9 @@ actor MarkdownFileStore {
         to target: URL
     ) throws {
         if fileManager.fileExists(atPath: target.path) {
-            let existing = try String(contentsOf: target, encoding: .utf8)
-            guard existing == note else {
+            let existingData = try coordinatedRead(at: target)
+            guard let existing = String(data: existingData, encoding: .utf8),
+                  existing == note else {
                 throw PendingWriteValidationError.targetAlreadyExists
             }
             return
@@ -3373,11 +3422,12 @@ actor MarkdownFileStore {
             throw PendingWriteValidationError.invalidMarkdown
         }
         do {
-            try data.write(to: target, options: .withoutOverwriting)
+            try coordinatedWrite(data, to: target, options: .withoutOverwriting)
         } catch {
             guard fileManager.fileExists(atPath: target.path) else { throw error }
-            let existing = try String(contentsOf: target, encoding: .utf8)
-            guard existing == note else {
+            let existingData = try coordinatedRead(at: target)
+            guard let existing = String(data: existingData, encoding: .utf8),
+                  existing == note else {
                 throw PendingWriteValidationError.targetAlreadyExists
             }
         }
@@ -3538,38 +3588,13 @@ actor MarkdownFileStore {
             filename: "\(preferredStem).md",
             targetFolder: draft.target.relativeFolderPath
         )
-        let captureBody = Self.captureBodyPreservingContent(from: draft.body, filenameStem: preferredStem)
-        let rawCapturedTagTokens = ([draft.tags] + draft.attachments.map(\.markdownTag))
-            .joined(separator: " ")
-            .split(whereSeparator: \.isWhitespace)
-            .map(String.init)
-            .compactMap { MarkdownTagSyntax.normalizedTag($0) }
-        let markdownBlockRaw = Self.markdownBlock(
-            body: captureBody,
-            tags: "",
-            attachmentReferences: zip(attachmentWrites, draft.attachments).map {
-                let relativeAttachmentDest = MarkdownAttachmentContract.relativeMarkdownDestination(
-                    attachmentRelativeToRoot: $0.0.relativePath,
-                    noteRelativeToRoot: simulatedRelativeNotePath
-                )
-                return MarkdownAttachmentReference(
-                    relativePath: relativeAttachmentDest,
-                    kind: $0.1.referenceKind
-                )
-            },
-            attachmentTags: [],
-            now: now,
-            createdAt: draft.createdAt,
-            locationStamp: draft.locationStamp,
-            weatherStamp: draft.weatherStamp
+        let markdownBlock = Self.buildCapturedMarkdownBlock(
+            for: draft,
+            preferredStem: preferredStem,
+            noteRelativePath: simulatedRelativeNotePath,
+            attachmentWrites: attachmentWrites,
+            now: now
         )
-        let markdownBlock = rawCapturedTagTokens.isEmpty
-            ? markdownBlockRaw
-            : MarkdownTagContract.replacingFrontMatterTags(
-                in: markdownBlockRaw,
-                with: rawCapturedTagTokens,
-                strict: true
-            )
         var createdAttachmentURLs: [URL] = []
 
         do {
@@ -3647,6 +3672,47 @@ actor MarkdownFileStore {
         return portableNoteFilenameStem(from: "# \(titleSource)")
     }
 
+    private static func buildCapturedMarkdownBlock(
+        for draft: CaptureDraft,
+        preferredStem: String,
+        noteRelativePath: String,
+        attachmentWrites: [(relativePath: String, data: Data)],
+        now: Date
+    ) -> String {
+        let captureBody = captureBodyPreservingContent(from: draft.body, filenameStem: preferredStem)
+        let rawCapturedTagTokens = ([draft.tags] + draft.attachments.map(\.markdownTag))
+            .joined(separator: " ")
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+            .compactMap { MarkdownTagSyntax.normalizedTag($0) }
+        let markdownBlockRaw = markdownBlock(
+            body: captureBody,
+            tags: "",
+            attachmentReferences: zip(attachmentWrites, draft.attachments).map {
+                let relativeAttachmentDest = MarkdownAttachmentContract.relativeMarkdownDestination(
+                    attachmentRelativeToRoot: $0.0.relativePath,
+                    noteRelativeToRoot: noteRelativePath
+                )
+                return MarkdownAttachmentReference(
+                    relativePath: relativeAttachmentDest,
+                    kind: $0.1.referenceKind
+                )
+            },
+            attachmentTags: [],
+            now: now,
+            createdAt: draft.createdAt,
+            locationStamp: draft.locationStamp,
+            weatherStamp: draft.weatherStamp
+        )
+        return rawCapturedTagTokens.isEmpty
+            ? markdownBlockRaw
+            : MarkdownTagContract.replacingFrontMatterTags(
+                in: markdownBlockRaw,
+                with: rawCapturedTagTokens,
+                strict: true
+            )
+    }
+
     static func markdownBlock(
         body: String,
         tags: String,
@@ -3660,7 +3726,7 @@ actor MarkdownFileStore {
         var lines: [String] = []
         if let createdAt {
             lines.append("---")
-            lines.append("captured_at: \(Self.contextTimestampFormatter.string(from: createdAt))")
+            lines.append("captured_at: \(Self.formattedContextTimestamp(createdAt))")
             let location = locationStamp.trimmingCharacters(in: .whitespacesAndNewlines)
             if !location.isEmpty {
                 lines.append("location: \(Self.yamlQuoted(location))")
@@ -3748,6 +3814,8 @@ actor MarkdownFileStore {
         return "\"\(escaped)\""
     }
 
+    private static let formatterLock = NSLock()
+
     private static let monthFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -3767,6 +3835,24 @@ actor MarkdownFileStore {
         formatter.formatOptions = [.withInternetDateTime]
         return formatter
     }()
+
+    private static func formattedMonth(_ date: Date) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return monthFormatter.string(from: date)
+    }
+
+    private static func formattedAttachmentTimestamp(_ date: Date) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return attachmentFormatter.string(from: date)
+    }
+
+    private static func formattedContextTimestamp(_ date: Date) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return contextTimestampFormatter.string(from: date)
+    }
 }
 
 struct TrashedMarkdownFile: Identifiable, Equatable {

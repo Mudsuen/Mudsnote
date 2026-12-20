@@ -1,4 +1,5 @@
 import Foundation
+import MudsnoteSharedCore
 
 enum MarkdownNoteLink {
     private static let linkExpression = try! NSRegularExpression(
@@ -109,7 +110,8 @@ enum MarkdownNoteLink {
                 components.append(String(component))
             }
         }
-        guard components.last?.lowercased().hasSuffix(".md") == true else { return nil }
+        guard let last = components.last,
+              MarkdownConflictContract.isMarkdownFilename(last) else { return nil }
         return components.joined(separator: "/")
     }
 
@@ -128,6 +130,9 @@ enum MarkdownNoteLink {
         )
     }
 
+    private static let linkOrAttachmentExpression = try! NSRegularExpression(
+        pattern: #"!?\[[^\]\n]*\]\(([^)\n]+)\)"#
+    )
     private static let inlineCodeExpression = try! NSRegularExpression(
         pattern: #"(`+)(?!`).*?(?<!`)\1(?!`)"#
     )
@@ -204,7 +209,7 @@ enum MarkdownNoteLink {
                 .matches(in: rawLine, range: fullLineRange)
                 .map(\.range)
 
-            for match in linkExpression.matches(in: rawLine, range: fullLineRange) {
+            for match in linkOrAttachmentExpression.matches(in: rawLine, range: fullLineRange) {
                 if codeRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
                     continue
                 }
@@ -216,31 +221,72 @@ enum MarkdownNoteLink {
                 }
                 guard precedingSlashes % 2 == 0 else { continue }
 
+                let isImage = lineNS.character(at: match.range.location) == 33
                 let localDestinationRange = match.range(at: 1)
-                let destination = lineNS.substring(with: localDestinationRange)
-                guard let resolved = resolvedRelativePath(
-                    for: destination,
-                    from: sourceBefore
-                ) else { continue }
-                let targetAfter: String
-                if let movedTarget = movedPaths[resolved] {
-                    targetAfter = movedTarget
-                } else if sourceBefore != sourceAfter {
-                    targetAfter = resolved
-                } else {
+                let rawDestination = lineNS.substring(with: localDestinationRange)
+                let (destinationPath, destinationSubrange, wasAngleBracketed) = extractDestinationPath(
+                    from: rawDestination
+                )
+                guard !destinationPath.isEmpty else { continue }
+
+                if !isImage,
+                   let resolved = resolvedRelativePath(
+                       for: destinationPath,
+                       from: sourceBefore
+                   ) {
+                    let targetAfter: String
+                    if let movedTarget = movedPaths[resolved] {
+                        targetAfter = movedTarget
+                    } else if sourceBefore != sourceAfter {
+                        targetAfter = resolved
+                    } else {
+                        continue
+                    }
+                    guard let replacement = relativeDestination(
+                        from: sourceAfter,
+                        to: targetAfter
+                    ) else { continue }
+                    let suffix = destinationPath.firstIndex(where: { $0 == "#" || $0 == "?" })
+                        .map { String(destinationPath[$0...]) } ?? ""
+                    let formatted = wasAngleBracketed ? "<\(replacement + suffix)>" : (replacement + suffix)
+                    let globalRange = NSRange(
+                        location: contentRange.location + localDestinationRange.location + destinationSubrange.location,
+                        length: destinationSubrange.length
+                    )
+                    if lineNS.substring(with: NSRange(
+                        location: localDestinationRange.location + destinationSubrange.location,
+                        length: destinationSubrange.length
+                    )) != formatted {
+                        replacements.append((range: globalRange, value: formatted))
+                    }
                     continue
                 }
-                guard let replacement = relativeDestination(
-                    from: sourceAfter,
-                    to: targetAfter
-                ) else { continue }
-                let suffix = destination.firstIndex(where: { $0 == "#" || $0 == "?" })
-                    .map { String(destination[$0...]) } ?? ""
-                let globalRange = NSRange(
-                    location: contentRange.location + localDestinationRange.location,
-                    length: localDestinationRange.length
+
+                guard sourceBefore != sourceAfter else { continue }
+                let suffix = destinationPath.firstIndex(where: { $0 == "#" || $0 == "?" })
+                    .map { String(destinationPath[$0...]) } ?? ""
+                let baseDestination = suffix.isEmpty
+                    ? destinationPath
+                    : String(destinationPath.dropLast(suffix.count))
+                guard let normalizedAttachment = MarkdownAttachmentContract.normalizeVaultRelativePath(
+                    from: baseDestination,
+                    noteRelativeToRoot: sourceBefore
+                ), normalizedAttachment.hasPrefix("Attachments/") else { continue }
+                let replacement = MarkdownAttachmentContract.relativeMarkdownDestination(
+                    attachmentRelativeToRoot: normalizedAttachment,
+                    noteRelativeToRoot: sourceAfter
                 )
-                replacements.append((range: globalRange, value: replacement + suffix))
+                let formatted = wasAngleBracketed ? "<\(replacement + suffix)>" : (replacement + suffix)
+                let originalSlice = lineNS.substring(with: NSRange(
+                    location: localDestinationRange.location + destinationSubrange.location,
+                    length: destinationSubrange.length
+                ))
+                guard originalSlice != formatted else { continue }
+                let globalRange = NSRange(
+                    location: contentRange.location + localDestinationRange.location + destinationSubrange.location,
+                    length: destinationSubrange.length
+                )
+                replacements.append((range: globalRange, value: formatted))
             }
         }
 
@@ -252,12 +298,53 @@ enum MarkdownNoteLink {
         return rewritten as String
     }
 
+    private static func extractDestinationPath(
+        from rawDestination: String
+    ) -> (path: String, range: NSRange, wasAngleBracketed: Bool) {
+        let ns = rawDestination as NSString
+        var start = 0
+        var end = ns.length
+        while start < end,
+              let scalar = UnicodeScalar(ns.character(at: start)),
+              CharacterSet.whitespaces.contains(scalar) {
+            start += 1
+        }
+        while end > start,
+              let scalar = UnicodeScalar(ns.character(at: end - 1)),
+              CharacterSet.whitespaces.contains(scalar) {
+            end -= 1
+        }
+        guard start < end else {
+            return ("", NSRange(location: 0, length: 0), false)
+        }
+        let trimmedRange = NSRange(location: start, length: end - start)
+        let trimmed = ns.substring(with: trimmedRange)
+        if trimmed.hasPrefix("<") {
+            let trimmedNS = trimmed as NSString
+            let closing = trimmedNS.range(of: ">")
+            if closing.location != NSNotFound {
+                let inner = trimmedNS.substring(with: NSRange(location: 1, length: closing.location - 1))
+                let tokenRange = NSRange(location: start, length: closing.location + 1)
+                return (inner, tokenRange, true)
+            }
+        }
+        if let titleMatch = titleAttributeExpression.firstMatch(
+            in: trimmed,
+            range: NSRange(location: 0, length: (trimmed as NSString).length)
+        ) {
+            let path = (trimmed as NSString).substring(to: titleMatch.range.location)
+            return (path, NSRange(location: start, length: titleMatch.range.location), false)
+        }
+        return (trimmed, trimmedRange, false)
+    }
+
     private static func validatedLibraryPath(_ value: String) -> [String]? {
         guard !value.hasPrefix("/") else { return nil }
         let components = value.split(separator: "/").map(String.init)
         guard !components.isEmpty,
               components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
-              components.last?.lowercased().hasSuffix(".md") == true else { return nil }
+              let last = components.last,
+              MarkdownConflictContract.isMarkdownFilename(last) else { return nil }
         return components
     }
 

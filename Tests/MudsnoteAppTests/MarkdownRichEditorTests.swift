@@ -3738,7 +3738,7 @@ struct MarkdownRichEditorTests {
         let manageAttachmentsItem = try #require(fileMenu.items.first { $0.title == "管理附件…" })
         #expect(manageAttachmentsItem.target === controller)
         #expect(manageAttachmentsItem.action == #selector(AppController.manageAttachmentsFromMainMenu))
-        let openItem = try #require(fileMenu.items.first { $0.title == "打开..." })
+        let openItem = try #require(fileMenu.items.first { $0.title == "打开…" })
         #expect(openItem.target === controller)
         #expect(openItem.action == #selector(AppController.openDocumentFromMainMenu))
         #expect(openItem.keyEquivalent == "o")
@@ -4055,7 +4055,7 @@ struct MarkdownRichEditorTests {
         defer { controller.close() }
 
         let window = try #require(controller.window)
-        #expect(window.title == "Mudsnote 设置")
+        #expect(window.title == "Mnote 设置")
         #expect(window.styleMask.contains(NSWindow.StyleMask.titled))
         #expect(!window.styleMask.contains(NSWindow.StyleMask.fullSizeContentView))
         #expect(window.isOpaque)

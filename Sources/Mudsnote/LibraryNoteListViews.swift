@@ -82,7 +82,7 @@ final class LibraryNoteCellView: NSTableCellView {
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
         titleLabel.alignment = .left
-        titleLabel.textColor = panelPrimaryTextColor()
+        titleLabel.textColor = OverviewMetrics.primaryText
 
         snippetLabel.font = .systemFont(
             ofSize: LibraryNotesLayout.noteSnippetFontSize,
@@ -91,7 +91,7 @@ final class LibraryNoteCellView: NSTableCellView {
         snippetLabel.lineBreakMode = .byTruncatingTail
         snippetLabel.maximumNumberOfLines = 1
         snippetLabel.alignment = .left
-        snippetLabel.textColor = panelSecondaryTextColor()
+        snippetLabel.textColor = OverviewMetrics.secondaryText
 
         metaLabel.font = .systemFont(
             ofSize: LibraryNotesLayout.noteMetaFontSize,
@@ -100,16 +100,16 @@ final class LibraryNoteCellView: NSTableCellView {
         metaLabel.lineBreakMode = .byTruncatingMiddle
         metaLabel.maximumNumberOfLines = 1
         metaLabel.alignment = .left
-        metaLabel.textColor = panelTertiaryTextColor()
+        metaLabel.textColor = OverviewMetrics.tertiaryText
 
         folderImageView.identifier = NSUserInterfaceItemIdentifier("LibraryNoteFolderIndicator")
         folderImageView.image = NSImage(systemSymbolName: "folder", accessibilityDescription: "文件夹")
-        folderImageView.contentTintColor = panelTertiaryTextColor()
+        folderImageView.contentTintColor = OverviewMetrics.tertiaryText
         folderImageView.imageScaling = .scaleProportionallyDown
 
         attachmentImageView.identifier = NSUserInterfaceItemIdentifier("LibraryNoteAttachmentIndicator")
         attachmentImageView.image = NSImage(systemSymbolName: "paperclip", accessibilityDescription: "有附件")
-        attachmentImageView.contentTintColor = panelTertiaryTextColor()
+        attachmentImageView.contentTintColor = OverviewMetrics.tertiaryText
         attachmentImageView.imageScaling = .scaleProportionallyDown
         attachmentImageView.isHidden = true
 
@@ -117,9 +117,10 @@ final class LibraryNoteCellView: NSTableCellView {
         thumbnailImageView.imageScaling = .scaleProportionallyUpOrDown
         thumbnailImageView.wantsLayer = true
         thumbnailImageView.layer?.cornerRadius = 6
+        thumbnailImageView.layer?.cornerCurve = .continuous
         thumbnailImageView.layer?.masksToBounds = true
         thumbnailImageView.layer?.borderWidth = 1
-        thumbnailImageView.layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.45).cgColor
+        updateThumbnailBorderColor()
         thumbnailImageView.isHidden = true
 
         let metaRow = NSStackView(views: [folderImageView, metaLabel, attachmentImageView])
@@ -167,6 +168,17 @@ final class LibraryNoteCellView: NSTableCellView {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateThumbnailBorderColor()
+    }
+
+    private func updateThumbnailBorderColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            thumbnailImageView.layer?.borderColor = OverviewMetrics.edge.cgColor
+        }
+    }
 }
 
 @MainActor
@@ -181,7 +193,7 @@ final class LibraryNoteRowView: NSTableRowView {
     static let hoverTrailingInset: CGFloat = selectionTrailingInset
     static let hoverVerticalInset: CGFloat = 4
     static let hoverCornerRadius: CGFloat = 8
-    static var hoverFillColor: NSColor { NSColor.labelColor.withAlphaComponent(0.07) }
+    static var hoverFillColor: NSColor { OverviewMetrics.hoverFill }
     static let separatorLeadingInset: CGFloat = 18
     static let separatorTrailingInset: CGFloat = 16
     static let separatorAlpha: CGFloat = 0.28

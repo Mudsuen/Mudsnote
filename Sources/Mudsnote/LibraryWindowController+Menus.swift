@@ -154,11 +154,13 @@ extension LibraryWindowController {
         Task { [weak self] in
             defer { self?.tagMutationInProgress = false; self?.updateEditorStatus("") }
             do {
-                _ = try await Task.detached(priority: .userInitiated) {
-                    try noteStore.deleteTag(tag, roots: roots, additionalNoteURLs: extraURLs)
+                let changedURLs = try await Task.detached(priority: .userInitiated) {
+                    try noteStore.deleteTagReturningURLs(tag, roots: roots, additionalNoteURLs: extraURLs)
                 }.value
                 guard let self else { return }
-                removeSelectedMetadataTag(tag)
+                syncOpenDocumentAfterLibraryTagMutation(changedURLs: changedURLs) { currentTags in
+                    currentTags.filter { $0.localizedCaseInsensitiveCompare(tag) != .orderedSame }
+                }
                 if case .tag(let selectedTag) = selectedScope,
                    selectedTag.localizedCaseInsensitiveCompare(tag) == .orderedSame {
                     selectedScope = .all

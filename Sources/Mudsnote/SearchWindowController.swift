@@ -37,6 +37,20 @@ final class SearchResultCellView: NSTableCellView {
 }
 
 @MainActor
+private final class SearchResultsTableView: NSTableView {
+    var onReturn: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+           event.keyCode == 36 || event.keyCode == 76 {
+            onReturn?()
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+@MainActor
 final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate, WindowOpacityAdjusting {
     private let noteStore: NoteStore
     private let onOpen: (URL) -> Void
@@ -46,7 +60,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
     let scopePopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     let filterPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let infoLabel = NSTextField(labelWithString: "")
-    private let tableView = NSTableView()
+    private let tableView = SearchResultsTableView()
     private var results: [NoteSearchResult] = []
     private lazy var searchController = DebouncedNoteSearchController(noteStore: noteStore, limit: 60)
     private var cachedParsedQuery: (raw: String, query: NoteSearchQuery)?
@@ -111,16 +125,12 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         backdrop.addSubview(shellContent)
         pin(shellContent, to: backdrop, insets: .init(top: 20, left: 22, bottom: 20, right: 22))
 
-        let badge = NSTextField(labelWithString: "搜索")
-        badge.font = .systemFont(ofSize: 11, weight: .bold)
-        badge.textColor = panelSecondaryTextColor()
+        let title = NSTextField(labelWithString: "搜索笔记")
+        title.font = .systemFont(ofSize: 18, weight: .semibold)
+        title.textColor = OverviewMetrics.primaryText
 
-        let title = NSTextField(labelWithString: "搜索 Markdown 笔记")
-        title.font = .systemFont(ofSize: 26, weight: .bold)
-        title.textColor = panelPrimaryTextColor()
-
-        searchField.placeholderString = "搜索标题或正文"
-        searchField.font = .systemFont(ofSize: 18)
+        searchField.placeholderString = "搜索标题、正文、标签或待办"
+        searchField.font = .systemFont(ofSize: 16)
         searchField.focusRingType = .none
         searchField.target = self
         searchField.action = #selector(openSelectedResult)
@@ -128,9 +138,9 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         searchField.delegate = self
 
         let searchSurface = makeModernSurface(
-            content: insetted(searchField, padding: .init(top: 12, left: 14, bottom: 12, right: 14)),
-            cornerRadius: 22,
-            tintColor: panelAccentColor().withAlphaComponent(0.18),
+            content: insetted(searchField, padding: .init(top: 10, left: 14, bottom: 10, right: 14)),
+            cornerRadius: 12,
+            tintColor: panelSeparatorColor(alpha: 0.36),
             alpha: primarySurfaceAlpha(for: currentPanelOpacity)
         )
         searchSurfaceView = searchSurface
@@ -159,6 +169,9 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         tableView.dataSource = self
         tableView.target = self
         tableView.doubleAction = #selector(openSelectedResult)
+        tableView.onReturn = { [weak self] in
+            self?.openSelectedResult()
+        }
 
         let scrollView = NSScrollView()
         scrollView.drawsBackground = false
@@ -168,7 +181,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
 
         let resultSurface = makeModernSurface(
             content: insetted(scrollView, padding: .init(top: 10, left: 10, bottom: 10, right: 10)),
-            cornerRadius: 24,
+            cornerRadius: 14,
             tintColor: panelSeparatorColor(alpha: 0.46),
             alpha: secondarySurfaceAlpha(for: currentPanelOpacity)
         )
@@ -178,20 +191,18 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         closeButton.keyEquivalent = "\u{1b}"
         styleSecondaryButton(closeButton)
 
-        infoLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        infoLabel.textColor = panelSecondaryTextColor()
+        infoLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        infoLabel.textColor = OverviewMetrics.tertiaryText
 
         let footer = NSStackView(views: [infoLabel, NSView(), closeButton])
         footer.orientation = .horizontal
         footer.spacing = 10
-        badge.translatesAutoresizingMaskIntoConstraints = false
         title.translatesAutoresizingMaskIntoConstraints = false
         searchSurface.translatesAutoresizingMaskIntoConstraints = false
         optionsRow.translatesAutoresizingMaskIntoConstraints = false
         resultSurface.translatesAutoresizingMaskIntoConstraints = false
         footer.translatesAutoresizingMaskIntoConstraints = false
 
-        shellContent.addSubview(badge)
         shellContent.addSubview(title)
         shellContent.addSubview(searchSurface)
         shellContent.addSubview(optionsRow)
@@ -199,16 +210,13 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         shellContent.addSubview(footer)
 
         NSLayoutConstraint.activate([
-            badge.leadingAnchor.constraint(equalTo: shellContent.leadingAnchor, constant: 18),
-            badge.topAnchor.constraint(equalTo: shellContent.topAnchor, constant: 18),
-
             title.leadingAnchor.constraint(equalTo: shellContent.leadingAnchor, constant: 18),
             title.trailingAnchor.constraint(equalTo: shellContent.trailingAnchor, constant: -18),
-            title.topAnchor.constraint(equalTo: badge.bottomAnchor, constant: 6),
+            title.topAnchor.constraint(equalTo: shellContent.topAnchor, constant: 16),
 
             searchSurface.leadingAnchor.constraint(equalTo: shellContent.leadingAnchor, constant: 18),
             searchSurface.trailingAnchor.constraint(equalTo: shellContent.trailingAnchor, constant: -18),
-            searchSurface.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 14),
+            searchSurface.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12),
 
             resultSurface.leadingAnchor.constraint(equalTo: shellContent.leadingAnchor, constant: 18),
             resultSurface.trailingAnchor.constraint(equalTo: shellContent.trailingAnchor, constant: -18),
@@ -422,13 +430,15 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
     private func scheduleSearch(delay: Duration = DebouncedNoteSearchController.defaultDelay) {
         isSearchPending = true
         let query = searchField.stringValue
+        let filter = selectedSearchFilter
         searchController.submit(
             query: query,
             roots: selectedSearchRoots,
-            filter: selectedSearchFilter,
+            filter: filter,
             delay: delay,
             onStart: { [weak self] in
-                guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                let hasQuery = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                guard hasQuery || filter == .openTasks || filter == .attachments else { return }
                 self?.infoLabel.stringValue = "正在搜索…"
             },
             completion: { [weak self] payload in
@@ -458,9 +468,12 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         }
 
         if payload.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if selectedSearchFilter == .openTasks {
+            switch selectedSearchFilter {
+            case .openTasks:
                 infoLabel.stringValue = results.isEmpty ? "暂无未完成待办" : "\(results.count) 篇含未完成待办"
-            } else {
+            case .attachments:
+                infoLabel.stringValue = results.isEmpty ? "暂无含附件笔记" : "\(results.count) 篇含附件笔记"
+            default:
                 infoLabel.stringValue = results.isEmpty ? "暂无最近笔记" : "\(results.count) 条最近笔记"
             }
         } else {

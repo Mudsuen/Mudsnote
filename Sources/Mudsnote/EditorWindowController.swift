@@ -148,8 +148,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Window
     var didCloseWindow = false
 
     lazy var theme = MarkdownEditorTheme(
-        textColor: panelPrimaryTextColor(),
-        mutedTextColor: panelSecondaryTextColor(),
+        textColor: OverviewMetrics.primaryText,
+        mutedTextColor: OverviewMetrics.secondaryText,
         accentColor: panelAccentColor(),
         bodyFont: NSFont.systemFont(ofSize: 14, weight: .regular),
         boldFont: NSFont.systemFont(ofSize: 14, weight: .bold),

@@ -48,6 +48,12 @@ final class LibrarySourceOutlineView: NSOutlineView {
     var onNoteKeyCommand: ((LibraryNoteKeyCommand) -> Bool)?
     var onPrimaryMouseSelectionPreviewChanged: (() -> Void)?
     var onPrimaryMouseSelectionCommitted: (() -> Void)?
+    var onAppearanceChanged: (() -> Void)?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChanged?()
+    }
     private(set) weak var pointerHoveredRow: LibrarySourceOutlineRowView?
     private(set) var isDeferringPrimaryMouseSelectionCommit = false
     private(set) var primaryMouseVisualSelectionRow: Int?
@@ -183,7 +189,7 @@ final class LibrarySourceOutlineCellView: NSTableCellView {
         imageView = icon
 
         countLabel.setAccessibilityElement(false)
-        countLabel.font = .systemFont(ofSize: LibraryNotesLayout.sourceCountFontSize, weight: .regular)
+        countLabel.font = .monospacedDigitSystemFont(ofSize: LibraryNotesLayout.sourceCountFontSize, weight: .regular)
         countLabel.alignment = .right
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -228,8 +234,8 @@ final class LibrarySourceOutlineCellView: NSTableCellView {
 @MainActor
 final class LibrarySourceOutlineRowView: NSTableRowView {
     static var hoverColor: NSColor { NSColor.labelColor.withAlphaComponent(0.10) }
-    static let dropTargetColor = NSColor.systemYellow.withAlphaComponent(0.24)
-    static let dropTargetBorderColor = NSColor.systemYellow.withAlphaComponent(0.88)
+    static let dropTargetColor = NSColor.systemBlue.withAlphaComponent(0.22)
+    static let dropTargetBorderColor = NSColor.systemBlue.withAlphaComponent(0.86)
     static let leadingInset: CGFloat = LibraryNotesLayout.sourceRowHighlightLeadingInset
     static let trailingInset: CGFloat = LibraryNotesLayout.sourceRowHighlightTrailingInset
     static let verticalInset: CGFloat = LibraryNotesLayout.sourceRowHighlightVerticalInset

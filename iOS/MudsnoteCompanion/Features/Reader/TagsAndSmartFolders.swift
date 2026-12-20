@@ -119,7 +119,7 @@ struct SmartFolderEditorView: View {
                 } header: {
                     Text("Tags")
                 } footer: {
-                    Text("Tap once to include a tag. Tap again to exclude it.")
+                    Text("Tap to include; tap again to exclude.")
                 }
 
                 Section("Filters") {
@@ -361,7 +361,7 @@ struct TagsBrowserView: View {
                         .accessibilityIdentifier("tag-match-mode")
                     }
 
-                    Text("Tap once to include a tag. Tap again to exclude it.")
+                    Text("Tap to include; tap again to exclude.")
                         .font(.caption)
                         .foregroundStyle(MudsnoteColors.meta)
                 }

@@ -124,6 +124,7 @@ final class AppModel: ObservableObject {
     private var searchGeneration = 0
     private var libraryConfigurationID = UUID()
     private var draftPersistenceTask: Task<Void, Never>?
+    private var checklistToggleTasks: [String: Task<Void, Never>] = [:]
     private var postWriteRefreshTask: Task<Void, Never>?
     private var postWriteRefreshRequested = false
     private var postWriteRefreshGeneration = 0
@@ -1036,35 +1037,45 @@ final class AppModel: ObservableObject {
         if let fileIdx = libraryFiles.firstIndex(where: { $0.relativePath == file.relativePath }),
            libraryFiles[fileIdx].galleryChecklistItems.indices.contains(index) {
             libraryFiles[fileIdx].galleryChecklistItems[index].isChecked.toggle()
-            libraryFiles[fileIdx].hasUncheckedChecklist = libraryFiles[fileIdx]
-                .galleryChecklistItems
-                .contains { !$0.isChecked }
+            let toggledToUnchecked = !libraryFiles[fileIdx].galleryChecklistItems[index].isChecked
+            if toggledToUnchecked {
+                libraryFiles[fileIdx].hasUncheckedChecklist = true
+            } else if libraryFiles[fileIdx].galleryChecklistItems.count < 4 {
+                libraryFiles[fileIdx].hasUncheckedChecklist = libraryFiles[fileIdx]
+                    .galleryChecklistItems
+                    .contains { !$0.isChecked }
+            }
             libraryRevision += 1
         }
-        Task {
+        let relativePath = file.relativePath
+        let previousTask = checklistToggleTasks[relativePath]
+        let task = Task { [weak self] in
+            await previousTask?.value
+            guard let self else { return }
             do {
-                let document = try await fileStore.loadMarkdownDocument(
-                    relativePath: file.relativePath
+                let document = try await self.fileStore.loadMarkdownDocument(
+                    relativePath: relativePath
                 )
                 guard let updated = MarkdownChecklistToggle.toggling(
                     itemAt: index,
                     in: document.markdown
                 ) else {
-                    await refreshInbox()
+                    await self.refreshInbox()
                     return
                 }
-                _ = try await fileStore.saveMarkdownDocument(
+                _ = try await self.fileStore.saveMarkdownDocument(
                     relativePath: document.relativePath,
                     markdown: updated,
                     expectedMarkdown: document.markdown
                 )
-                await refreshInbox()
-                await refreshActiveSearchIfNeeded()
+                await self.refreshInbox()
+                await self.refreshActiveSearchIfNeeded()
             } catch {
-                statusToast = .error(error.localizedDescription)
-                await refreshInbox()
+                self.statusToast = .error(error.localizedDescription)
+                await self.refreshInbox()
             }
         }
+        checklistToggleTasks[relativePath] = task
     }
 
     @discardableResult

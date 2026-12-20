@@ -104,7 +104,7 @@ struct SettingsRulesView: View {
                 Label {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Protected Quick Draft")
-                        Text("An unfinished quick note stays in protected app storage and is excluded from device backups until submitted.")
+                        Text("Unfinished drafts stay local and excluded from device backups.")
                             .font(.caption)
                             .foregroundStyle(MudsnoteColors.muted)
                     }
@@ -118,7 +118,7 @@ struct SettingsRulesView: View {
                 Label {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("No Mnote Account")
-                        Text("Mnote does not upload your notes. Sync and backup behavior follows the folder provider you choose.")
+                        Text("No cloud upload. Sync follows your selected folder provider.")
                             .font(.caption)
                             .foregroundStyle(MudsnoteColors.muted)
                     }

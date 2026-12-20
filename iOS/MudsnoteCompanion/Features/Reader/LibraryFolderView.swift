@@ -307,7 +307,7 @@ struct HomeDailyReviewCard: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(MudsnoteColors.meta)
-                        .frame(width: 32, height: 32)
+                        .frame(minWidth: MudsnoteSpacing.tapTargetMin, minHeight: MudsnoteSpacing.tapTargetMin)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.mudsnotePlain)
@@ -318,7 +318,7 @@ struct HomeDailyReviewCard: View {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(MudsnoteColors.meta)
-                        .frame(width: 32, height: 32)
+                        .frame(minWidth: MudsnoteSpacing.tapTargetMin, minHeight: MudsnoteSpacing.tapTargetMin)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.mudsnotePlain)
@@ -1500,9 +1500,10 @@ struct NoteGalleryFileButton: View {
                             .foregroundStyle(
                                 item.isChecked ? NotesCloneColors.folderYellow : MudsnoteColors.meta
                             )
-                            .frame(width: 30, height: 30)
+                            .frame(minWidth: MudsnoteSpacing.tapTargetMin, minHeight: MudsnoteSpacing.tapTargetMin)
                             .contentShape(Rectangle())
                     }
+                    .padding(.leading, -10)
                     .buttonStyle(.mudsnotePlain)
                     .accessibilityLabel(item.isChecked ? "Completed \(item.text)" : "Incomplete \(item.text)")
                     .accessibilityIdentifier("card-checklist-\(file.id)-\(index)")

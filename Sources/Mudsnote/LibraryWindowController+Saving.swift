@@ -171,7 +171,7 @@ extension LibraryWindowController {
             } else {
                 backgroundAutosaveNeedsLatest = false
             }
-        case .failure:
+        case .failure(let error):
             discardSupersededFailedAutosaves(by: boxedResult.snapshot)
             failedBackgroundAutosaveSnapshots[generation] = boxedResult.snapshot
             let shouldSaveCurrentNext = backgroundAutosaveNeedsLatest && isDirty
@@ -184,10 +184,12 @@ extension LibraryWindowController {
             }
             updateDocumentTabBar()
             if currentSaveDocumentIdentifier == boxedResult.snapshot.documentIdentifier {
+                let reason = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                let tip = reason.isEmpty ? "按 Command-S 重试保存" : "按 Command-S 重试保存（\(reason)）"
                 updateEditorStatus(
                     "自动保存失败，编辑仍保留",
                     kind: .failure,
-                    toolTip: "按 Command-S 重试保存",
+                    toolTip: tip,
                     announcesChange: true
                 )
                 NSSound.beep()

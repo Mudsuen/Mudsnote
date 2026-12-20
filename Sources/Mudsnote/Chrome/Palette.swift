@@ -28,29 +28,54 @@ enum MudsnoteThemeColor: String, CaseIterable {
         }
     }
 
-    var foregroundColor: NSColor {
-        switch self {
-        case .classicYellow:
-            return NSColor(calibratedRed: 1.0, green: 0.72, blue: 0.16, alpha: 1)
-        case .ocean:
-            return NSColor(calibratedRed: 0.49, green: 0.70, blue: 1.0, alpha: 1)
-        case .violet:
-            return NSColor(calibratedRed: 0.73, green: 0.62, blue: 1.0, alpha: 1)
-        case .teal:
-            return NSColor(calibratedRed: 0.42, green: 0.84, blue: 0.78, alpha: 1)
-        case .coral:
-            return NSColor(calibratedRed: 1.0, green: 0.58, blue: 0.50, alpha: 1)
-        case .rose:
-            return NSColor(calibratedRed: 0.97, green: 0.61, blue: 0.78, alpha: 1)
-        case .gray:
-            return NSColor(calibratedWhite: 0.62, alpha: 1)
-        case .black:
-            return NSColor(calibratedWhite: 0.24, alpha: 1)
+    private static func adaptive(
+        light: UInt32,
+        dark: UInt32,
+        lightAlpha: CGFloat = 1,
+        darkAlpha: CGFloat = 1
+    ) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let hex = isDark ? dark : light
+            let alpha = isDark ? darkAlpha : lightAlpha
+            return NSColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: alpha
+            )
         }
     }
 
+    // Cached adaptive foreground colors calibrated for >= 4.5:1 readability on Light (#F1F1F0) and Dark (#111111) sidebars.
+    private static let cachedForegroundColors: [MudsnoteThemeColor: NSColor] = [
+        .classicYellow: adaptive(light: 0x9A6300, dark: 0xF5B82E),
+        .ocean: adaptive(light: 0x0969DA, dark: 0x60A5FA),
+        .violet: adaptive(light: 0x6D28D9, dark: 0xA78BFA),
+        .teal: adaptive(light: 0x0F766E, dark: 0x2DD4BF),
+        .coral: adaptive(light: 0xC2410C, dark: 0xFB923C),
+        .rose: adaptive(light: 0xBE185D, dark: 0xF472B6),
+        .gray: adaptive(light: 0x52565E, dark: 0xAEB3BC),
+        .black: adaptive(light: 0x17181A, dark: 0xEAECEF)
+    ]
+
+    private static let cachedNoteSelectionColors: [MudsnoteThemeColor: NSColor] = [
+        .classicYellow: adaptive(light: 0x9A6300, dark: 0xF5B82E, lightAlpha: 0.14, darkAlpha: 0.18),
+        .ocean: adaptive(light: 0x0969DA, dark: 0x60A5FA, lightAlpha: 0.13, darkAlpha: 0.18),
+        .violet: adaptive(light: 0x6D28D9, dark: 0xA78BFA, lightAlpha: 0.13, darkAlpha: 0.18),
+        .teal: adaptive(light: 0x0F766E, dark: 0x2DD4BF, lightAlpha: 0.13, darkAlpha: 0.18),
+        .coral: adaptive(light: 0xC2410C, dark: 0xFB923C, lightAlpha: 0.13, darkAlpha: 0.18),
+        .rose: adaptive(light: 0xBE185D, dark: 0xF472B6, lightAlpha: 0.13, darkAlpha: 0.18),
+        .gray: adaptive(light: 0x52565E, dark: 0xAEB3BC, lightAlpha: 0.14, darkAlpha: 0.18),
+        .black: adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.11, darkAlpha: 0.15)
+    ]
+
+    var foregroundColor: NSColor {
+        Self.cachedForegroundColors[self] ?? Self.cachedForegroundColors[.ocean]!
+    }
+
     var noteSelectionColor: NSColor {
-        foregroundColor.withAlphaComponent(self == .black ? 0.32 : 0.16)
+        Self.cachedNoteSelectionColors[self] ?? Self.cachedNoteSelectionColors[.ocean]!
     }
 
     var swatchImage: NSImage {

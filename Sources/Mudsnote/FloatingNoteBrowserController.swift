@@ -9,10 +9,16 @@ struct FloatingNoteWindowDescriptor {
 }
 
 @MainActor
+private final class NonDimmingFloatingActionButton: NSButton {
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+    override func highlight(_ flag: Bool) {}
+}
+
+@MainActor
 final class FloatingNoteBrowserResultCellView: NSTableCellView {
     let titleLabel = NSTextField(labelWithString: "")
     let snippetLabel = NSTextField(labelWithString: "")
-    let actionButton = NSButton()
+    let actionButton: NSButton = NonDimmingFloatingActionButton()
     private var onAction: (() -> Void)?
     private(set) var isSelectedForPresentation = false
 
@@ -21,8 +27,9 @@ final class FloatingNoteBrowserResultCellView: NSTableCellView {
 
         wantsLayer = true
         layer?.cornerRadius = 9
+        layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
-        layer?.backgroundColor = panelPrimaryTextColor().withAlphaComponent(0.08).cgColor
+        updateSelectionAppearance()
 
         titleLabel.font = .systemFont(ofSize: 13, weight: .medium)
         titleLabel.textColor = panelPrimaryTextColor()
@@ -41,7 +48,9 @@ final class FloatingNoteBrowserResultCellView: NSTableCellView {
         labels.translatesAutoresizingMaskIntoConstraints = false
 
         actionButton.isBordered = false
-        actionButton.bezelStyle = .regularSquare
+        actionButton.bezelStyle = .shadowlessSquare
+        actionButton.setButtonType(.momentaryChange)
+        (actionButton.cell as? NSButtonCell)?.highlightsBy = []
         actionButton.imagePosition = .imageOnly
         actionButton.target = self
         actionButton.action = #selector(actionPressed)
@@ -100,9 +109,11 @@ final class FloatingNoteBrowserResultCellView: NSTableCellView {
     }
 
     private func updateSelectionAppearance() {
-        layer?.backgroundColor = panelPrimaryTextColor()
-            .withAlphaComponent(isSelectedForPresentation ? 0.18 : 0.08)
-            .cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = (isSelectedForPresentation
+                ? OverviewMetrics.selectionFill
+                : OverviewMetrics.hoverFill).cgColor
+        }
     }
 
     @objc private func actionPressed() {

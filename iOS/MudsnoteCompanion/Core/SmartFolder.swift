@@ -352,14 +352,17 @@ enum SmartFolderStoreError: LocalizedError, Equatable {
 }
 
 private enum SmartFolderMemoDate {
-    static func date(from value: String) -> Date? {
-        formatter.date(from: value)
-    }
-
+    private static let lock = NSLock()
     private static let formatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         return formatter
     }()
+
+    static func date(from value: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        return formatter.date(from: value)
+    }
 }

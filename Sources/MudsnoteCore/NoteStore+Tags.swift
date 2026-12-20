@@ -127,10 +127,21 @@ extension NoteStore {
 
     @discardableResult
     public func deleteTag(_ input: String, roots: [URL]? = nil, additionalNoteURLs: [URL] = []) throws -> Int {
+        try deleteTagReturningURLs(input, roots: roots, additionalNoteURLs: additionalNoteURLs).count
+    }
+
+    @discardableResult
+    public func deleteTagReturningURLs(_ input: String, roots: [URL]? = nil, additionalNoteURLs: [URL] = []) throws -> [URL] {
         try replaceTag(input, with: nil, roots: roots, additionalNoteURLs: additionalNoteURLs)
     }
 
+    @discardableResult
     public func renameTag(_ input: String, to newName: String, roots: [URL]? = nil, additionalNoteURLs: [URL] = []) throws -> Int {
+        try renameTagReturningURLs(input, to: newName, roots: roots, additionalNoteURLs: additionalNoteURLs).count
+    }
+
+    @discardableResult
+    public func renameTagReturningURLs(_ input: String, to newName: String, roots: [URL]? = nil, additionalNoteURLs: [URL] = []) throws -> [URL] {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
         guard !name.isEmpty, !name.contains("\n"), !name.contains("\r") else {
@@ -139,7 +150,7 @@ extension NoteStore {
         return try replaceTag(input, with: name, roots: roots, additionalNoteURLs: additionalNoteURLs)
     }
 
-    private func replaceTag(_ input: String, with replacement: String?, roots: [URL]?, additionalNoteURLs: [URL]) throws -> Int {
+    private func replaceTag(_ input: String, with replacement: String?, roots: [URL]?, additionalNoteURLs: [URL]) throws -> [URL] {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let tag = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
         guard !tag.isEmpty else { throw NoteTagMutationError.invalidTag }
@@ -175,7 +186,7 @@ extension NoteStore {
 
         guard !changedURLs.isEmpty else { throw NoteTagMutationError.tagNotFound }
         markSearchIndexDirty(at: changedURLs)
-        return changedURLs.count
+        return changedURLs
     }
     func replaceTagMutationContents(at url: URL, expected: String, replacement: String) throws {
         noteMutationLock.lock()

@@ -104,7 +104,6 @@ final class GradientBackdropView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        layer?.borderColor = panelSeparatorColor(alpha: 0.18).cgColor
         applyAppearance()
     }
 
@@ -135,35 +134,37 @@ final class GradientBackdropView: NSView {
         let upper = CGFloat(NoteStore.maximumPanelOpacity)
         let normalized = (opacity - lower) / max(upper - lower, 0.01)
 
-        switch chromeStyle {
-        case .standard:
-            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.78 + (normalized * 0.08)).cgColor
-            layer?.borderColor = panelSeparatorColor(alpha: 0.10 + (normalized * 0.04)).cgColor
-            layer?.shadowColor = NSColor.black.withAlphaComponent(0.22).cgColor
-            layer?.shadowRadius = 20
-            layer?.shadowOffset = CGSize(width: 0, height: -4)
-            layer?.shadowOpacity = isLiveResizing ? 0 : 1
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            switch chromeStyle {
+            case .standard:
+                layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.78 + (normalized * 0.08)).cgColor
+                layer?.borderColor = panelSeparatorColor(alpha: 0.10 + (normalized * 0.04)).cgColor
+                layer?.shadowColor = NSColor.black.withAlphaComponent(0.22).cgColor
+                layer?.shadowRadius = 20
+                layer?.shadowOffset = CGSize(width: 0, height: -4)
+                layer?.shadowOpacity = isLiveResizing ? 0 : 1
 
-            blurView.isHidden = isLiveResizing
-            blurView.material = normalized < 0.55 ? .popover : .underWindowBackground
-            gradientLayer.colors = [
-                NSColor.controlBackgroundColor.withAlphaComponent(0.44 + (normalized * 0.05)).cgColor,
-                NSColor.windowBackgroundColor.withAlphaComponent(0.28 + (normalized * 0.05)).cgColor
-            ]
-        case .minimal:
-            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.90 + (normalized * 0.03)).cgColor
-            layer?.borderColor = panelSeparatorColor(alpha: 0.03 + (normalized * 0.015)).cgColor
-            layer?.shadowColor = NSColor.black.withAlphaComponent(0.16).cgColor
-            layer?.shadowRadius = 26
-            layer?.shadowOffset = CGSize(width: 0, height: -7)
-            layer?.shadowOpacity = isLiveResizing ? 0 : 1
+                blurView.isHidden = isLiveResizing
+                blurView.material = normalized < 0.55 ? .popover : .underWindowBackground
+                gradientLayer.colors = [
+                    NSColor.controlBackgroundColor.withAlphaComponent(0.44 + (normalized * 0.05)).cgColor,
+                    NSColor.windowBackgroundColor.withAlphaComponent(0.28 + (normalized * 0.05)).cgColor
+                ]
+            case .minimal:
+                layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.90 + (normalized * 0.03)).cgColor
+                layer?.borderColor = panelSeparatorColor(alpha: 0.03 + (normalized * 0.015)).cgColor
+                layer?.shadowColor = NSColor.black.withAlphaComponent(0.16).cgColor
+                layer?.shadowRadius = 26
+                layer?.shadowOffset = CGSize(width: 0, height: -7)
+                layer?.shadowOpacity = isLiveResizing ? 0 : 1
 
-            blurView.isHidden = isLiveResizing
-            blurView.material = normalized < 0.48 ? .hudWindow : .underWindowBackground
-            gradientLayer.colors = [
-                NSColor.controlBackgroundColor.withAlphaComponent(0.18 + (normalized * 0.02)).cgColor,
-                NSColor.windowBackgroundColor.withAlphaComponent(0.10 + (normalized * 0.015)).cgColor
-            ]
+                blurView.isHidden = isLiveResizing
+                blurView.material = normalized < 0.48 ? .hudWindow : .underWindowBackground
+                gradientLayer.colors = [
+                    NSColor.controlBackgroundColor.withAlphaComponent(0.18 + (normalized * 0.02)).cgColor,
+                    NSColor.windowBackgroundColor.withAlphaComponent(0.10 + (normalized * 0.015)).cgColor
+                ]
+            }
         }
     }
 }

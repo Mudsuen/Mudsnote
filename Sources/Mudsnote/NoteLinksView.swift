@@ -10,7 +10,12 @@ final class NoteLinksView: NSView {
         isHidden = isSuppressed || (linkRelations.outgoing.isEmpty && linkRelations.incoming.isEmpty)
     }
 
-    private final class RelationButton: NSButton {
+    private class NonDimmingLinkChromeButton: NSButton {
+        override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+        override func highlight(_ flag: Bool) {}
+    }
+
+    private final class RelationButton: NonDimmingLinkChromeButton {
         let item: NoteLinkItem
 
         init(
@@ -27,14 +32,16 @@ final class NoteLinksView: NSView {
             setAccessibilityHelp("在当前资料库窗口打开")
             bezelStyle = .shadowlessSquare
             isBordered = false
+            setButtonType(.momentaryChange)
+            (cell as? NSButtonCell)?.highlightsBy = []
             controlSize = .small
             font = .systemFont(ofSize: 12, weight: .regular)
             attributedTitle = NSAttributedString(string: item.title, attributes: [
-                .font: font!, .foregroundColor: NSColor.labelColor
+                .font: font!, .foregroundColor: OverviewMetrics.primaryText
             ])
             lineBreakMode = .byTruncatingTail
             alignment = .left
-            contentTintColor = .labelColor
+            contentTintColor = OverviewMetrics.primaryText
             self.target = target
             self.action = action
             setContentHuggingPriority(.defaultHigh, for: .horizontal)
@@ -56,9 +63,17 @@ final class NoteLinksView: NSView {
     private var isExpanded = true
 
     private lazy var pinButton: NSButton = {
-        let button = NSButton(image: NSImage(systemSymbolName: "pin", accessibilityDescription: "固定双向链接")!, target: self, action: #selector(togglePin))
+        let button: NSButton
+        if let pinImage = NSImage(systemSymbolName: "pin", accessibilityDescription: "固定双向链接") {
+            button = NonDimmingLinkChromeButton(image: pinImage, target: self, action: #selector(togglePin))
+        } else {
+            button = NonDimmingLinkChromeButton(title: "固定", target: self, action: #selector(togglePin))
+        }
+        button.bezelStyle = .shadowlessSquare
         button.isBordered = false
-        button.contentTintColor = .secondaryLabelColor
+        button.setButtonType(.momentaryChange)
+        (button.cell as? NSButtonCell)?.highlightsBy = []
+        button.contentTintColor = OverviewMetrics.tertiaryText
         button.identifier = NSUserInterfaceItemIdentifier("LibraryRelationsPin")
         button.toolTip = "固定在底部"
         button.setAccessibilityLabel("固定双向链接到底部")
@@ -66,11 +81,13 @@ final class NoteLinksView: NSView {
     }()
 
     private lazy var disclosureButton: NSButton = {
-        let button = NSButton(title: "双向链接", target: self, action: #selector(toggleExpanded(_:)))
+        let button = NonDimmingLinkChromeButton(title: "双向链接", target: self, action: #selector(toggleExpanded(_:)))
         button.bezelStyle = .shadowlessSquare
         button.isBordered = false
-        button.contentTintColor = .secondaryLabelColor
-        button.font = .systemFont(ofSize: 11, weight: .regular)
+        button.setButtonType(.momentaryChange)
+        (button.cell as? NSButtonCell)?.highlightsBy = []
+        button.contentTintColor = OverviewMetrics.tertiaryText
+        button.font = .systemFont(ofSize: 11, weight: .medium)
         button.imagePosition = .imageLeading
         button.identifier = NSUserInterfaceItemIdentifier("LibraryRelationsDisclosure")
         return button
@@ -150,7 +167,7 @@ final class NoteLinksView: NSView {
         pinButton.image = NSImage(systemSymbolName: isPinned ? "pin.fill" : "pin", accessibilityDescription: nil)
         pinButton.toolTip = isPinned ? "取消固定，跟随正文滚动" : "固定在底部"
         pinButton.setAccessibilityLabel(isPinned ? "取消固定双向链接" : "固定双向链接到底部")
-        pinButton.contentTintColor = isPinned ? .labelColor : .secondaryLabelColor
+        pinButton.contentTintColor = isPinned ? OverviewMetrics.primaryText : OverviewMetrics.tertiaryText
         onPinChanged?(isPinned)
     }
 
@@ -177,8 +194,8 @@ final class NoteLinksView: NSView {
         content: NSStackView
     ) -> NSView {
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 11)
-        label.textColor = .secondaryLabelColor
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.textColor = OverviewMetrics.tertiaryText
         label.alignment = .right
         label.widthAnchor.constraint(equalToConstant: 48).isActive = true
 

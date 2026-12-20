@@ -912,8 +912,12 @@ private struct CaptureTextEditor: UIViewRepresentable {
         }
         if let command, context.coordinator.lastCommandID != command.id {
             context.coordinator.lastCommandID = command.id
-            context.coordinator.apply(command.kind, to: view)
-            DispatchQueue.main.async { self.command = nil }
+            let coordinator = context.coordinator
+            let kind = command.kind
+            DispatchQueue.main.async {
+                coordinator.apply(kind, to: view)
+                self.command = nil
+            }
         }
     }
 
@@ -1045,13 +1049,18 @@ private struct CaptureTextEditor: UIViewRepresentable {
             guard range.location >= 0,
                   NSMaxRange(range) <= (textView.text as NSString).length
             else { return }
-            let updated = NSMutableString(string: textView.text)
-            updated.replaceCharacters(in: range, with: replacement)
-            textView.text = updated as String
-            textView.selectedRange = selection ?? NSRange(
+            let nextSelection = selection ?? NSRange(
                 location: range.location + replacement.utf16.count,
                 length: 0
             )
+            if let textRange = textView.textRange(from: range) {
+                textView.replace(textRange, withText: replacement)
+            } else {
+                let updated = NSMutableString(string: textView.text)
+                updated.replaceCharacters(in: range, with: replacement)
+                textView.text = updated as String
+            }
+            textView.selectedRange = nextSelection
             publish(textView)
         }
 

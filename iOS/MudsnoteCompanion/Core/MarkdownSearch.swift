@@ -151,7 +151,7 @@ enum MarkdownSearch {
     }
 
     private static func normalize(_ value: String) -> String {
-        value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+        NoteSearchTokenizer.normalized(value)
     }
 
     private static func context(in markdown: String, matching terms: [String]) -> String {

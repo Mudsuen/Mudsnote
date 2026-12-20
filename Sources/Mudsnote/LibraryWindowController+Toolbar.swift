@@ -58,8 +58,8 @@ extension LibraryWindowController {
         noteListTitleLabel.lineBreakMode = .byTruncatingTail
 
         noteListCountLabel.identifier = NSUserInterfaceItemIdentifier("LibraryNoteListCount")
-        noteListCountLabel.font = .systemFont(ofSize: LibraryNotesLayout.noteListHeaderCountFontSize, weight: .regular)
-        noteListCountLabel.textColor = panelTertiaryTextColor()
+        noteListCountLabel.font = .monospacedDigitSystemFont(ofSize: LibraryNotesLayout.noteListHeaderCountFontSize, weight: .regular)
+        noteListCountLabel.textColor = OverviewMetrics.tertiaryText
         noteListCountLabel.lineBreakMode = .byTruncatingTail
     }
 

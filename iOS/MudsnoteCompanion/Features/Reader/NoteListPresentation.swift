@@ -201,7 +201,7 @@ struct HomeNoteOptionsMenu: View {
             viewAttachments: viewAttachments,
             openRandomNote: openRandomNote
         )
-        .frame(width: 28, height: 28)
+        .frame(width: MudsnoteSpacing.tapTargetMin, height: MudsnoteSpacing.tapTargetMin)
     }
 }
 

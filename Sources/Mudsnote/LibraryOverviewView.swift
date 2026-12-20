@@ -1,6 +1,12 @@
 import AppKit
 import MudsnoteCore
 
+@MainActor
+private final class OverviewModeSegmentButton: NSButton {
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+    override func highlight(_ flag: Bool) {}
+}
+
 /// MudsUI-aligned mutually exclusive pill switcher for MindMap vs Outline presentation.
 @MainActor
 final class OverviewModeSwitcher: NSView {
@@ -17,8 +23,8 @@ final class OverviewModeSwitcher: NSView {
 
     private let trackLayer = CALayer()
     private let thumbLayer = CALayer()
-    private let mapButton = NSButton()
-    private let outlineButton = NSButton()
+    private let mapButton: NSButton = OverviewModeSegmentButton()
+    private let outlineButton: NSButton = OverviewModeSegmentButton()
     private var hoverArea: NSTrackingArea?
     private var hoveredSegment: OverviewPresentation?
 
@@ -57,6 +63,7 @@ final class OverviewModeSwitcher: NSView {
         button.isBordered = false
         button.bezelStyle = .shadowlessSquare
         button.setButtonType(.momentaryChange)
+        (button.cell as? NSButtonCell)?.highlightsBy = []
         button.imagePosition = .imageLeading
         button.imageHugsTitle = true
         button.focusRingType = .none

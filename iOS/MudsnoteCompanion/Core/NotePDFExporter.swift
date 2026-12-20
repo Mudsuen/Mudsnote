@@ -58,7 +58,7 @@ enum NotePDFExporter {
             renderer.paperRect,
             [
                 kCGPDFContextTitle as String: title,
-                kCGPDFContextCreator as String: "Mudsnote"
+                kCGPDFContextCreator as String: "Mnote"
             ]
         )
         for page in 0..<renderer.numberOfPages {

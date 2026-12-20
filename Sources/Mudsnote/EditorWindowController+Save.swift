@@ -34,12 +34,9 @@ extension EditorWindowController {
             let savedURL: URL
 
             if let existingURL = activeFloatingNoteURL ?? fileURL {
-                let expectedContents: String
-                if let sourceContentsAtLoad {
-                    expectedContents = sourceContentsAtLoad
-                } else {
-                    expectedContents = try String(contentsOf: existingURL, encoding: .utf8)
-                }
+                // Never re-read the live disk file as expectedContents when baseline load failed:
+                // doing so would silently overwrite external edits instead of creating a conflict copy.
+                let expectedContents = sourceContentsAtLoad ?? ""
                 let result = try noteStore.updateNote(
                     at: existingURL,
                     title: document.title,

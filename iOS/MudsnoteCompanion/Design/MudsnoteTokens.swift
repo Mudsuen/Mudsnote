@@ -94,7 +94,8 @@ enum MudsnoteColors {
 enum NotesCloneColors {
     static let background = MudsnoteColors.canvas
     static let separator = MudsnoteColors.line
-    static let folderYellow = Color(hex: 0xD7BD68)
+    /// Adaptive WCAG AA (>= 4.5:1) warm accent across Light (#9A6300) and Dark (#E5BF52).
+    static let folderYellow = MudsnoteColors.linkAccent
     static let chip = MudsnoteColors.adaptive(light: 0xECEBE7, dark: 0x202020)
 }
 
@@ -151,7 +152,7 @@ struct MudsnoteReaderSheetBackground: View {
             Rectangle().fill(.ultraThinMaterial)
             LinearGradient(
                 colors: [
-                    Color.white.opacity(0.055),
+                    MudsnoteColors.card.opacity(0.35),
                     MudsnoteColors.panel.opacity(0.96),
                 ],
                 startPoint: .topLeading,
@@ -161,6 +162,19 @@ struct MudsnoteReaderSheetBackground: View {
         .ignoresSafeArea()
         .accessibilityElement()
         .accessibilityIdentifier("note-reader-surface")
+    }
+}
+
+private struct ReduceMotionPressModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var isPressed: Bool
+    var pressedScale: CGFloat
+    var duration: Double
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isPressed && !reduceMotion ? pressedScale : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: duration), value: isPressed)
     }
 }
 
@@ -178,8 +192,7 @@ struct CapsuleCommandButtonStyle: ButtonStyle {
             .overlay {
                 Capsule().stroke(MudsnoteColors.line.opacity(isPrimary ? 0 : 1), lineWidth: 1)
             }
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.easeOut(duration: 0.16), value: configuration.isPressed)
+            .modifier(ReduceMotionPressModifier(isPressed: configuration.isPressed, pressedScale: 0.96, duration: 0.16))
     }
 }
 
@@ -200,10 +213,9 @@ struct CompactCaptureButtonStyle: ButtonStyle {
                 isActive && fillsActiveBackground ? MudsnoteColors.primary : Color.clear,
                 in: Capsule()
             )
-            .frame(width: 36, height: CaptureCommandMetrics.minimumHitHeight)
+            .frame(minWidth: MudsnoteSpacing.tapTargetMin, minHeight: CaptureCommandMetrics.minimumHitHeight)
             .contentShape(Rectangle())
-            .scaleEffect(configuration.isPressed ? 0.92 : 1)
-            .animation(.easeOut(duration: 0.16), value: configuration.isPressed)
+            .modifier(ReduceMotionPressModifier(isPressed: configuration.isPressed, pressedScale: 0.92, duration: 0.16))
     }
 }
 
@@ -239,8 +251,7 @@ struct CaptureSaveButtonStyle: ButtonStyle {
                 height: CaptureCommandMetrics.minimumHitHeight
             )
             .contentShape(Rectangle())
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+            .modifier(ReduceMotionPressModifier(isPressed: configuration.isPressed, pressedScale: 0.96, duration: 0.14))
     }
 }
 

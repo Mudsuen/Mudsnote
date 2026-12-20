@@ -208,7 +208,7 @@ final class SingleInstanceCoordinator: NSObject, NSApplicationDelegate {
                 _ = try event.sendEvent(options: .waitForReply, timeout: 10)
                 legacyApplication.activate()
                 exit(0)
-            } catch { fail("Mudsnote handoff failed: \(error.localizedDescription)") }
+            } catch { fail("Mnote handoff failed: \(error.localizedDescription)") }
         }
 
         do {
@@ -233,7 +233,7 @@ final class SingleInstanceCoordinator: NSObject, NSApplicationDelegate {
             } else { exit(0) }
         } else if Date() > deadline {
             try? FileManager.default.removeItem(at: requestURL)
-            fail("The running Mudsnote did not accept the launch request. Please retry after it finishes starting.")
+            fail("The running Mnote did not accept the launch request. Please retry after it finishes starting.")
         }
     }
 

@@ -3,6 +3,7 @@ import XCTest
 import PDFKit
 import PencilKit
 import UIKit
+import MudsnoteSharedCore
 @testable import MudsnoteCompanion
 
 final class MudsnoteCompanionTests: XCTestCase {
@@ -6122,7 +6123,7 @@ final class MudsnoteCompanionTests: XCTestCase {
         XCTAssertTrue(pending.attachments[0].relativePath.hasSuffix(".pdf"))
         XCTAssertTrue(pending.markdownBlock.contains("[Scanned Document-"))
         XCTAssertTrue(pending.markdownBlock.contains("](Attachments/"))
-        XCTAssertTrue(pending.markdownBlock.contains("#附件"))
+        XCTAssertTrue(MarkdownTagSyntax.tags(in: pending.markdownBlock).contains("#附件"))
     }
 
     @MainActor
@@ -7041,6 +7042,219 @@ final class MudsnoteCompanionTests: XCTestCase {
                         || $0.title.contains("Legacy inbox memo body"))
             })
         )
+    }
+
+    func testRewritingLinksRelocatesAttachmentsAcrossFolderDepths() {
+        let markdown = """
+        # Plan
+
+        ![Hero](../Attachments/2026/hero%20photo.png)
+        [Spec](../Attachments/2026/spec.pdf "PDF")
+        [Remote](https://example.com/a.png)
+
+        ```markdown
+        ![Code](../Attachments/2026/code.png)
+        ```
+        """
+        let deeper = MarkdownNoteLink.rewritingLinks(
+            in: markdown,
+            sourceBefore: "Work/Plan.md",
+            sourceAfter: "Work/Sub/Plan.md",
+            movedPaths: ["Work/Plan.md": "Work/Sub/Plan.md"]
+        )
+        XCTAssertTrue(deeper.contains("![Hero](../../Attachments/2026/hero%20photo.png)"))
+        XCTAssertTrue(deeper.contains(#"[Spec](../../Attachments/2026/spec.pdf "PDF")"#))
+        XCTAssertTrue(deeper.contains("[Remote](https://example.com/a.png)"))
+        XCTAssertTrue(deeper.contains("![Code](../Attachments/2026/code.png)"))
+
+        let atRoot = MarkdownNoteLink.rewritingLinks(
+            in: deeper,
+            sourceBefore: "Work/Sub/Plan.md",
+            sourceAfter: "Plan.md",
+            movedPaths: ["Work/Sub/Plan.md": "Plan.md"]
+        )
+        XCTAssertTrue(atRoot.contains("![Hero](Attachments/2026/hero%20photo.png)"))
+        XCTAssertTrue(atRoot.contains(#"[Spec](Attachments/2026/spec.pdf "PDF")"#))
+    }
+
+    func testPreparePendingWriteInSubfolderUsesRelativeAttachmentsAndFrontMatterTags() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FolderInitializer.initialize(root)
+        let subfolder = root.appendingPathComponent("Work/Sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: true)
+
+        let png = try XCTUnwrap(Data(base64Encoded: Self.onePixelPNG))
+        let draft = CaptureDraft(
+            body: "Pending Parity Note\n\nBody text",
+            tags: "#roadmap #ios",
+            target: .folder("Work/Sub"),
+            attachments: [.image(data: png, preferredExtension: "png")]
+        )
+        let store = MarkdownFileStore()
+        await store.configure(root: root)
+        let pending = try await store.preparePendingWrite(
+            for: draft,
+            root: root,
+            now: Date(timeIntervalSince1970: 1_752_384_000)
+        )
+
+        XCTAssertEqual(pending.targetRelativePath, "Work/Sub/Pending Parity Note.md")
+        XCTAssertTrue(pending.markdownBlock.hasPrefix("---\n"))
+        XCTAssertTrue(pending.markdownBlock.contains("](../../Attachments/"))
+        XCTAssertEqual(
+            Set(MarkdownTagSyntax.tags(in: pending.markdownBlock)),
+            Set(["#roadmap", "#ios", "#图片"])
+        )
+    }
+
+    func testLoadPinnedPathsPrefersNewerVaultMetadataManifestAndSavePreservesFolderMetadata() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FolderInitializer.initialize(root)
+        try "# Alpha\n".write(to: root.appendingPathComponent("Alpha.md"), atomically: true, encoding: .utf8)
+        try "# Beta\n".write(to: root.appendingPathComponent("Beta.md"), atomically: true, encoding: .utf8)
+
+        let olderPins = try JSONEncoder().encode(["Alpha.md"])
+        let pinsURL = root.appendingPathComponent(".mudsnote/pins.json")
+        try olderPins.write(to: pinsURL, options: .atomic)
+        let pastDate = Date().addingTimeInterval(-120)
+        try FileManager.default.setAttributes([.modificationDate: pastDate], ofItemAtPath: pinsURL.path)
+
+        let newerManifest = VaultMetadataManifest(
+            updatedAt: Date(),
+            pinnedRelativePaths: ["Beta.md"],
+            folderOrder: ["Projects", "Areas"],
+            folderIcons: ["Projects": "hammer"]
+        )
+        try VaultMetadataManifest.save(newerManifest, in: root)
+
+        let store = MarkdownFileStore()
+        await store.configure(root: root)
+        let snapshot = try await store.loadLibrarySnapshot()
+        XCTAssertEqual(snapshot.allFiles.filter(\.isPinned).map(\.relativePath), ["Beta.md"])
+
+        try await store.setPinned(true, relativePath: "Alpha.md")
+        let updatedManifest = try XCTUnwrap(VaultMetadataManifest.load(in: root))
+        XCTAssertEqual(Set(updatedManifest.pinnedRelativePaths), Set(["Alpha.md", "Beta.md"]))
+        XCTAssertEqual(updatedManifest.folderOrder, ["Projects", "Areas"])
+        XCTAssertEqual(updatedManifest.folderIcons["Projects"], "hammer")
+    }
+
+    func testMarkdownTitleBodyProjectionPreservesTrailingNewlinesAndEmptyTitleSlot() {
+        let initial = MarkdownTitleBodyProjection("# Hello\n\nLine 1")
+        XCTAssertEqual(initial.title, "Hello")
+        XCTAssertEqual(initial.body, "Line 1")
+
+        let afterReturn = initial.replacing(title: initial.title, body: "Line 1\n\n")
+        let reparsed = MarkdownTitleBodyProjection(afterReturn)
+        XCTAssertEqual(reparsed.title, "Hello")
+        XCTAssertEqual(reparsed.body, "Line 1\n\n")
+
+        let clearedTitleMarkdown = reparsed.replacing(title: "", body: reparsed.body)
+        let clearedProjection = MarkdownTitleBodyProjection(clearedTitleMarkdown)
+        XCTAssertEqual(clearedProjection.title, "")
+        XCTAssertEqual(clearedProjection.body, "Line 1\n\n")
+    }
+
+    func testMarkdownExtensionParitySupportsDotMarkdownNotes() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FolderInitializer.initialize(root)
+        try "# Long Extension\n\nSee [Other](./Other.markdown)\n".write(
+            to: root.appendingPathComponent("Primary.markdown"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Other\n\nBody\n".write(
+            to: root.appendingPathComponent("Other.markdown"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let store = MarkdownFileStore()
+        await store.configure(root: root)
+        let snapshot = try await store.loadLibrarySnapshot()
+        XCTAssertEqual(
+            Set(snapshot.allFiles.map(\.relativePath)),
+            Set(["Primary.markdown", "Other.markdown"])
+        )
+        XCTAssertEqual(
+            MarkdownNoteLink.destinations(in: "See [Other](./Other.markdown)", from: "Primary.markdown"),
+            ["Other.markdown"]
+        )
+        let loaded = try await store.loadMarkdownDocument(relativePath: "Primary.markdown")
+        XCTAssertTrue(loaded.markdown.contains("Long Extension"))
+        try await store.setPinned(true, relativePath: "Primary.markdown")
+        let renamed = try await store.renameMarkdownDocument(relativePath: "Primary.markdown", to: "Renamed")
+        XCTAssertEqual(renamed.relativePath, "Renamed.markdown")
+    }
+
+    func testTagSelectionFilterExcludeOnlyMatchesUntaggedNotes() {
+        var filter = TagSelectionFilter()
+        XCTAssertFalse(filter.matches(tags: []))
+
+        filter.cycle("#archive") // included
+        filter.cycle("#archive") // excluded
+        XCTAssertEqual(filter.state(for: "#archive"), .excluded)
+        XCTAssertTrue(filter.matches(tags: []))
+        XCTAssertTrue(filter.matches(tags: ["#work"]))
+        XCTAssertFalse(filter.matches(tags: ["#archive"]))
+    }
+
+    @MainActor
+    func testMarkdownEditorPresentationSupportsAlternateChecklistsMasksFencedCodeAndSkipsImages() {
+        let markdown = """
+        * [ ] Star item
+        + [x] Plus item
+        ![Photo](Attachments/2026/a.png)
+
+        ```swift
+        // # Not a heading
+        let a = **not bold**
+        - [ ] not checklist
+        ```
+        """
+        let checklists = MarkdownEditorPresentation.checklists(in: markdown)
+        XCTAssertEqual(checklists.count, 2)
+        XCTAssertFalse(checklists[0].checked)
+        XCTAssertTrue(checklists[1].checked)
+
+        let textView = MarkdownRichTextView()
+        textView.text = markdown
+        MarkdownEditorPresentation.apply(to: textView, displaysSource: false)
+
+        let nsText = textView.textStorage.string as NSString
+        let photoRange = nsText.range(of: "Photo")
+        let photoColor = textView.textStorage.attribute(.foregroundColor, at: photoRange.location, effectiveRange: nil) as? UIColor
+        XCTAssertNotEqual(photoColor, MudsnoteColors.linkAccentUIColor)
+
+        let fencedBoldRange = nsText.range(of: "**not bold**")
+        let openingAsteriskColor = textView.textStorage.attribute(.foregroundColor, at: fencedBoldRange.location, effectiveRange: nil) as? UIColor
+        XCTAssertNotEqual(openingAsteriskColor, UIColor.clear)
+    }
+
+    func testSearchFindsShortCJKTermsAndPrunesDeletedNotesFromSQLiteFTS() async throws {
+        let root = try temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FolderInitializer.initialize(root)
+        try "# 茶记\n\n今日泡龙井设计稿。\n".write(
+            to: root.appendingPathComponent("Tea.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let store = MarkdownFileStore()
+        await store.configure(root: root)
+        _ = try await store.loadLibrarySnapshot()
+
+        let oneCharHits = try await store.search(query: "茶")
+        XCTAssertEqual(oneCharHits.map(\.id), ["file:Tea.md"])
+        let twoCharHits = try await store.search(query: "设计")
+        XCTAssertEqual(twoCharHits.map(\.id), ["file:Tea.md"])
+
+        try await store.trashMarkdownDocument(relativePath: "Tea.md")
+        let afterTrash = try await store.search(query: "设计")
+        XCTAssertTrue(afterTrash.isEmpty)
     }
 
     private func temporaryRoot() throws -> URL {

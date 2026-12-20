@@ -1,4 +1,6 @@
-# Mudsnote Notes
+# Mnote Notes
+
+Display: `Mnote` (`/Applications/Mnote.app`) | Internal: `Mudsnote` (`local.codex.mudsnote`).
 
 ## Routing
 

@@ -2902,7 +2902,11 @@
     "Some notes could not be tagged.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "部分笔记未能添加标签。"}}}},
     "Tag Selected Notes": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "为所选笔记添加标签"}}}},
     "Clear": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "清除"}}}},
-    "No notes match the selected tags.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "没有匹配所选标签的笔记。"}}}}
+    "No notes match the selected tags.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "没有匹配所选标签的笔记。"}}}},
+    "Offline pending queue": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "离线待写队列"}}}},
+    "Unfinished drafts stay local and excluded from device backups.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "未提交草稿仅存本地，不参与设备备份。"}}}},
+    "No cloud upload. Sync follows your selected folder provider.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "不上传云端，同步由所选文件夹提供方管理。"}}}},
+    "Tap to include; tap again to exclude.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "轻点包含，再次轻点排除。"}}}}
   },
   "version": "1.0"
 }

@@ -706,6 +706,7 @@ final class OverviewMicroIconButton: NSButton {
         isBordered = false
         bezelStyle = .shadowlessSquare
         setButtonType(.momentaryChange)
+        (cell as? NSButtonCell)?.highlightsBy = []
         imagePosition = .imageOnly
         imageScaling = .scaleNone
         focusRingType = .none
@@ -718,6 +719,10 @@ final class OverviewMicroIconButton: NSButton {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
+    override func highlight(_ flag: Bool) {}
 
     @objc private func pressed() { invoke?() }
 

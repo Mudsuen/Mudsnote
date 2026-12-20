@@ -643,7 +643,7 @@ extension MarkdownRichEditorTests {
         pin.performClick(nil)
         #expect(!controller.noteLinksView.isPinned)
         #expect(controller.noteLinksView.superview === controller.editorTextView)
-        #expect(window.title == "Mudsnote 笔记")
+        #expect(window.title == "Mnote 笔记")
         #expect(window.titleVisibility == .hidden)
         #expect(window.titlebarAppearsTransparent)
         #expect(window.styleMask.contains(.fullSizeContentView))

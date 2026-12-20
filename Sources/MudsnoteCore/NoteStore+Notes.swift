@@ -432,6 +432,8 @@ extension NoteStore {
         at directory: URL,
         knownNoteURLs: [URL]? = nil
     ) throws -> (directory: URL, noteURLs: [URL]) {
+        noteMutationLock.lock()
+        defer { noteMutationLock.unlock() }
         let originalDirectory = directory.standardizedFileURL
         let folderTrashRoot = trashDirectory().appendingPathComponent("Folders", isDirectory: true)
         try fileManager.createDirectory(at: folderTrashRoot, withIntermediateDirectories: true)
@@ -439,7 +441,22 @@ extension NoteStore {
             directory: folderTrashRoot,
             folderName: originalDirectory.lastPathComponent.isEmpty ? "Folder" : originalDirectory.lastPathComponent
         )
-        try fileManager.moveItem(at: originalDirectory, to: trashedDirectory)
+        var coordinationError: NSError?
+        var moveError: Error?
+        NSFileCoordinator().coordinate(
+            writingItemAt: originalDirectory,
+            options: .forMoving,
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                try fileManager.moveItem(at: coordinatedURL, to: trashedDirectory)
+            } catch {
+                moveError = error
+            }
+        }
+        if let error = coordinationError ?? moveError {
+            throw error
+        }
 
         let deletionDate = Date()
         var metadata = storedTrashedNotesMetadata()
@@ -569,12 +586,29 @@ extension NoteStore {
     }
 
     public func trashNote(at url: URL) throws -> URL {
+        noteMutationLock.lock()
+        defer { noteMutationLock.unlock() }
         let standardizedURL = url.standardizedFileURL
         let trashDirectory = trashDirectory()
         try fileManager.createDirectory(at: trashDirectory, withIntermediateDirectories: true)
 
         let trashedURL = uniqueTrashURL(for: standardizedURL, in: trashDirectory)
-        try fileManager.moveItem(at: standardizedURL, to: trashedURL)
+        var coordinationError: NSError?
+        var moveError: Error?
+        NSFileCoordinator().coordinate(
+            writingItemAt: standardizedURL,
+            options: .forMoving,
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                try fileManager.moveItem(at: coordinatedURL, to: trashedURL)
+            } catch {
+                moveError = error
+            }
+        }
+        if let error = coordinationError ?? moveError {
+            throw error
+        }
         forgetRecentFile(standardizedURL)
 
         var metadata = storedTrashedNotesMetadata()
@@ -681,9 +715,28 @@ extension NoteStore {
     }
 
     public func permanentlyDeleteTrashedNote(at url: URL) throws {
+        noteMutationLock.lock()
+        defer { noteMutationLock.unlock() }
         let standardizedURL = url.standardizedFileURL
         if fileManager.fileExists(atPath: standardizedURL.path) {
-            try fileManager.removeItem(at: standardizedURL)
+            var coordinationError: NSError?
+            var removeError: Error?
+            NSFileCoordinator().coordinate(
+                writingItemAt: standardizedURL,
+                options: .forDeleting,
+                error: &coordinationError
+            ) { coordinatedURL in
+                do {
+                    if fileManager.fileExists(atPath: coordinatedURL.path) {
+                        try fileManager.removeItem(at: coordinatedURL)
+                    }
+                } catch {
+                    removeError = error
+                }
+            }
+            if let error = coordinationError ?? removeError {
+                throw error
+            }
         }
         var metadata = storedTrashedNotesMetadata()
         metadata.removeValue(forKey: metadataKey(for: standardizedURL))

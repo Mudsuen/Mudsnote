@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 enum MudsnoteBrand {
-    static let appName = "Mudsnote"
+    static let appName = "Mnote"
     private static let statusLogicalSize = NSSize(width: 18, height: 18)
 
     @MainActor

@@ -82,16 +82,26 @@ struct MarkdownTitleBodyProjection: Equatable {
         title = String(lines[titleIndex].dropFirst(2))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         lines.remove(at: titleIndex)
-        while lines.first?.isEmpty == true { lines.removeFirst() }
+        if titleIndex > 0 {
+            lines.removeFirst(titleIndex)
+        }
+        if lines.first?.isEmpty == true {
+            lines.removeFirst()
+        }
         body = lines.joined(separator: "\n")
     }
 
     func replacing(title: String?, body updatedBody: String) -> String {
-        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let trimmedBody = updatedBody.trimmingCharacters(in: .newlines)
-        guard !trimmedTitle.isEmpty else { return trimmedBody }
-        guard !trimmedBody.isEmpty else { return "# \(trimmedTitle)\n" }
-        return "# \(trimmedTitle)\n\n\(trimmedBody)"
+        guard let title else {
+            return updatedBody
+        }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedTitle.isEmpty {
+            guard !updatedBody.isEmpty else { return "# \n" }
+            return "# \n\n\(updatedBody)"
+        }
+        guard !updatedBody.isEmpty else { return "# \(trimmedTitle)\n" }
+        return "# \(trimmedTitle)\n\n\(updatedBody)"
     }
 }
 
@@ -836,14 +846,14 @@ struct MarkdownPreviewView: View {
                         .foregroundStyle(saveState == .failed ? Color.red : MudsnoteColors.muted)
                         .accessibilityIdentifier("markdown-save-status")
                 } else {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 4) {
                         Button {
                             beginEditingFromReader(at: 0)
                         } label: {
                             Image(systemName: "pencil")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(MudsnoteColors.muted)
-                                .frame(minWidth: 28, minHeight: 24)
+                                .frame(minWidth: MudsnoteSpacing.tapTargetMin, minHeight: MudsnoteSpacing.tapTargetMin)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.mudsnotePlain)
@@ -856,7 +866,7 @@ struct MarkdownPreviewView: View {
                             Image(systemName: "ellipsis.circle")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(MudsnoteColors.muted)
-                                .frame(minWidth: 28, minHeight: 24)
+                                .frame(minWidth: MudsnoteSpacing.tapTargetMin, minHeight: MudsnoteSpacing.tapTargetMin)
                                 .contentShape(Rectangle())
                         }
                         .accessibilityLabel("More Note Actions")
@@ -1011,7 +1021,7 @@ struct MarkdownPreviewView: View {
                 metadataLabel
             }
 
-            if titleBodyProjection.title != nil {
+            if isEditing ? (titleBodyProjection.title != nil) : !(titleBodyProjection.title ?? "").isEmpty {
                 if isEditing {
                     TextField("Title", text: editableTitle, axis: .vertical)
                         .font(.title2.weight(.bold))
@@ -1315,7 +1325,8 @@ struct MarkdownPreviewView: View {
                             : "line.3.horizontal.decrease.circle")
                     }
                 }
-                .frame(width: 30, height: 34)
+                .frame(minWidth: MudsnoteSpacing.tapTargetMin, minHeight: MudsnoteSpacing.tapTargetMin)
+                .contentShape(Rectangle())
             }
             .accessibilityLabel("Find Options")
             .accessibilityIdentifier("find-in-note-options")
@@ -1328,7 +1339,8 @@ struct MarkdownPreviewView: View {
 
             Button { stepFindMatch(by: -1) } label: {
                 Image(systemName: "chevron.up")
-                    .frame(width: 30, height: 34)
+                    .frame(minWidth: MudsnoteSpacing.tapTargetMin, minHeight: MudsnoteSpacing.tapTargetMin)
+                    .contentShape(Rectangle())
             }
             .disabled(findResults.isEmpty)
             .accessibilityLabel("Previous Match")
@@ -1336,7 +1348,8 @@ struct MarkdownPreviewView: View {
 
             Button { stepFindMatch(by: 1) } label: {
                 Image(systemName: "chevron.down")
-                    .frame(width: 30, height: 34)
+                    .frame(minWidth: MudsnoteSpacing.tapTargetMin, minHeight: MudsnoteSpacing.tapTargetMin)
+                    .contentShape(Rectangle())
             }
             .disabled(findResults.isEmpty)
             .accessibilityLabel("Next Match")

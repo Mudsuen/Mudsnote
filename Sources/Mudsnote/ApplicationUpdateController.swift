@@ -94,7 +94,7 @@ final class ApplicationUpdateController {
         alert.messageText = status
         alert.informativeText = Self.versionLabel
         if result["status"] == "unconfigured" {
-            alert.informativeText += "\n请先在这台 Mac 安装 Mudsnote 的私人更新服务。"
+            alert.informativeText += "\n请先在这台 Mac 安装 Mnote 的私人更新服务。"
         }
         alert.addButton(withTitle: "好")
         alert.runModal()

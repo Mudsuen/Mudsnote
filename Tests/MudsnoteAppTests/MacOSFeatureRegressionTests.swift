@@ -181,4 +181,161 @@ struct MacOSAppFeatureRegressionTests {
         #expect(MudsnoteThemeColor.allCases.contains(.black))
         #expect(MudsnoteThemeColor.gray.noteSelectionColor != MudsnoteThemeColor.black.noteSelectionColor)
     }
+
+    @Test
+    func themeColorsAdaptAcrossLightAndDarkAppearances() throws {
+        let light = try #require(NSAppearance(named: .aqua))
+        let dark = try #require(NSAppearance(named: .darkAqua))
+
+        var lightLuminance: CGFloat = 0
+        var darkLuminance: CGFloat = 0
+        light.performAsCurrentDrawingAppearance {
+            if let srgb = MudsnoteThemeColor.black.foregroundColor.usingColorSpace(.sRGB) {
+                lightLuminance = 0.2126 * srgb.redComponent + 0.7152 * srgb.greenComponent + 0.0722 * srgb.blueComponent
+            }
+        }
+        dark.performAsCurrentDrawingAppearance {
+            if let srgb = MudsnoteThemeColor.black.foregroundColor.usingColorSpace(.sRGB) {
+                darkLuminance = 0.2126 * srgb.redComponent + 0.7152 * srgb.greenComponent + 0.0722 * srgb.blueComponent
+            }
+        }
+        #expect(lightLuminance < 0.2)
+        #expect(darkLuminance > 0.75)
+        #expect(MudsnoteThemeColor.ocean.foregroundColor == MudsnoteThemeColor.ocean.foregroundColor)
+    }
+
+    @Test
+    func selectionFormattingPanelFlipsAboveWhenNearBottomEdge() {
+        let visibleFrame = NSRect(x: 0, y: 40, width: 1200, height: 800)
+        let panelSize = NSSize(width: 220, height: 40)
+
+        let flipped = MarkdownTextView.selectionFormattingPanelOrigin(
+            centeredAtPointerX: 500,
+            verticalOrigin: 12,
+            panelSize: panelSize,
+            visibleFrame: visibleFrame,
+            fallbackTopY: 92
+        )
+        #expect(flipped == NSPoint(x: 390, y: 92))
+
+        let clampedTop = MarkdownTextView.selectionFormattingPanelOrigin(
+            centeredAtPointerX: 500,
+            verticalOrigin: 12,
+            panelSize: panelSize,
+            visibleFrame: visibleFrame,
+            fallbackTopY: 900
+        )
+        #expect(clampedTop == NSPoint(x: 390, y: 800))
+    }
+
+    @Test
+    func chromeMicroAndModeButtonsDisablePressedDarkening() {
+        let micro = OverviewMicroIconButton(symbol: "plus", label: "添加")
+        #expect((micro.cell as? NSButtonCell)?.highlightsBy == [])
+        #expect(micro.alignmentRectInsets.top == 0 && micro.alignmentRectInsets.left == 0)
+
+        let switcher = OverviewModeSwitcher(frame: NSRect(x: 0, y: 0, width: 120, height: 28))
+        let buttons = switcher.subviews.compactMap { $0 as? NSButton }
+        #expect(buttons.count == 2)
+        for button in buttons {
+            #expect((button.cell as? NSButtonCell)?.highlightsBy == [])
+        }
+    }
+
+    @Test
+    func libraryTagDeleteAndRenameSyncOpenDocumentWithoutConflictCopy() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mudsnote-tag-sync-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suiteName = "mudsnote.tag-sync.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let store = NoteStore(
+            defaults: defaults,
+            legacyDefaults: nil,
+            appSupportDirectory: root.appendingPathComponent("AppSupport", isDirectory: true)
+        )
+        let notesDir = root.appendingPathComponent("Notes", isDirectory: true)
+        store.notesDirectory = notesDir
+        try store.ensureNotesDirectory()
+        let savedURL = try store.saveNewNote(title: "Tagged Note", body: "Initial body", tags: ["work", "keep"], in: notesDir)
+
+        let controller = LibraryWindowController(
+            noteStore: store,
+            onOpenInSeparateWindow: { _ in },
+            onSave: { _ in },
+            onClose: {}
+        )
+        defer { controller.close() }
+        _ = try #require(controller.window)
+        try controller.openMarkdownDocumentForLibrary(at: savedURL)
+        #expect(controller.selectedTags.contains("work"))
+        #expect(!controller.currentNoteHasUnsavedChangesForLibrary)
+
+        let renamedURLs = try store.renameTagReturningURLs("work", to: "projects", roots: [notesDir])
+        controller.syncOpenDocumentAfterLibraryTagMutation(changedURLs: renamedURLs) { tags in
+            tags.map { $0.localizedCaseInsensitiveCompare("work") == .orderedSame ? "projects" : $0 }
+        }
+        #expect(!controller.currentNoteHasUnsavedChangesForLibrary)
+        #expect(controller.selectedTags.contains("projects"))
+
+        let deletedURLs = try store.deleteTagReturningURLs("projects", roots: [notesDir])
+        controller.syncOpenDocumentAfterLibraryTagMutation(changedURLs: deletedURLs) { tags in
+            tags.filter { $0.localizedCaseInsensitiveCompare("projects") != .orderedSame }
+        }
+        #expect(!controller.currentNoteHasUnsavedChangesForLibrary)
+        #expect(!controller.selectedTags.contains("projects"))
+
+        // Editing and saving after tag delete must update in place with zero conflict copies.
+        controller.editorTextView.string += "\nFollow-up edit"
+        controller.markDirty()
+        let finalURL = try controller.saveCurrentNoteForLibrary()
+        #expect(finalURL?.standardizedFileURL == savedURL.standardizedFileURL)
+        let files = try FileManager.default.contentsOfDirectory(at: notesDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "md" }
+        #expect(files.count == 1)
+    }
+
+    @Test
+    func searchWindowReportsAccurateEmptyQueryAttachmentsSummary() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mudsnote-search-attach-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suiteName = "mudsnote.search-attach.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let store = NoteStore(
+            defaults: defaults,
+            legacyDefaults: nil,
+            appSupportDirectory: root.appendingPathComponent("AppSupport", isDirectory: true)
+        )
+        let notesDir = root.appendingPathComponent("Notes", isDirectory: true)
+        store.notesDirectory = notesDir
+        try store.ensureNotesDirectory()
+        _ = try store.saveNewNote(title: "Plain Note", body: "Just text", in: notesDir)
+        _ = try store.saveNewNote(title: "Media Note", body: "![shot](Attachments/shot.png)", in: notesDir)
+
+        let controller = SearchWindowController(noteStore: store, onOpen: { _ in }, onClose: {})
+        defer { controller.close() }
+        await controller.waitForSearchForTesting()
+        let attachIdx = try #require(controller.filterPopUp.itemArray.firstIndex {
+            ($0.representedObject as? String) == NoteSearchFilter.attachments.rawValue
+        })
+        controller.filterPopUp.selectItem(at: attachIdx)
+        _ = controller.filterPopUp.sendAction(controller.filterPopUp.action, to: controller.filterPopUp.target)
+        await controller.waitForSearchForTesting()
+
+        #expect(controller.resultTitlesForTesting == ["Media Note"])
+        #expect(controller.searchInfoForTesting == "1 篇含附件笔记")
+    }
 }

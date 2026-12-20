@@ -217,12 +217,15 @@ extension LibraryWindowController {
         Task { [weak self] in
             defer { self?.tagMutationInProgress = false; self?.updateEditorStatus("") }
             do {
-                _ = try await Task.detached(priority: .userInitiated) { try store.renameTag(tag, to: name, roots: roots, additionalNoteURLs: extraURLs) }.value
+                let changedURLs = try await Task.detached(priority: .userInitiated) {
+                    try store.renameTagReturningURLs(tag, to: name, roots: roots, additionalNoteURLs: extraURLs)
+                }.value
                 guard let self else { return }
-                selectedTags = MarkdownEditorDocument.normalizedTags(selectedTags.map {
-                    $0.localizedCaseInsensitiveCompare(tag) == .orderedSame ? name : $0
-                })
-                editorTextView.setMetadataTags(selectedTags) { [weak self] in self?.removeSelectedMetadataTag($0) }
+                syncOpenDocumentAfterLibraryTagMutation(changedURLs: changedURLs) { currentTags in
+                    MarkdownEditorDocument.normalizedTags(currentTags.map {
+                        $0.localizedCaseInsensitiveCompare(tag) == .orderedSame ? name : $0
+                    })
+                }
                 if case .tag(let selected) = selectedScope, selected.localizedCaseInsensitiveCompare(tag) == .orderedSame {
                     selectedScope = .tag(name)
                 }
@@ -230,6 +233,38 @@ extension LibraryWindowController {
                 forceFullLibrarySnapshotReload()
                 scheduleDeferredSourceTagLoad()
             } catch { self?.presentErrorAlert(message: "无法重命名标签", details: error.localizedDescription) }
+        }
+    }
+
+    func syncOpenDocumentAfterLibraryTagMutation(
+        changedURLs: [URL],
+        transformSelectedTags: ([String]) -> [String]
+    ) {
+        if !changedURLs.isEmpty {
+            recordInternalFileSystemChanges(for: changedURLs)
+            for url in changedURLs {
+                loadedNoteCache.removeEntry(forKey: loadedNoteCacheKey(for: url))
+            }
+        }
+        let changedPaths = Set(changedURLs.map { $0.standardizedFileURL.path })
+        let updatedTags = MarkdownEditorDocument.normalizedTags(transformSelectedTags(selectedTags))
+        if let selectedURL {
+            if changedPaths.contains(selectedURL.standardizedFileURL.path),
+               let refreshedContents = try? String(contentsOf: selectedURL, encoding: .utf8) {
+                selectedSourceContents = refreshedContents
+            }
+            if updatedTags != selectedTags {
+                selectedTags = updatedTags
+                editorTextView.setMetadataTags(selectedTags) { [weak self] removed in
+                    self?.removeSelectedMetadataTag(removed)
+                }
+            }
+        } else if updatedTags != selectedTags {
+            selectedTags = updatedTags
+            editorTextView.setMetadataTags(selectedTags) { [weak self] removed in
+                self?.removeSelectedMetadataTag(removed)
+            }
+            markDirty()
         }
     }
 

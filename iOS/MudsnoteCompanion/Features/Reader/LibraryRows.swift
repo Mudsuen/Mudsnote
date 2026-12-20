@@ -318,7 +318,9 @@ struct TagSelectionFilter: Equatable {
     }
 
     func matches(tags: [String]) -> Bool {
-        guard !tags.isEmpty else { return false }
+        if isEmpty {
+            return !tags.isEmpty
+        }
         let candidateKeys = Set(tags.map(MarkdownTagSyntax.key))
         guard candidateKeys.isDisjoint(with: excludedKeys) else { return false }
 
@@ -346,7 +348,7 @@ struct TagFilterChip: View {
                 .strikethrough(state == .excluded)
         }
         .font(.system(.subheadline, design: .rounded, weight: .semibold))
-        .foregroundStyle(state == .included ? Color.black : MudsnoteColors.text)
+        .foregroundStyle(state == .included ? MudsnoteColors.primaryForeground : MudsnoteColors.text)
         .padding(.horizontal, 14)
         .frame(height: 36)
         .background(chipBackground, in: Capsule())

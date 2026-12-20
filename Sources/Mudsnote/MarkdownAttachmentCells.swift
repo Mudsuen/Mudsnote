@@ -115,7 +115,7 @@ final class FileAttachmentPreviewCell: NSTextAttachmentCell {
     }()
 
     init(fileURL: URL, label: String, metadata: String? = nil) {
-        let fallbackTitle = fileURL.lastPathComponent.isEmpty ? "Attachment" : fileURL.lastPathComponent
+        let fallbackTitle = fileURL.lastPathComponent.isEmpty ? "附件" : fileURL.lastPathComponent
         self.displayTitle = label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallbackTitle : label
         self.subtitle = metadata ?? MarkdownRichTextCodec.attachmentMetadataText(for: fileURL)
         self.icon = NSWorkspace.shared.icon(forFile: fileURL.path)
@@ -299,6 +299,27 @@ final class AsyncImageAttachmentCell: NSTextAttachmentCell {
         beginDecodingIfNeeded(in: controlView)
         if hasDecodedImage {
             super.draw(withFrame: cellFrame, in: controlView)
+        } else if didFailDecode {
+            let rect = cellFrame.insetBy(dx: 0.5, dy: 0.5)
+            let placeholder = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
+            OverviewMetrics.surface2.setFill()
+            placeholder.fill()
+            OverviewMetrics.edgeStrong.setStroke()
+            placeholder.lineWidth = 1
+            placeholder.stroke()
+            let label = "无法加载图片"
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: OverviewMetrics.tertiaryText
+            ]
+            let size = (label as NSString).size(withAttributes: attrs)
+            let drawRect = NSRect(
+                x: rect.midX - size.width / 2,
+                y: rect.midY - size.height / 2,
+                width: size.width,
+                height: size.height
+            )
+            (label as NSString).draw(in: drawRect, withAttributes: attrs)
         } else {
             let placeholder = NSBezierPath(roundedRect: cellFrame, xRadius: 8, yRadius: 8)
             panelSubtleFillColor().withAlphaComponent(0.18).setFill()
@@ -327,6 +348,7 @@ final class AsyncImageAttachmentCell: NSTextAttachmentCell {
             self.decodeTask = nil
             guard let thumbnail else {
                 self.didFailDecode = true
+                textView?.needsDisplay = true
                 return
             }
             self.image = NSImage(cgImage: thumbnail, size: naturalSize)

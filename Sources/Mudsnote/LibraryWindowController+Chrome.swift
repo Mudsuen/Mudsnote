@@ -35,7 +35,9 @@ extension LibraryWindowController {
         splitController.splitView.isVertical = true
         splitController.splitView.dividerStyle = .thin
         splitController.view.wantsLayer = true
-        splitController.view.layer?.backgroundColor = LibraryNotesPalette.windowBackground.cgColor
+        splitController.view.effectiveAppearance.performAsCurrentDrawingAppearance {
+            splitController.view.layer?.backgroundColor = LibraryNotesPalette.windowBackground.cgColor
+        }
 
         librarySplitViewController = splitController
         sourceSplitViewItem = sourceItem
@@ -252,6 +254,9 @@ extension LibraryWindowController {
             guard let self else { return }
             self.refreshVisibleSourceOutlinePresentation()
             self.sourceOutlineView.window?.displayIfNeeded()
+        }
+        sourceOutlineView.onAppearanceChanged = { [weak self] in
+            self?.refreshVisibleSourceOutlinePresentation()
         }
 
         let scrollView = LibrarySourceScrollView()
@@ -471,8 +476,8 @@ extension LibraryWindowController {
 
         statusLabel.identifier = NSUserInterfaceItemIdentifier("LibraryEditorStatusLabel")
         statusLabel.setAccessibilityLabel("编辑时间或保存状态")
-        statusLabel.font = .systemFont(ofSize: 11, weight: .regular)
-        statusLabel.textColor = panelTertiaryTextColor()
+        statusLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        statusLabel.textColor = OverviewMetrics.tertiaryText
         statusLabel.alignment = .right
         statusLabel.lineBreakMode = .byTruncatingTail
         wordCountLabel.identifier = NSUserInterfaceItemIdentifier("LibraryEditorWordCount")
@@ -481,14 +486,14 @@ extension LibraryWindowController {
             ofSize: 11,
             weight: .regular
         )
-        wordCountLabel.textColor = panelTertiaryTextColor()
+        wordCountLabel.textColor = OverviewMetrics.tertiaryText
         wordCountLabel.alignment = .right
 
         configureEditorTextView()
         createdDateLabel.identifier = NSUserInterfaceItemIdentifier("LibraryEditorCreatedDateLabel")
         createdDateLabel.setAccessibilityLabel("创建时间")
-        createdDateLabel.font = .systemFont(ofSize: 11, weight: .regular)
-        createdDateLabel.textColor = panelTertiaryTextColor()
+        createdDateLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        createdDateLabel.textColor = OverviewMetrics.tertiaryText
         createdDateLabel.alignment = .right
         createdDateLabel.lineBreakMode = .byTruncatingTail
         createdDateLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -597,6 +602,21 @@ extension LibraryWindowController {
             self.isUsingWaterfallInlineSearch = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             self.searchField.stringValue = query
             self.scheduleSearchReloadFromTyping(fromWaterfallInlineSearch: true)
+        }
+        waterfallContainer.onSearchKeyCommand = { [weak self] command in
+            guard let self else { return false }
+            self.flushPendingSearchReload()
+            switch command {
+            case .open:
+                return self.loadFocusedNoteListResultFromSearch()
+            case .moveDown:
+                guard self.stepSearchResult(.next) else { return false }
+                self.synchronizeGallerySelectionFromTable()
+                self.window?.makeFirstResponder(self.galleryCollectionView)
+                return true
+            default:
+                return false
+            }
         }
         waterfallContainer.onSelectCategory = { [weak self] category in
             self?.selectSmartCategory(category)

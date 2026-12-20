@@ -321,7 +321,7 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         metadataLabel.lineBreakMode = .byTruncatingTail
 
         dateLabel.font = OverviewMetrics.outlineMetaFont
-        dateLabel.textColor = OverviewMetrics.subtleText
+        dateLabel.textColor = OverviewMetrics.tertiaryText
         dateLabel.alignment = .right
         dateLabel.maximumNumberOfLines = 1
         dateLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -477,7 +477,7 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         titleLabel.textColor = OverviewMetrics.primaryText
         previewTextLabel.textColor = OverviewMetrics.secondaryText
         metadataLabel.textColor = OverviewMetrics.tertiaryText
-        dateLabel.textColor = OverviewMetrics.subtleText
+        dateLabel.textColor = OverviewMetrics.tertiaryText
         pinBadgeView.contentTintColor = OverviewMetrics.controlActiveText
         previewSurface.effectiveAppearance.performAsCurrentDrawingAppearance {
             if isSelected {
@@ -1023,6 +1023,7 @@ final class LibraryWaterfallContainerView: NSView, NSTextFieldDelegate {
     let emptyLabel: NSTextField
 
     var onSearchTextChanged: ((String) -> Void)?
+    var onSearchKeyCommand: ((LibraryNoteKeyCommand) -> Bool)?
     var onSelectCategory: ((LibrarySmartCategoryID) -> Void)?
     var onCreateNewNote: (() -> Void)?
 
@@ -1266,6 +1267,12 @@ final class LibraryWaterfallContainerView: NSView, NSTextFieldDelegate {
             }
             window?.makeFirstResponder(galleryScrollView.documentView)
             return true
+        }
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            return onSearchKeyCommand?(.open) ?? false
+        }
+        if commandSelector == #selector(NSResponder.moveDown(_:)) {
+            return onSearchKeyCommand?(.moveDown) ?? false
         }
         return false
     }

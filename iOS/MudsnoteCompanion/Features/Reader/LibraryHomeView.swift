@@ -738,7 +738,7 @@ struct LibraryHomeView: View {
                                     Text("Edit")
                                 }
                             }
-                            .frame(minWidth: 34, minHeight: 24)
+                            .frame(minWidth: MudsnoteSpacing.tapTargetMin, minHeight: MudsnoteSpacing.tapTargetMin)
                             .transition(.blurReplace)
                         }
                         .accessibilityLabel(isManagingFolders ? "Done" : "Edit")

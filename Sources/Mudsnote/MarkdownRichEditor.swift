@@ -16,7 +16,9 @@ private final class MetadataTagButton: NSButton {
         font = .systemFont(ofSize: 11, weight: .regular)
         bezelStyle = .shadowlessSquare
         isBordered = false
-        contentTintColor = .secondaryLabelColor
+        setButtonType(.momentaryChange)
+        (cell as? NSButtonCell)?.highlightsBy = []
+        contentTintColor = OverviewMetrics.tertiaryText
         target = self
         action = #selector(showTagActions)
         isEnabled = onRemove != nil
@@ -28,6 +30,9 @@ private final class MetadataTagButton: NSButton {
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
+
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+    override func highlight(_ flag: Bool) {}
 
     @objc private func showTagActions() {
         guard onRemove != nil else { return }
@@ -104,6 +109,11 @@ private final class ConciseEditorContextMenu: NSMenu {
     }
 }
 
+private final class NonDimmingMetadataAddButton: NSButton {
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+    override func highlight(_ flag: Bool) {}
+}
+
 private final class SelectionFormattingPanelButton: NSButton {
     private(set) var menuItem: NSMenuItem
     var onPerform: (() -> Void)?
@@ -120,11 +130,14 @@ private final class SelectionFormattingPanelButton: NSButton {
         imageScaling = .scaleProportionallyDown
         toolTip = menuItem.title
         setAccessibilityLabel(menuItem.title)
-        bezelStyle = .toolbar
+        bezelStyle = .shadowlessSquare
         isBordered = false
+        setButtonType(.momentaryChange)
+        (cell as? NSButtonCell)?.highlightsBy = []
         focusRingType = .none
         wantsLayer = true
         layer?.cornerRadius = 6
+        layer?.cornerCurve = .continuous
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: 32).isActive = true
         heightAnchor.constraint(equalToConstant: 28).isActive = true
@@ -134,6 +147,14 @@ private final class SelectionFormattingPanelButton: NSButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+    override func highlight(_ flag: Bool) {}
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearance()
     }
 
     override func updateTrackingAreas() {
@@ -180,15 +201,17 @@ private final class SelectionFormattingPanelButton: NSButton {
 
     private func updateAppearance() {
         let isApplied = menuItem.state == .on
-        contentTintColor = isApplied ? .controlAccentColor : .labelColor
+        contentTintColor = isApplied ? OverviewMetrics.accentStroke : OverviewMetrics.primaryText
         let color: NSColor = if isApplied {
-            .controlAccentColor.withAlphaComponent(isHovered ? 0.28 : 0.18)
+            OverviewMetrics.accentStroke.withAlphaComponent(isHovered ? 0.24 : 0.16)
         } else if isHovered {
-            .selectedContentBackgroundColor.withAlphaComponent(0.16)
+            OverviewMetrics.hoverFill
         } else {
             .clear
         }
-        layer?.backgroundColor = color.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = color.cgColor
+        }
     }
 
     func update(menuItem: NSMenuItem) {
@@ -287,10 +310,12 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
             stack.addArrangedSubview(button)
         }
         if onAddMetadataTag != nil {
-            let addButton = NSButton(title: "+", target: self, action: #selector(addMetadataTagPressed))
+            let addButton = NonDimmingMetadataAddButton(title: "+", target: self, action: #selector(addMetadataTagPressed))
             addButton.bezelStyle = .shadowlessSquare
             addButton.isBordered = false
-            addButton.contentTintColor = .secondaryLabelColor
+            addButton.setButtonType(.momentaryChange)
+            (addButton.cell as? NSButtonCell)?.highlightsBy = []
+            addButton.contentTintColor = OverviewMetrics.tertiaryText
             addButton.font = .systemFont(ofSize: 12)
             addButton.identifier = NSUserInterfaceItemIdentifier("AddNoteTagButton")
             addButton.toolTip = "添加标签"
@@ -1453,7 +1478,12 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
         surface.state = .active
         surface.wantsLayer = true
         surface.layer?.cornerRadius = 10
+        surface.layer?.cornerCurve = .continuous
         surface.layer?.masksToBounds = true
+        surface.layer?.borderWidth = 1
+        surface.effectiveAppearance.performAsCurrentDrawingAppearance {
+            surface.layer?.borderColor = OverviewMetrics.edgeStrong.cgColor
+        }
         surface.addSubview(stack)
         stack.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -1481,7 +1511,8 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
             centeredAtPointerX: NSEvent.mouseLocation.x,
             verticalOrigin: selectionScreenRect.minY - panelSize.height - 6,
             panelSize: panelSize,
-            visibleFrame: hostWindow.screen?.visibleFrame
+            visibleFrame: hostWindow.screen?.visibleFrame,
+            fallbackTopY: selectionScreenRect.maxY + 6
         ))
         selectionFormattingPanel = panel
         selectionFormattingStack = stack
@@ -1494,7 +1525,8 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
         centeredAtPointerX pointerX: CGFloat,
         verticalOrigin: CGFloat,
         panelSize: NSSize,
-        visibleFrame: NSRect?
+        visibleFrame: NSRect?,
+        fallbackTopY: CGFloat? = nil
     ) -> NSPoint {
         var origin = NSPoint(
             x: pointerX - panelSize.width / 2,
@@ -1502,6 +1534,13 @@ final class MarkdownTextView: NSTextView, NSMenuDelegate {
         )
         guard let visibleFrame else { return origin }
         origin.x = min(max(origin.x, visibleFrame.minX), max(visibleFrame.maxX - panelSize.width, visibleFrame.minX))
+        if let fallbackTopY {
+            if origin.y < visibleFrame.minY {
+                origin.y = fallbackTopY
+            }
+            let maxY = max(visibleFrame.minY, visibleFrame.maxY - panelSize.height)
+            origin.y = min(max(origin.y, visibleFrame.minY), maxY)
+        }
         return origin
     }
 

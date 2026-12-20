@@ -186,12 +186,12 @@ extension LibraryWindowController {
             ? note.url.deletingPathExtension().lastPathComponent
             : note.title
         label.font = .systemFont(ofSize: LibraryNotesLayout.sourceButtonFontSize, weight: .regular)
-        label.textColor = LibrarySourceSelectionPalette.unselectedForegroundColor
         label.lineBreakMode = .byTruncatingMiddle
         let isSelected = sourceOutlineView.row(forItem: item) == sourceOutlineView.selectedRow
         let foregroundColor = isSelected
             ? selectedThemeColor.foregroundColor
             : LibrarySourceSelectionPalette.unselectedForegroundColor
+        label.textColor = foregroundColor
         icon.identifier = NSUserInterfaceItemIdentifier("LibrarySourceNoteIcon")
         icon.image = cachedSourceSymbolImage(
             named: "doc.text",
@@ -290,24 +290,28 @@ extension LibraryWindowController {
         color: NSColor,
         accessibilityDescription: String?
     ) -> NSImage? {
-        let colorKey: String
-        if let srgb = color.usingColorSpace(.sRGB) {
-            let r = Int((srgb.redComponent * 255).rounded())
-            let g = Int((srgb.greenComponent * 255).rounded())
-            let b = Int((srgb.blueComponent * 255).rounded())
-            let a = Int((srgb.alphaComponent * 255).rounded())
-            colorKey = "\(r):\(g):\(b):\(a)"
-        } else {
-            colorKey = color.description
+        let appearance = sourceOutlineView.effectiveAppearance
+        let isDark = OverviewMetrics.isDarkAppearance(appearance)
+        var resolvedColor = color
+        var colorKey = color.description
+        appearance.performAsCurrentDrawingAppearance {
+            if let srgb = color.usingColorSpace(.sRGB) {
+                resolvedColor = srgb
+                let r = Int((srgb.redComponent * 255).rounded())
+                let g = Int((srgb.greenComponent * 255).rounded())
+                let b = Int((srgb.blueComponent * 255).rounded())
+                let a = Int((srgb.alphaComponent * 255).rounded())
+                colorKey = "\(r):\(g):\(b):\(a)"
+            }
         }
-        let cacheKey = "\(symbolName)|\(colorKey)"
+        let cacheKey = "\(symbolName)|\(isDark ? "d" : "l")|\(colorKey)"
         if let cached = Self.sourceSymbolCache[cacheKey] {
             return cached
         }
         let configuration = NSImage.SymbolConfiguration(
             pointSize: LibraryNotesLayout.sourceSymbolPointSize,
             weight: LibraryNotesLayout.sourceSymbolWeight
-        ).applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+        ).applying(NSImage.SymbolConfiguration(paletteColors: [resolvedColor]))
         guard let image = NSImage(
             systemSymbolName: symbolName,
             accessibilityDescription: accessibilityDescription

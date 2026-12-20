@@ -485,8 +485,8 @@ final class LibraryWindowController: NSWindowController,
     nonisolated static let noteListResultLimit = Int.max
 
     let theme = MarkdownEditorTheme(
-        textColor: panelPrimaryTextColor(),
-        mutedTextColor: panelSecondaryTextColor(),
+        textColor: OverviewMetrics.primaryText,
+        mutedTextColor: OverviewMetrics.secondaryText,
         accentColor: panelAccentColor(),
         bodyFont: .systemFont(ofSize: LibraryNotesLayout.editorBodyFontSize, weight: .regular),
         boldFont: .systemFont(ofSize: LibraryNotesLayout.editorBodyFontSize, weight: .bold),

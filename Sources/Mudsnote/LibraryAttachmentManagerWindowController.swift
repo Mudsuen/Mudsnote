@@ -85,7 +85,7 @@ final class LibraryAttachmentManagerWindowController: NSWindowController,
         filterControl.action = #selector(filterChanged)
         filterControl.setAccessibilityLabel("附件筛选")
 
-        summaryLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        summaryLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         summaryLabel.textColor = .secondaryLabelColor
         summaryLabel.setAccessibilityLabel("附件统计")
 
@@ -314,6 +314,7 @@ final class LibraryAttachmentManagerWindowController: NSWindowController,
                 ? .systemRed
                 : (item.state == .unreferenced ? .systemOrange : .labelColor)
         case Column.size:
+            label.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
             label.stringValue = item.byteCount.map {
                 Self.fileSizeFormatter.string(fromByteCount: $0)
             } ?? "—"
@@ -442,14 +443,14 @@ final class LibraryAttachmentManagerWindowController: NSWindowController,
         if targets.count == 1 {
             alert.messageText = "删除未引用附件？"
             alert.informativeText = """
-            \(targets[0].filename) 当前没有被资料库中的笔记引用。此操作会把文件移到废纸篓，无法通过 Mudsnote 撤销。
+            \(targets[0].filename) 当前没有被资料库中的笔记引用。此操作会把文件移到废纸篓，无法通过 Mnote 撤销。
             """
         } else {
             alert.messageText = "批量删除 \(targets.count) 个未引用附件？"
             let sample = targets.prefix(4).map(\.filename).joined(separator: "、")
             let suffix = targets.count > 4 ? " 等 \(targets.count) 个文件" : ""
             alert.informativeText = """
-            将把 \(sample)\(suffix) 移到废纸篓，无法通过 Mudsnote 撤销。
+            将把 \(sample)\(suffix) 移到废纸篓，无法通过 Mnote 撤销。
             """
         }
         alert.addButton(withTitle: "移到废纸篓")

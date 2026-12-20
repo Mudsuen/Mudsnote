@@ -65,7 +65,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
     private let defaultDirectoryPathLabel = NSTextField(labelWithString: "")
     private let changeDefaultDirectoryButton = NSButton(title: "更改…", target: nil, action: nil)
     private let libraryDirectoryPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let addDirectoryButton = NSButton(title: "添加...", target: nil, action: nil)
+    private let addDirectoryButton = NSButton(title: "添加…", target: nil, action: nil)
     private let removeDirectoryButton = NSButton(title: "移除", target: nil, action: nil)
     private let revealDirectoryButton = NSButton(title: "在 Finder 中显示", target: nil, action: nil)
     private let folderNoteVisibilityPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -380,27 +380,24 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             preferenceRow(
                 label: "默认文件夹:",
                 control: defaultControls,
-                help: "新笔记默认保存到这里。更改后，原文件夹仍会保留在资料库中。"
+                help: "新笔记默认保存位置；更改后原文件夹保留在资料库中。"
             ),
             preferenceRow(
                 label: "资料库文件夹:",
                 control: actions,
-                help: "Mudsnote 只索引这些文件夹，不会移动或复制其中的文件；移除只会停止显示。"
+                help: "仅索引这些文件夹，不移动或复制文件；移除只会停止显示。"
             ),
             preferenceRow(
                 label: "文件夹显示:",
-                control: folderNoteVisibilityPopUp,
-                help: "选择资料库中的文件夹时，可包含所有子文件夹，或只显示直接存放在该文件夹中的笔记。"
+                control: folderNoteVisibilityPopUp
             ),
             preferenceRow(
                 label: "默认搜索范围:",
-                control: searchDefaultScopePopUp,
-                help: "打开独立搜索窗口时，默认搜索所有资料库文件夹或仅默认笔记文件夹。"
+                control: searchDefaultScopePopUp
             ),
             preferenceRow(
                 label: "搜索内容:",
-                control: searchArchivedNotesButton,
-                help: "包含 Archive、Archives 和归档文件夹中的笔记。"
+                control: searchArchivedNotesButton
             )
         ])
     }
@@ -410,19 +407,16 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             sectionTitle("编辑"),
             preferenceRow(
                 label: "",
-                control: spellCheckingButton,
-                help: "作用于快速笔记、悬浮笔记和普通笔记窗口的正文编辑器。"
+                control: spellCheckingButton
             ),
             sectionDivider(),
             preferenceRow(
                 label: "右键菜单:",
-                control: optionGrid(EditorContextMenuOption.allCases.compactMap { contextMenuOptionButtons[$0] }),
-                help: "选择正文编辑器右键菜单中显示的命令。顺序保持固定。"
+                control: optionGrid(EditorContextMenuOption.allCases.compactMap { contextMenuOptionButtons[$0] })
             ),
             preferenceRow(
                 label: "浮动工具栏:",
-                control: optionGrid(SelectionToolbarOption.allCases.compactMap { selectionToolbarOptionButtons[$0] }),
-                help: "选择选中文字后浮动格式工具栏中显示的按钮。"
+                control: optionGrid(SelectionToolbarOption.allCases.compactMap { selectionToolbarOptionButtons[$0] })
             )
         ])
     }
@@ -433,7 +427,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             preferenceRow(
                 label: "主题色:",
                 control: themeColorPopUp,
-                help: "只用于资料库中选中文件夹的图标和名称。保存后立即应用到已打开的资料库。"
+                help: "用于侧边栏选中项与笔记列表高亮。"
             )
         ])
     }
@@ -499,22 +493,20 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             preferenceRow(
                 label: "",
                 control: aiEnabledButton,
-                help: "AI 默认关闭；只在你明确调用时，把选中文本交给本机 Codex 处理。"
+                help: "默认关闭；仅在显式调用时将选中文本交给本机 Codex 只读处理。"
             ),
             preferenceRow(
                 label: "提供方:",
-                control: provider,
-                help: "沿用 Codex 已登录的本机账号，使用只读临时会话，不授予笔记文件写权限。"
+                control: provider
             ),
             preferenceRow(
                 label: "运行时:",
-                control: runtimeStack,
-                help: "默认自动查找 Codex.app、ChatGPT.app、Homebrew 和当前 PATH；也可手动选择。"
+                control: runtimeStack
             ),
             preferenceRow(
                 label: "",
                 control: aiMemoryDailySyncButton,
-                help: "每天最多一次，只导入本机 Codex 记忆中属于 Mudsnote 的章节到 AI-memory 文件夹；不会导入其他项目内容。"
+                help: "每日最多一次，仅导入本机 Codex 记忆中 Mnote 相关章节至 AI-memory。"
             )
         ])
     }
@@ -524,18 +516,15 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             sectionTitle("键盘快捷键"),
             preferenceRow(
                 label: "快速笔记:",
-                control: quickCaptureHotKeyRecorder,
-                help: "点击后按下组合键，用于从任意位置打开快速笔记窗口。"
+                control: quickCaptureHotKeyRecorder
             ),
             preferenceRow(
                 label: "悬浮笔记:",
-                control: floatingHotKeyRecorder,
-                help: "点击后按下组合键，用于显示或唤起常驻悬浮笔记窗口。"
+                control: floatingHotKeyRecorder
             ),
             preferenceRow(
                 label: "保存笔记:",
-                control: saveShortcutRecorder,
-                help: "点击后按下组合键，用于编辑时保存当前笔记。"
+                control: saveShortcutRecorder
             ),
             preferenceRow(label: "", control: resetShortcutsButton)
         ])
@@ -552,24 +541,21 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             sectionTitle("窗口"),
             preferenceRow(
                 label: "面板透明度:",
-                control: opacityControl,
-                help: "作用于快速笔记和悬浮笔记面板，设置窗口始终保持不透明。"
+                control: opacityControl
             ),
             preferenceRow(label: "", control: resetOpacityButton),
             preferenceRow(
                 label: "",
-                control: floatingNoteStaysOnTopButton,
-                help: "关闭后，悬浮笔记会像普通窗口一样，不再覆盖其他应用。"
+                control: floatingNoteStaysOnTopButton
             ),
             preferenceRow(
                 label: "",
                 control: showMenuBarIconButton,
-                help: "开启后在顶部菜单栏显示快捷入口，也可按住 ⌘ 将图标拖出菜单栏隐藏。"
+                help: "也可按住 ⌘ 将图标拖出菜单栏隐藏。"
             ),
             preferenceRow(
                 label: "窗口位置:",
-                control: resetWindowPositionsButton,
-                help: "当快速笔记或悬浮笔记重新打开到异常位置或屏幕外时使用。"
+                control: resetWindowPositionsButton
             )
         ])
     }

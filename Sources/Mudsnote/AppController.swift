@@ -410,7 +410,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         appMenu.addItem(updateItem)
         appMenu.addItem(.separator())
 
-        let settingsItem = NSMenuItem(title: "设置...", action: #selector(showPreferences), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: "设置…", action: #selector(showPreferences), keyEquivalent: ",")
         settingsItem.target = self
         settingsItem.keyEquivalentModifierMask = [.command]
         appMenu.addItem(settingsItem)
@@ -474,7 +474,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
         fileMenu.addItem(manageAttachmentsItem)
         fileMenu.addItem(.separator())
 
-        let openItem = NSMenuItem(title: "打开...", action: #selector(openDocumentFromMainMenu), keyEquivalent: "o")
+        let openItem = NSMenuItem(title: "打开…", action: #selector(openDocumentFromMainMenu), keyEquivalent: "o")
         openItem.target = self
         openItem.keyEquivalentModifierMask = [.command]
         fileMenu.addItem(openItem)
