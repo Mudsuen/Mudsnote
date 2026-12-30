@@ -13,18 +13,28 @@ final class SearchResultCellView: NSTableCellView {
 
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.textColor = panelPrimaryTextColor()
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
 
         snippetLabel.font = .systemFont(ofSize: 12)
         snippetLabel.textColor = panelSecondaryTextColor()
         snippetLabel.maximumNumberOfLines = 2
+        snippetLabel.lineBreakMode = .byTruncatingTail
 
         pathLabel.font = .systemFont(ofSize: 11)
-        pathLabel.textColor = panelTertiaryTextColor()
+        pathLabel.textColor = OverviewMetrics.tertiaryText
+        pathLabel.lineBreakMode = .byTruncatingMiddle
+        pathLabel.maximumNumberOfLines = 1
 
         let stack = NSStackView(views: [titleLabel, snippetLabel, pathLabel])
         stack.orientation = .vertical
-        stack.spacing = 4
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        stack.alignment = .leading
+        stack.spacing = 2
+        stack.edgeInsets = NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 12)
+        for label in [titleLabel, snippetLabel, pathLabel] {
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor, constant: -24).isActive = true
+        }
 
         addSubview(stack)
         pin(stack, to: self)
@@ -56,7 +66,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
     private let onOpen: (URL) -> Void
     private let onClose: () -> Void
 
-    let searchField = NSSearchField(string: "")
+    let searchField = LibrarySearchField(frame: .zero)
     let scopePopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     let filterPopUp = NSPopUpButton(frame: .zero, pullsDown: false)
     private let infoLabel = NSTextField(labelWithString: "")
@@ -64,12 +74,11 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
     private var results: [NoteSearchResult] = []
     private lazy var searchController = DebouncedNoteSearchController(noteStore: noteStore, limit: 60)
     private var cachedParsedQuery: (raw: String, query: NoteSearchQuery)?
-    private var isSearchPending = true
+    private var pendingQuery: String?
+    private var displayedQuery: String?
     private(set) var isWindowClosed = false
     private var currentPanelOpacity: Double
     private weak var backdropView: GradientBackdropView?
-    private weak var searchSurfaceView: NSView?
-    private weak var resultSurfaceView: NSView?
 
     var resultTitlesForTesting: [String] { results.map(\.title) }
     var searchInfoForTesting: String { infoLabel.stringValue }
@@ -81,6 +90,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         self.currentPanelOpacity = noteStore.panelOpacity
 
         let window = QuickEntryPanel(size: NSSize(width: 860, height: 480))
+        window.title = "搜索笔记"
         window.isReleasedWhenClosed = false
 
         super.init(window: window)
@@ -88,6 +98,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         window.onEscape = { [weak self] in
             self?.closePressed()
         }
+        window.onCommandF = { [weak self] in self?.focusSearch() }
         buildUI()
         scheduleSearch(delay: .zero)
     }
@@ -104,6 +115,12 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         positionPanelNearTopCenter(window, topMargin: 96)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        focusSearch()
+    }
+
+    func focusSearch() {
+        guard (searchField.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
+        window?.makeFirstResponder(searchField)
         searchField.selectText(nil)
     }
 
@@ -121,45 +138,53 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         pin(backdrop, to: contentView)
         backdropView = backdrop
 
-        let shellContent = NSView()
-        backdrop.addSubview(shellContent)
-        pin(shellContent, to: backdrop, insets: .init(top: 20, left: 22, bottom: 20, right: 22))
-
         let title = NSTextField(labelWithString: "搜索笔记")
         title.font = .systemFont(ofSize: 18, weight: .semibold)
         title.textColor = OverviewMetrics.primaryText
 
         searchField.placeholderString = "搜索标题、正文、标签或待办"
-        searchField.font = .systemFont(ofSize: 16)
-        searchField.focusRingType = .none
+        searchField.setAccessibilityLabel("搜索笔记")
+        searchField.font = .systemFont(ofSize: 14)
+        searchField.isBordered = false
+        searchField.isBezeled = true
+        searchField.drawsBackground = false
+        searchField.bezelStyle = .roundedBezel
+        searchField.focusRingType = .exterior
         searchField.target = self
         searchField.action = #selector(openSelectedResult)
         searchField.sendsWholeSearchString = true
         searchField.delegate = self
 
-        let searchSurface = makeModernSurface(
-            content: insetted(searchField, padding: .init(top: 10, left: 14, bottom: 10, right: 14)),
-            cornerRadius: 12,
-            tintColor: panelSeparatorColor(alpha: 0.36),
-            alpha: primarySurfaceAlpha(for: currentPanelOpacity)
-        )
-        searchSurfaceView = searchSurface
-
         configureSearchOptions()
+        scopePopUp.setAccessibilityLabel("搜索文件夹")
+        scopePopUp.toolTip = "搜索文件夹"
+        scopePopUp.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        filterPopUp.setAccessibilityLabel("筛选笔记")
+        filterPopUp.toolTip = "筛选笔记"
+        func symbol(_ name: String) -> NSImageView {
+            let view = NSImageView()
+            view.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+            view.contentTintColor = OverviewMetrics.secondaryText
+            return view
+        }
         let optionsRow = NSStackView(views: [
-            NSTextField(labelWithString: "文件夹"),
+            symbol("folder"),
             scopePopUp,
-            NSTextField(labelWithString: "筛选"),
+            symbol("line.3.horizontal.decrease.circle"),
             filterPopUp,
             NSView()
         ])
         optionsRow.orientation = .horizontal
         optionsRow.alignment = .centerY
-        optionsRow.spacing = 8
+        optionsRow.spacing = 6
+        optionsRow.setCustomSpacing(12, after: scopePopUp)
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("result"))
-        column.width = 760
+        column.resizingMask = .autoresizingMask
         tableView.addTableColumn(column)
+        tableView.style = .plain
+        tableView.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        tableView.setAccessibilityLabel("笔记搜索结果")
         tableView.headerView = nil
         tableView.rowHeight = 74
         tableView.intercellSpacing = NSSize(width: 0, height: 6)
@@ -177,59 +202,67 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.horizontalScrollElasticity = .none
         scrollView.documentView = tableView
 
-        let resultSurface = makeModernSurface(
-            content: insetted(scrollView, padding: .init(top: 10, left: 10, bottom: 10, right: 10)),
-            cornerRadius: 14,
-            tintColor: panelSeparatorColor(alpha: 0.46),
-            alpha: secondarySurfaceAlpha(for: currentPanelOpacity)
-        )
-        resultSurfaceView = resultSurface
+        // Keep the text on a theme-matched surface even over a bright desktop.
+        // The window still follows the user's panel opacity.
+        let resultSurface = LibraryAdaptiveSurfaceView(color: OverviewMetrics.surface2)
+        resultSurface.layer?.cornerRadius = 14
+        resultSurface.layer?.cornerCurve = .continuous
+        resultSurface.layer?.masksToBounds = true
+        resultSurface.addSubview(scrollView)
+        pin(scrollView, to: resultSurface, insets: .init(top: 6, left: 6, bottom: 6, right: 6))
 
         let closeButton = NSButton(title: "关闭", target: self, action: #selector(closePressed))
         closeButton.keyEquivalent = "\u{1b}"
-        styleSecondaryButton(closeButton)
+        closeButton.bezelStyle = .rounded
 
         infoLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         infoLabel.textColor = OverviewMetrics.tertiaryText
+        infoLabel.lineBreakMode = .byTruncatingTail
+        infoLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let footer = NSStackView(views: [infoLabel, NSView(), closeButton])
         footer.orientation = .horizontal
         footer.spacing = 10
         title.translatesAutoresizingMaskIntoConstraints = false
-        searchSurface.translatesAutoresizingMaskIntoConstraints = false
+        searchField.translatesAutoresizingMaskIntoConstraints = false
         optionsRow.translatesAutoresizingMaskIntoConstraints = false
         resultSurface.translatesAutoresizingMaskIntoConstraints = false
         footer.translatesAutoresizingMaskIntoConstraints = false
 
-        shellContent.addSubview(title)
-        shellContent.addSubview(searchSurface)
-        shellContent.addSubview(optionsRow)
-        shellContent.addSubview(resultSurface)
-        shellContent.addSubview(footer)
+        backdrop.addSubview(title)
+        backdrop.addSubview(searchField)
+        backdrop.addSubview(optionsRow)
+        backdrop.addSubview(resultSurface)
+        backdrop.addSubview(footer)
 
         NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: shellContent.leadingAnchor, constant: 18),
-            title.trailingAnchor.constraint(equalTo: shellContent.trailingAnchor, constant: -18),
-            title.topAnchor.constraint(equalTo: shellContent.topAnchor, constant: 16),
+            title.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor, constant: 18),
+            title.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor, constant: -18),
+            title.topAnchor.constraint(equalTo: backdrop.topAnchor, constant: 16),
 
-            searchSurface.leadingAnchor.constraint(equalTo: shellContent.leadingAnchor, constant: 18),
-            searchSurface.trailingAnchor.constraint(equalTo: shellContent.trailingAnchor, constant: -18),
-            searchSurface.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 12),
+            searchField.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor, constant: 18),
+            searchField.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor, constant: -18),
+            searchField.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 10),
 
-            resultSurface.leadingAnchor.constraint(equalTo: shellContent.leadingAnchor, constant: 18),
-            resultSurface.trailingAnchor.constraint(equalTo: shellContent.trailingAnchor, constant: -18),
-            optionsRow.leadingAnchor.constraint(equalTo: searchSurface.leadingAnchor, constant: 4),
-            optionsRow.trailingAnchor.constraint(equalTo: searchSurface.trailingAnchor, constant: -4),
-            optionsRow.topAnchor.constraint(equalTo: searchSurface.bottomAnchor, constant: 10),
+            resultSurface.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor, constant: 18),
+            resultSurface.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor, constant: -18),
+            optionsRow.leadingAnchor.constraint(equalTo: searchField.leadingAnchor),
+            optionsRow.trailingAnchor.constraint(equalTo: searchField.trailingAnchor),
+            optionsRow.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
+            optionsRow.heightAnchor.constraint(equalTo: scopePopUp.heightAnchor),
 
-            resultSurface.topAnchor.constraint(equalTo: optionsRow.bottomAnchor, constant: 10),
+            resultSurface.topAnchor.constraint(equalTo: optionsRow.bottomAnchor, constant: 8),
 
-            footer.leadingAnchor.constraint(equalTo: shellContent.leadingAnchor, constant: 18),
-            footer.trailingAnchor.constraint(equalTo: shellContent.trailingAnchor, constant: -18),
-            footer.topAnchor.constraint(equalTo: resultSurface.bottomAnchor, constant: 14),
-            footer.bottomAnchor.constraint(equalTo: shellContent.bottomAnchor, constant: -18)
+            footer.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor, constant: 18),
+            footer.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor, constant: -18),
+            footer.topAnchor.constraint(equalTo: resultSurface.bottomAnchor, constant: 8),
+            // Keep the horizontal spacer from taking the height intended for the results.
+            footer.heightAnchor.constraint(equalTo: closeButton.heightAnchor),
+            footer.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor, constant: -12)
         ])
 
         updatePanelOpacity(currentPanelOpacity)
@@ -326,7 +359,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        guard control === searchField else { return false }
+        guard control === searchField, !textView.hasMarkedText() else { return false }
         if commandSelector == #selector(NSResponder.moveDown(_:)) {
             moveResultSelection(by: 1)
             return true
@@ -339,7 +372,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
     }
 
     private func moveResultSelection(by delta: Int) {
-        guard !results.isEmpty else { return }
+        guard pendingQuery == nil, displayedQuery == searchField.stringValue, !results.isEmpty else { return }
         let current = tableView.selectedRow
         let next: Int
         if current < 0 {
@@ -367,7 +400,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
             cell.identifier = identifier
         }
 
-        let rawQuery = searchField.stringValue
+        let rawQuery = displayedQuery ?? ""
         let query: NoteSearchQuery
         if let cached = cachedParsedQuery, cached.raw == rawQuery {
             query = cached.query
@@ -389,6 +422,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
             query: query
         )
         cell.pathLabel.stringValue = displayPath(result.url)
+        cell.toolTip = "\(result.title)\n\(cell.pathLabel.stringValue)"
         return cell
     }
 
@@ -398,9 +432,11 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         baseColor: NSColor,
         query: NoteSearchQuery
     ) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
         let attributed = NSMutableAttributedString(
             string: text,
-            attributes: [.font: font, .foregroundColor: baseColor]
+            attributes: [.font: font, .foregroundColor: baseColor, .paragraphStyle: paragraph]
         )
         guard !query.terms.isEmpty, !text.isEmpty else { return attributed }
         let highlightColor = NSColor.controlAccentColor.withAlphaComponent(0.24)
@@ -415,7 +451,13 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
 
     @objc
     private func openSelectedResult() {
-        guard !isSearchPending else { return }
+        guard !isWindowClosed, (searchField.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
+        // The native clear action can precede the editing notification.
+        let query = searchField.stringValue
+        guard pendingQuery == nil, displayedQuery == query else {
+            if pendingQuery != query { scheduleSearch(delay: .zero) }
+            return
+        }
         let row = tableView.selectedRow >= 0 ? tableView.selectedRow : 0
         guard results.indices.contains(row) else { return }
         onOpen(results[row].url)
@@ -428,8 +470,8 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
     }
 
     private func scheduleSearch(delay: Duration = DebouncedNoteSearchController.defaultDelay) {
-        isSearchPending = true
         let query = searchField.stringValue
+        pendingQuery = query
         let filter = selectedSearchFilter
         searchController.submit(
             query: query,
@@ -449,10 +491,11 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
     }
 
     private func applySearchResults(_ payload: DebouncedNoteSearchResults) {
-        isSearchPending = false
-        let selectedPath = results.indices.contains(tableView.selectedRow)
+        pendingQuery = nil
+        let selectedPath = displayedQuery == payload.query && results.indices.contains(tableView.selectedRow)
             ? results[tableView.selectedRow].url.standardizedFileURL.path
             : nil
+        displayedQuery = payload.query
         results = payload.results
         tableView.reloadData()
 
@@ -466,6 +509,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         } else {
             tableView.deselectAll(nil)
         }
+        if tableView.selectedRow >= 0 { tableView.scrollRowToVisible(tableView.selectedRow) }
 
         if payload.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             switch selectedSearchFilter {
@@ -491,7 +535,5 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         currentPanelOpacity = opacity
         window?.alphaValue = windowAlphaValue(for: opacity)
         backdropView?.updatePanelOpacity(opacity)
-        searchSurfaceView?.alphaValue = primarySurfaceAlpha(for: opacity)
-        resultSurfaceView?.alphaValue = secondarySurfaceAlpha(for: opacity)
     }
 }

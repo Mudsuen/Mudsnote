@@ -1017,6 +1017,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuItemValidation
 
     @objc
     func focusLibrarySearchFromMainMenu() {
+        if let searchWindowController, searchWindowController.window?.isKeyWindow == true {
+            searchWindowController.focusSearch()
+            return
+        }
         showLibraryWindow()
         libraryWindowController?.focusSearchForLibrary()
     }

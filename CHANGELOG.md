@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-30 — v1.3.2 macOS search selection and input
+
+- Problem — The footer could consume the entire result area. A changed query could leave the earlier selection offscreen, and clearing the field could open a previous match.
+- Fix — Let results fill the panel down to its minimum size on a theme-aware background. Reveal the first match for a new query and preserve selection on refresh. Keep Command-F in the active search panel. Ignore stale actions and leave marked text to the input method.
+- Lesson — Test row visibility as well as selection, and exercise the native clear action independently of editing notifications.
+
 ## 2026-12-20 — v1.3.1: macOS flomo card visual spacing, focus ring, and metadata rhythm polish
 
 - Problem — Visual inspection of Light & Dark screenshots of the new macOS single-column flomo stream (`LibraryGalleryItem`) revealed excess vertical bottom padding (~12–16pt) inside multi-line preview cards due to overestimated natural line heights in `preferredHeight`, an overly stark 2pt pure black/white selection border, and uneven spacing around the leading `·` metadata separator.

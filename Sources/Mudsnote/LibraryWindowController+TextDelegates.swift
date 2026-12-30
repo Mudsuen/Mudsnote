@@ -47,7 +47,7 @@ extension LibraryWindowController {
             return true
         }
 
-        guard control === searchField else { return false }
+        guard control === searchField, !textView.hasMarkedText() else { return false }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             return clearSearchFromKeyboard()
         }

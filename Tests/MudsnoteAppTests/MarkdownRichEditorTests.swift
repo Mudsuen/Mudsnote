@@ -4408,6 +4408,85 @@ struct MarkdownRichEditorTests {
 
     @MainActor
     @Test
+    func searchWindowNewQueryRevealsFirstMatchAndIgnoresStaleActivation() async throws {
+        let suiteName = "mudsnote.search-window-selection.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let store = NoteStore(defaults: defaults, legacyDefaults: nil, appSupportDirectory: root)
+        store.notesDirectory = root.appendingPathComponent("Notes", isDirectory: true)
+        for i in 0..<12 {
+            _ = try store.saveNewNote(title: "Search fixture \(i)", body: "Synthetic body")
+        }
+        var opened: [URL] = []
+        let controller = SearchWindowController(noteStore: store, onOpen: { opened.append($0) }, onClose: {})
+        defer { controller.close() }
+        let field = controller.searchField
+        let window = try #require(controller.window)
+        window.orderFront(nil)
+        field.selectText(nil)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        let table = try #require(window.contentView?.allSubviews.compactMap { $0 as? NSTableView }.first)
+        func update(_ query: String) async {
+            field.stringValue = query
+            controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+            await controller.waitForSearchForTesting()
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        await update("Search")
+        #expect(table.numberOfRows == 12)
+        controller.focusSearch()
+        #expect(editor.selectedRange() == NSRange(location: 0, length: "Search".utf16.count))
+        let scroll = try #require(table.enclosingScrollView)
+        #expect(scroll.documentVisibleRect.height >= table.rect(ofRow: 0).height)
+        for _ in 0..<10 {
+            _ = controller.control(field, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:)))
+        }
+        #expect(table.selectedRow == 10)
+        await update("Search")
+        #expect(table.selectedRow == 10)
+        #expect(scroll.documentVisibleRect.intersects(table.rect(ofRow: 10)))
+        await update("fixture")
+        #expect(table.selectedRow == 0)
+        #expect(scroll.documentVisibleRect.contains(table.rect(ofRow: 0)))
+        window.setContentSize(window.minSize)
+        window.layoutIfNeeded()
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(scroll.documentVisibleRect.contains(table.rect(ofRow: 0)))
+        #expect(table.bounds.width <= scroll.contentSize.width + 1)
+        // Native cancel can send the action before the text-change notification.
+        field.stringValue = ""
+        field.sendAction(field.action, to: field.target)
+        #expect(opened.isEmpty)
+        #expect(!controller.isWindowClosed)
+        await controller.waitForSearchForTesting()
+        #expect(controller.searchInfoForTesting.contains("最近笔记"))
+
+        // Clear again while another query is waiting for its debounce.
+        field.stringValue = "not-in-this-library"
+        controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        field.stringValue = ""
+        field.sendAction(field.action, to: field.target)
+        await controller.waitForSearchForTesting()
+        #expect(opened.isEmpty)
+        #expect(controller.searchInfoForTesting.contains("最近笔记"))
+        #expect(controller.control(field, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:))))
+        #expect(table.selectedRow == 1)
+        editor.setMarkedText("拼", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(editor.hasMarkedText())
+        controller.focusSearch()
+        #expect(editor.hasMarkedText())
+        #expect(!controller.control(field, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:))))
+        #expect(table.selectedRow == 1)
+    }
+
+    @MainActor
+    @Test
     func searchWindowDoesNotOpenPreviousQueryWhileReplacementIsPending() async throws {
         let suiteName = "mudsnote.search-window-pending-open.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
