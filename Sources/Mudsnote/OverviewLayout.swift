@@ -159,6 +159,12 @@ final class OverviewSpatialGrid {
     }
 }
 
+struct OverviewMapDraft: Equatable {
+    let node: OverviewNodeID
+    let details: Bool
+    let text: String
+}
+
 /// Viewport-independent MindMap layout snapshot.
 /// Resizing the window or zooming NEVER invalidates this layout.
 struct OverviewMapLayout {
@@ -208,7 +214,8 @@ struct OverviewMapLayout {
         index: OverviewContentIndex,
         root requestedRoot: OverviewNodeID = .root,
         collapsed: Set<OverviewNodeID> = [],
-        structure: OverviewMapStructure = .balanced
+        structure: OverviewMapStructure = .balanced,
+        draft: OverviewMapDraft? = nil
     ) -> OverviewMapLayout {
         let tree = index.tree
         let root: OverviewNodeID = (requestedRoot == .root || tree.parents[requestedRoot] != nil) ? requestedRoot : .root
@@ -237,8 +244,13 @@ struct OverviewMapLayout {
 
         func measureNode(_ node: OverviewNodeID, depth: Int) -> Measured {
             if let cached = measuredByNode[node] { return cached }
-            let title = index.displayTitle(for: node)
-            let details = index.details(for: node)
+            var title = index.displayTitle(for: node)
+            var details = index.details(for: node)
+            if let draft, draft.node == node {
+                // Reserve a line for the caret even after clearing the field or pressing Shift-Return.
+                let text = draft.text.isEmpty || draft.text.hasSuffix("\n") ? draft.text + " " : draft.text
+                if draft.details { details = text } else { title = text }
+            }
             let isCard = node.isCard
             let isUnassigned = node == .unassigned
             let isMissing: Bool

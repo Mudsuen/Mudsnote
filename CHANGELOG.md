@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-31 — v1.3.3 macOS inline editing and shared overview
+
+- Problem — Editing drew a second box beyond the topic. Overview links and topics stayed local even when both Macs shared the same notes.
+- Fix — Edit in the original text bounds, resize the node with the draft and label linked-note counts. Enrolled Macs exchange vault-relative overview snapshots in the shared vault. Keep external cards local and back up the previous view before import.
+- Lesson — Verify the library and its organization separately. Concurrent offline edits use the newest whole snapshot, with a device ID tie-breaker.
+
 ## 2026-12-30 — v1.3.2 macOS search selection and input
 
 - Problem — The footer could consume the entire result area. A changed query could leave the earlier selection offscreen, and clearing the field could open a previous match.

@@ -223,6 +223,15 @@ extension LibraryWindowController {
         releaseDeferredLaunchWorkIfReady()
 
         isShowingOverview = true
+        if noteStore.overviewSyncEnabled, overviewSyncTask == nil {
+            overviewSyncTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    await self?.checkOverviewSync()
+                    try? await Task.sleep(for: .seconds(10))
+                    if self == nil { break }
+                }
+            }
+        }
         updateDocumentTabBar()
         _ = clearSearchFromKeyboard(reload: false)
         setSidebarSearchPresented(false)
@@ -276,6 +285,23 @@ extension LibraryWindowController {
         updateDocumentTabBar()
         overviewHost?.needsLayout = true
         return true
+    }
+
+    private func checkOverviewSync() async {
+        guard let local = overviewState, overviewView?.topicEdit == nil else { return }
+        do {
+            let incoming = try await Task.detached(priority: .utility) { [noteStore] in
+                try noteStore.incomingOverview(for: local)
+            }.value
+            guard let incoming, !Task.isCancelled, overviewState == local, overviewView?.topicEdit == nil,
+                  try noteStore.acceptOverview(incoming, replacing: local) else { return }
+            overviewState = incoming
+            overviewView?.structuralUndo.removeAllActions()
+            overviewView?.invalidateFileExistenceCache()
+            refreshOverview()
+        } catch {
+            NSLog("Overview sync deferred: %@", String(describing: error))
+        }
     }
 
     func refreshOverview() {

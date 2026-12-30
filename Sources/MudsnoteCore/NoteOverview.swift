@@ -217,6 +217,12 @@ extension NoteStore {
     private func writeOverviewToDisk(_ overview: NoteOverview) throws {
         overviewPersistenceLock.lock()
         defer { overviewPersistenceLock.unlock() }
+        pendingOverviewImport = nil
+        try persistOverview(overview)
+        try stageOverview(overview)
+    }
+
+    func persistOverview(_ overview: NoteOverview) throws {
         try fileManager.createDirectory(at: appSupportDirectory, withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(overview)
         // Older builds ignore new optional metadata when re-encoding. Keep the

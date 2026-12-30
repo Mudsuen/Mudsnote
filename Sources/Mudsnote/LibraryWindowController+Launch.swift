@@ -384,6 +384,8 @@ extension LibraryWindowController {
 
     func windowWillClose(_ notification: Notification) {
         isWindowClosed = true
+        overviewSyncTask?.cancel()
+        overviewSyncTask = nil
         if let librarySplitView {
             NotificationCenter.default.removeObserver(
                 self,

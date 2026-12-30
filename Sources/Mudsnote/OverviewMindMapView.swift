@@ -165,6 +165,7 @@ final class OverviewMindMapCanvas: NSView {
             invalidateNode(activeNode)
         }
     }
+    var editingDetails = false
     var editingNode: OverviewNodeID? {
         didSet {
             guard oldValue != editingNode else { return }
@@ -967,7 +968,7 @@ final class OverviewMindMapCanvas: NSView {
         }
 
         // 3. Leading semantic visual cue (branch accent dot, note icon well, or unassigned tray icon).
-        if !isEditing {
+        do {
             if node.isCard {
                 let chipSize: CGFloat = 18
                 let chipRect = CGRect(
@@ -1063,18 +1064,20 @@ final class OverviewMindMapCanvas: NSView {
                 textColor = node.isMissingFile ? OverviewMetrics.secondaryText : OverviewMetrics.primaryText
             }
 
-            let titleShaped = shapedText(
-                for: node.id,
-                isDetail: false,
-                text: node.title,
-                rect: node.textRect,
-                font: font,
-                lineHeight: lineHeight,
-                color: textColor
-            )
-            drawShapedText(titleShaped, in: node.textRect, ctx: ctx)
+            if !isEditing || editingDetails {
+                let titleShaped = shapedText(
+                    for: node.id,
+                    isDetail: false,
+                    text: node.title,
+                    rect: node.textRect,
+                    font: font,
+                    lineHeight: lineHeight,
+                    color: textColor
+                )
+                drawShapedText(titleShaped, in: node.textRect, ctx: ctx)
+            }
 
-            if !node.details.isEmpty && !node.detailRect.isEmpty {
+            if (!isEditing || !editingDetails) && !node.details.isEmpty && !node.detailRect.isEmpty {
                 let detailColor = node.depth == 0
                     ? OverviewMetrics.rootText.withAlphaComponent(0.72)
                     : OverviewMetrics.secondaryText
@@ -1209,6 +1212,7 @@ final class OverviewMindMapView: NSView {
         let root: OverviewNodeID
         let collapsed: Set<OverviewNodeID>
         let structure: OverviewMapStructure
+        let draft: OverviewMapDraft?
     }
 
     override init(frame frameRect: NSRect) {
@@ -1281,10 +1285,10 @@ final class OverviewMindMapView: NSView {
         collapsed: Set<OverviewNodeID>,
         structure: OverviewMapStructure,
         activeNode: OverviewNodeID?,
-        editingNode: OverviewNodeID?
+        draft: OverviewMapDraft?
     ) {
         zoomBar.syncStructure(structure)
-        let key = LayoutCacheKey(revision: revision, root: focusedRoot, collapsed: collapsed, structure: structure)
+        let key = LayoutCacheKey(revision: revision, root: focusedRoot, collapsed: collapsed, structure: structure, draft: draft)
         if lastLayoutKey != key || mapLayout == nil {
             let oldRootFrame = mapLayout?.node(for: focusedRoot)?.frame
             let oldOrigin = scrollView.contentView.bounds.origin
@@ -1292,7 +1296,8 @@ final class OverviewMindMapView: NSView {
                 index: index,
                 root: focusedRoot,
                 collapsed: collapsed,
-                structure: structure
+                structure: structure,
+                draft: draft
             )
             lastLayoutKey = key
             mapLayout = next
@@ -1312,7 +1317,8 @@ final class OverviewMindMapView: NSView {
             }
         }
         canvas.activeNode = activeNode
-        canvas.editingNode = editingNode
+        canvas.editingDetails = draft?.details == true
+        canvas.editingNode = draft?.node
         syncZoomBar()
     }
 
@@ -1418,8 +1424,7 @@ final class OverviewMindMapView: NSView {
     func editorFrame(for node: OverviewNodeID, details: Bool) -> NSRect? {
         guard let mapNode = mapLayout?.node(for: node) else { return nil }
         if details {
-            if !mapNode.detailRect.isEmpty { return mapNode.detailRect }
-            return NSRect(x: mapNode.textRect.minX, y: mapNode.textRect.maxY + 4, width: max(150, mapNode.textRect.width), height: 20)
+            return mapNode.detailRect
         }
         return mapNode.textRect
     }

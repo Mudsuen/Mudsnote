@@ -36,6 +36,7 @@ final class LibraryWindowController: NSWindowController,
     var pageBackStack: [LibraryPageState] = []
     var pageForwardStack: [LibraryPageState] = []
     var isRestoringLibraryPage = false
+    var overviewSyncTask: Task<Void, Never>?
     var overviewState: NoteOverview?
     var overviewView: LibraryOverviewView?
     var overviewHost: OverviewContentHost?

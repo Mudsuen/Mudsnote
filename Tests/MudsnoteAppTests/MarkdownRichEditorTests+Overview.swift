@@ -656,7 +656,7 @@ extension MarkdownRichEditorTests {
         #expect(overview.plan?.frames[.card(goneAreaCardID)] == nil)
         #expect(overview.plan?.frames[.card(goneUnassignedCardID)] == nil)
         #expect(overview.plan?.frames[.unassigned] == nil)
-        #expect(overview.headerStatsLabel.stringValue == "2 主题 · 2 笔记")
+        #expect(overview.headerStatsLabel.stringValue == "2 主题 · 已关联 2 篇笔记")
 
         overview.presentQuickFind()
         overview.quickFindBar.field.stringValue = "170221"
@@ -692,7 +692,7 @@ extension MarkdownRichEditorTests {
         overview.setPresentation(.mindMap)
         #expect(overview.plan?.frames[.card(trashLaterCardID)] == nil)
         #expect(overview.plan?.frames[.card(liveCardID)] != nil)
-        #expect(overview.headerStatsLabel.stringValue == "1 主题 · 1 笔记")
+        #expect(overview.headerStatsLabel.stringValue == "1 主题 · 已关联 1 篇笔记")
 
         // 4. Restoring the trashed note brings it back into Overview under its original topic.
         controller.showLibraryNavigationPage(.list, scope: .trash)
@@ -703,7 +703,7 @@ extension MarkdownRichEditorTests {
 
         controller.showOverview()
         #expect(overview.plan?.frames[.card(trashLaterCardID)] != nil)
-        #expect(overview.headerStatsLabel.stringValue == "1 主题 · 2 笔记")
+        #expect(overview.headerStatsLabel.stringValue == "1 主题 · 已关联 2 篇笔记")
 
         // 5. Deleting ALL remaining notes via background deletion hides them even when sourceCountSnapshot becomes empty.
         controller.showLibraryNavigationPage(.list, scope: .all)

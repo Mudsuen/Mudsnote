@@ -25,6 +25,7 @@ public final class NoteStore: @unchecked Sendable {
         qos: .utility
     )
     let overviewPendingLock = NSLock()
+    var pendingOverviewImport: (local: NoteOverview, next: NoteOverview, snapshot: OverviewSnapshot)?
     var pendingOverviewSave: NoteOverview?
     var overviewSaveScheduled = false
     let appSupportDirectory: URL

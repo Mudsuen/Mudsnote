@@ -639,11 +639,11 @@ final class LibraryOverviewView: NSView,
         if stats.topics == 0 && stats.notes == 0 {
             text = ""
         } else if stats.topics > 0 && stats.notes > 0 {
-            text = "\(stats.topics) 主题 · \(stats.notes) 笔记"
+            text = "\(stats.topics) 主题 · 已关联 \(stats.notes) 篇笔记"
         } else if stats.topics > 0 {
             text = "\(stats.topics) 主题"
         } else {
-            text = "\(stats.notes) 笔记"
+            text = "已关联 \(stats.notes) 篇笔记"
         }
         if headerStatsLabel.stringValue != text {
             headerStatsLabel.stringValue = text
@@ -670,8 +670,12 @@ final class LibraryOverviewView: NSView,
                 collapsed: collapsed,
                 structure: mapStructure,
                 activeNode: activeNode,
-                editingNode: topicEdit?.node
+                draft: topicEdit.map { OverviewMapDraft(node: $0.node, details: $0.details, text: topicEditor.string) }
             )
+            if let edit = topicEdit, let rect = mindMapView.editorFrame(for: edit.node, details: edit.details) {
+                topicEditor.frame = rect
+                topicEditor.textContainer?.containerSize = NSSize(width: rect.width, height: .greatestFiniteMagnitude)
+            }
         }
     }
 
@@ -1255,13 +1259,14 @@ final class LibraryOverviewView: NSView,
             targetHost = outlineView.outlineView
             frame = NSRect(x: rect.minX - 4, y: rect.minY - 2, width: max(140, rect.width + 8), height: max(25, rect.height + 4))
         } else {
-            mindMapView.updateSelectionAndEditing(activeNode: activeNode, editingNode: node)
+            topicEditor.string = initialValue
+            reloadActivePresentation()
             guard let rect = mindMapView.editorFrame(for: node, details: details) else {
                 topicEdit = nil
                 return
             }
             targetHost = mindMapView.canvas
-            frame = NSRect(x: rect.minX - 6, y: rect.minY - 3, width: max(160, rect.width + 20), height: max(26, rect.height + 6))
+            frame = rect
         }
 
         let isRoot = (node == focusedRoot)
@@ -1285,7 +1290,7 @@ final class LibraryOverviewView: NSView,
         let fgColor: NSColor
         if isMindMapRoot {
             bgColor = OverviewMetrics.rootFill
-            fgColor = details ? OverviewMetrics.rootText.withAlphaComponent(0.82) : OverviewMetrics.rootText
+            fgColor = details ? OverviewMetrics.rootText.withAlphaComponent(0.72) : OverviewMetrics.rootText
         } else {
             bgColor = presentation == .mindMap ? OverviewMetrics.topicFill : OverviewMetrics.background
             fgColor = details ? OverviewMetrics.secondaryText : OverviewMetrics.primaryText
@@ -1293,6 +1298,12 @@ final class LibraryOverviewView: NSView,
 
         let paragraph = OverviewMetrics.paragraphStyle(lineHeight: lineHeight)
         topicEditor.removeFromSuperview()
+        let inline = presentation == .mindMap
+        topicEditor.isVerticallyResizable = !inline
+        topicEditor.drawsBackground = !inline
+        topicEditor.layer?.borderWidth = inline ? 0 : 1.5
+        topicEditor.layer?.cornerRadius = inline ? 0 : 6
+        topicEditor.textContainerInset = inline ? .zero : NSSize(width: 4, height: 2)
         topicEditor.frame = frame
         topicEditor.font = font
         topicEditor.backgroundColor = bgColor
@@ -1307,8 +1318,13 @@ final class LibraryOverviewView: NSView,
             .foregroundColor: fgColor,
             .paragraphStyle: paragraph
         ]
-        topicEditor.textContainer?.containerSize = NSSize(width: max(100, frame.width - 8), height: .greatestFiniteMagnitude)
+        // Align TextKit with the vertically centered Core Text glyphs on the canvas.
+        if inline { topicEditor.typingAttributes[.baselineOffset] = 2 }
+        topicEditor.textContainer?.containerSize = NSSize(width: inline ? frame.width : max(100, frame.width - 8), height: .greatestFiniteMagnitude)
         topicEditor.string = initialValue
+        if inline, let storage = topicEditor.textStorage {
+            storage.setAttributes(topicEditor.typingAttributes, range: NSRange(location: 0, length: storage.length))
+        }
         topicEditor.isHidden = false
         targetHost.addSubview(topicEditor)
         topicEditor.setSelectedRange(NSRange(location: (initialValue as NSString).length, length: 0))
@@ -1347,7 +1363,7 @@ final class LibraryOverviewView: NSView,
             if presentation == .outline {
                 outlineView.updateSelectionAndEditing(activeNode: activeNode, editing: nil)
             } else {
-                mindMapView.updateSelectionAndEditing(activeNode: activeNode, editingNode: nil)
+                reloadActivePresentation()
             }
         }
 
@@ -1362,23 +1378,9 @@ final class LibraryOverviewView: NSView,
               let layoutManager = topicEditor.layoutManager,
               let container = topicEditor.textContainer else { return }
 
-        // In MindMap mode, smoothly grow editor width up to maxTextWidth so brand-new
-        // topics don't wrap prematurely at narrow initial widths.
-        if presentation == .mindMap, let font = topicEditor.font {
-            let maxEditorWidth: CGFloat = 340
-            let measured = OverviewMetrics.measureText(
-                topicEditor.string,
-                maxWidth: maxEditorWidth - 16,
-                font: font,
-                lineHeight: 22
-            )
-            let desiredWidth = min(maxEditorWidth, max(topicEditor.frame.width, ceil(measured.width) + 28))
-            if abs(desiredWidth - topicEditor.frame.width) > 4 {
-                var frame = topicEditor.frame
-                frame.size.width = desiredWidth
-                topicEditor.frame = frame
-                container.containerSize = NSSize(width: max(100, desiredWidth - 8), height: .greatestFiniteMagnitude)
-            }
+        if presentation == .mindMap {
+            reloadActivePresentation()
+            return
         }
 
         layoutManager.ensureLayout(for: container)
