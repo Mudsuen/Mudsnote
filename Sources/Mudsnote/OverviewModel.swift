@@ -67,8 +67,6 @@ struct OverviewTree {
     var parents: [OverviewNodeID: OverviewNodeID] = [:]
     var directChildCounts: [OverviewNodeID: Int] = [:]
     var descendantCounts: [OverviewNodeID: Int] = [:]
-    /// Maps each node under `.root` to its top-level branch color index (0..<6), or `nil` for `.root`/`.unassigned`.
-    var branchAccentIndex: [OverviewNodeID: Int] = [:]
 
     init(_ state: NoteOverview, excludingCardIDs: Set<UUID> = []) {
         let totalExpected = state.areas.count + max(0, state.cards.count - excludingCardIDs.count) + 2
@@ -76,7 +74,6 @@ struct OverviewTree {
         parents.reserveCapacity(totalExpected)
         directChildCounts.reserveCapacity(max(16, state.areas.count + 2))
         descendantCounts.reserveCapacity(max(16, state.areas.count + 2))
-        branchAccentIndex.reserveCapacity(totalExpected)
 
         var areaIDs = Set<UUID>()
         areaIDs.reserveCapacity(state.areas.count)
@@ -91,30 +88,24 @@ struct OverviewTree {
         var visited = Set<UUID>()
         visited.reserveCapacity(state.areas.count)
 
-        func append(_ area: NoteOverview.Area, to parent: OverviewNodeID, accentIndex: Int) {
+        func append(_ area: NoteOverview.Area, to parent: OverviewNodeID) {
             guard visited.insert(area.id).inserted else { return }
             let node = OverviewNodeID.area(area.id)
             children[parent, default: []].append(node)
             parents[node] = parent
-            branchAccentIndex[node] = accentIndex
             if let subAreas = areasByParent[area.id] {
                 for child in subAreas {
-                    append(child, to: node, accentIndex: accentIndex)
+                    append(child, to: node)
                 }
             }
         }
 
-        var rootAreaOrdinal = 0
         for area in state.areas where area.parentID == nil || !areaIDs.contains(area.parentID!) || area.parentID == area.id {
-            let accent = rootAreaOrdinal % OverviewMetrics.branchAccentCount
-            rootAreaOrdinal += 1
-            append(area, to: .root, accentIndex: accent)
+            append(area, to: .root)
         }
         // Keep orphaned/cyclic imported metadata reachable without changing it.
         for area in state.areas where !visited.contains(area.id) {
-            let accent = rootAreaOrdinal % OverviewMetrics.branchAccentCount
-            rootAreaOrdinal += 1
-            append(area, to: .root, accentIndex: accent)
+            append(area, to: .root)
         }
 
         for card in state.cards where !excludingCardIDs.contains(card.id) {
@@ -131,9 +122,6 @@ struct OverviewTree {
             let node = OverviewNodeID.card(card.id)
             children[parent, default: []].append(node)
             parents[node] = parent
-            if let accent = branchAccentIndex[parent] {
-                branchAccentIndex[node] = accent
-            }
         }
 
         for (node, list) in children {
@@ -369,7 +357,7 @@ enum OverviewMetrics {
     // MARK: - Typography Scale (Calibrated to MudsUI APCA Hierarchy)
 
     static let outlineRootTitleFont = NSFont.systemFont(ofSize: 26, weight: .semibold)
-    static let outlinePrimaryTopicFont = NSFont.systemFont(ofSize: 15.5, weight: .medium)
+    static let outlinePrimaryTopicFont = NSFont.systemFont(ofSize: 15.5, weight: .regular)
     static let outlineTopicFont = NSFont.systemFont(ofSize: 14.5, weight: .regular)
     static let outlineDetailFont = NSFont.systemFont(ofSize: 12.5, weight: .regular)
     static let outlineMetaFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -656,23 +644,6 @@ enum OverviewMetrics {
     static let warningColor: NSColor = adaptive(light: 0xD9820B, dark: 0xF0AD29)
     static let warningWash: NSColor = adaptive(light: 0xE09A12, dark: 0xF0AD29, lightAlpha: 0.13, darkAlpha: 0.16)
     static let floatingShadow: NSColor = adaptive(light: 0x17181A, dark: 0x000000, lightAlpha: 0.12, darkAlpha: 0.50)
-
-    // Calm Harmonized Branch Accent Dots & Subtle Connectors (6 tones)
-    nonisolated static let branchAccentCount = 6
-    static let branchAccents: [NSColor] = [
-        adaptive(light: 0x3B82F6, dark: 0x60A5FA), // Slate Blue
-        adaptive(light: 0x0D9488, dark: 0x2DD4BF), // Teal
-        adaptive(light: 0x7C3AED, dark: 0xA78BFA), // Violet
-        adaptive(light: 0xD97706, dark: 0xFBBF24), // Amber
-        adaptive(light: 0xE11D48, dark: 0xFB7185), // Rose
-        adaptive(light: 0x059669, dark: 0x34D399)  // Emerald
-    ]
-
-    static func branchAccent(for index: Int?) -> NSColor {
-        guard let index, !branchAccents.isEmpty else { return branchLine }
-        let safe = ((index % branchAccents.count) + branchAccents.count) % branchAccents.count
-        return branchAccents[safe]
-    }
 
     static func isDarkAppearance(_ appearance: NSAppearance?) -> Bool {
         (appearance ?? NSAppearance.currentDrawing()).bestMatch(from: [.darkAqua, .aqua]) == .darkAqua

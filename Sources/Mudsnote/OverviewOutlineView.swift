@@ -25,12 +25,10 @@ struct OverviewFlatRow {
     let hasChildren: Bool
     let isCollapsed: Bool
     let descendantCount: Int
-    let branchAccentIndex: Int?
     let parent: OverviewNodeID?
     let childIndexInParent: Int
     let isLastSibling: Bool
     let ancestorContinuationMask: UInt64
-    let isFirstAfterRoot: Bool
 }
 
 @MainActor
@@ -319,16 +317,15 @@ private final class OverviewOutlineEmptyCellView: NSTableCellView {
 private final class OverviewOutlineRowCellView: NSTableCellView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("OverviewOutlineRowCell")
     // Keep the parent guide outside the child highlight and reserve the hover arrow's hit area.
-    static let indentStep: CGFloat = 24
+    static let indentStep: CGFloat = 28
     static let chevronWidth: CGFloat = 16
     static let iconX: CGFloat = chevronWidth
     static let iconSize: CGFloat = 18
-    static let highlightInset: CGFloat = 5
-    static let textLeading: CGFloat = 38
+    static let highlightInset: CGFloat = 1
+    static let textLeading: CGFloat = 42
     static let guideCenterX: CGFloat = iconX + iconSize / 2
     static let trailingActionReserve: CGFloat = 58
     static let missingBadgeWidth: CGFloat = 34
-    static let primaryTopExtraPadding: CGFloat = 6
 
     override var isFlipped: Bool { true }
 
@@ -346,11 +343,9 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
     private(set) var isMissingFile: Bool = false
     private(set) var hasChildren: Bool = false
     private(set) var isCollapsed: Bool = false
-    private(set) var descendantCount: Int = 0
-    private(set) var branchAccentIndex: Int?
     private(set) var isLastSibling: Bool = false
     private(set) var ancestorContinuationMask: UInt64 = 0
-    private(set) var topPadding: CGFloat = 5
+    private let topPadding: CGFloat = 5
     private(set) var allowsPrimaryAction: Bool = false
     private(set) var isRowHovered: Bool = false
     private(set) var isRowSelected: Bool = false
@@ -416,11 +411,8 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
         self.isMissingFile = isMissingFile
         self.hasChildren = row.hasChildren
         self.isCollapsed = row.isCollapsed
-        self.descendantCount = row.descendantCount
-        self.branchAccentIndex = row.branchAccentIndex
         self.isLastSibling = row.isLastSibling
         self.ancestorContinuationMask = row.ancestorContinuationMask
-        self.topPadding = (row.depth == 0 && !row.isFirstAfterRoot) ? (5 + Self.primaryTopExtraPadding) : 5
         self.allowsPrimaryAction = !isUnassigned
         self.isRowHovered = hovered
         self.isRowSelected = selected
@@ -484,7 +476,7 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
             iconButton.setAccessibilityLabel("进入未归属")
         } else {
             iconButton.image = nil
-            nextTip = "进入「\(title)」"
+            nextTip = "进入「\(title)」" + (isCollapsed ? "（含 \(row.descendantCount) 个下级项）" : "")
             iconButton.setAccessibilityLabel("进入主题 \(title)")
         }
         if lastIconToolTip != nextTip {
@@ -522,7 +514,7 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
 
     private func syncVisibility() {
         foldButton.isHidden = !hasChildren || (!isRowHovered && !NSWorkspace.shared.isVoiceOverEnabled)
-        let showActions = (isRowHovered || isRowSelected) && !isEditingTitle && !isEditingDetail
+        let showActions = (isRowHovered || NSWorkspace.shared.isVoiceOverEnabled) && !isEditingTitle && !isEditingDetail
         moreButton.isHidden = !showActions
         primaryActionButton.isHidden = !showActions || !allowsPrimaryAction
     }
@@ -625,27 +617,15 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
             }
         }
 
-        // 3. Structural topic bullet dot (branch-accented at depth 0, refined neutral deeper).
+        // The halo alone distinguishes folded topics at rest.
         if !isCard && !isUnassigned {
-            let dotRect = iconButton.frame
-            let cx = dotRect.midX
-            let cy = dotRect.midY
+            let marker = iconButton.frame
             if isCollapsed {
-                let haloColor: NSColor = (depth == 0)
-                    ? OverviewMetrics.branchAccent(for: branchAccentIndex).withAlphaComponent(0.18)
-                    : OverviewMetrics.primaryText.withAlphaComponent(0.12)
-                haloColor.setFill()
-                NSBezierPath(ovalIn: NSRect(x: cx - 6.5, y: cy - 6.5, width: 13, height: 13)).fill()
+                OverviewMetrics.selectionFill.setFill()
+                NSBezierPath(ovalIn: marker).fill()
             }
-            let dotSize: CGFloat = depth == 0 ? 6.2 : 5.0
-            let dotColor: NSColor
-            if depth == 0 {
-                dotColor = OverviewMetrics.branchAccent(for: branchAccentIndex)
-            } else {
-                dotColor = (isRowHovered || isRowSelected) ? OverviewMetrics.primaryText : OverviewMetrics.bulletDot
-            }
-            dotColor.setFill()
-            NSBezierPath(ovalIn: NSRect(x: cx - dotSize / 2, y: cy - dotSize / 2, width: dotSize, height: dotSize)).fill()
+            (isRowHovered ? OverviewMetrics.primaryText : OverviewMetrics.bulletDot).setFill()
+            NSBezierPath(ovalIn: marker.insetBy(dx: 6, dy: 6)).fill()
         }
 
         // 4. Inline missing-file warning pill (never alters title text!).
@@ -665,25 +645,6 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
             let size = label.size(withAttributes: attrs)
             label.draw(
                 at: NSPoint(x: badgeRect.midX - size.width / 2, y: badgeRect.midY - size.height / 2),
-                withAttributes: attrs
-            )
-        }
-
-        // 5. Collapsed descendant count pill (visible at rest when collapsed; hides cleanly under hover actions).
-        if isCollapsed && descendantCount > 0 && !isRowHovered && !isRowSelected {
-            let countStr = "\(descendantCount)" as NSString
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: OverviewMetrics.outlineMetaFont,
-                .foregroundColor: OverviewMetrics.tertiaryText
-            ]
-            let textSize = countStr.size(withAttributes: attrs)
-            let pillW = max(20, ceil(textSize.width) + 12)
-            let pillH: CGFloat = 18
-            let pillRect = NSRect(x: rowEndX - pillW - 6, y: firstLineMidY - pillH / 2, width: pillW, height: pillH)
-            OverviewMetrics.hoverFill.setFill()
-            NSBezierPath(roundedRect: pillRect, xRadius: pillH / 2, yRadius: pillH / 2).fill()
-            countStr.draw(
-                at: NSPoint(x: pillRect.midX - textSize.width / 2, y: pillRect.midY - textSize.height / 2),
                 withAttributes: attrs
             )
         }
@@ -899,12 +860,10 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
             hasChildren: toggledRow.hasChildren,
             isCollapsed: isNowCollapsed,
             descendantCount: toggledRow.descendantCount,
-            branchAccentIndex: toggledRow.branchAccentIndex,
             parent: toggledRow.parent,
             childIndexInParent: toggledRow.childIndexInParent,
             isLastSibling: toggledRow.isLastSibling,
-            ancestorContinuationMask: toggledRow.ancestorContinuationMask,
-            isFirstAfterRoot: toggledRow.isFirstAfterRoot
+            ancestorContinuationMask: toggledRow.ancestorContinuationMask
         )
         flatRows[toggledRowIndex] = updatedToggled
 
@@ -1077,9 +1036,7 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
         let font = (rowModel.depth == 0 && !isCard)
             ? OverviewMetrics.outlinePrimaryTopicFont
             : OverviewMetrics.outlineTopicFont
-        let topPad: CGFloat = (rowModel.depth == 0 && !rowModel.isFirstAfterRoot)
-            ? (5 + OverviewOutlineRowCellView.primaryTopExtraPadding)
-            : 5
+        let topPad: CGFloat = 5
 
         // O(1) fast path avoids CoreText completely for 95%+ of real outline items!
         let titleH: CGFloat
@@ -1122,12 +1079,10 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
             hasChildren: rootChildCount > 0,
             isCollapsed: false,
             descendantCount: index.tree.descendantCounts[focusedRoot] ?? 0,
-            branchAccentIndex: nil,
             parent: nil,
             childIndexInParent: 0,
             isLastSibling: true,
-            ancestorContinuationMask: 0,
-            isFirstAfterRoot: false
+            ancestorContinuationMask: 0
         ))
 
         if rootChildCount == 0 {
@@ -1139,12 +1094,10 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
                 hasChildren: false,
                 isCollapsed: false,
                 descendantCount: 0,
-                branchAccentIndex: nil,
                 parent: focusedRoot,
                 childIndexInParent: 0,
                 isLastSibling: true,
-                ancestorContinuationMask: 0,
-                isFirstAfterRoot: true
+                ancestorContinuationMask: 0
             ))
         } else {
             appendVisibleChildren(of: focusedRoot, depth: 0, ancestorMask: 0, into: &rows)
@@ -1167,7 +1120,6 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
             let childCount = tree.directChildCounts[child] ?? 0
             let isFolded = collapsed.contains(child)
             let isLast = (childIdx == lastIndex)
-            let isFirstAfterRoot = (depth == 0 && childIdx == 0)
             rows.append(OverviewFlatRow(
                 node: child,
                 isRootHeader: false,
@@ -1176,12 +1128,10 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
                 hasChildren: childCount > 0,
                 isCollapsed: isFolded,
                 descendantCount: tree.descendantCounts[child] ?? childCount,
-                branchAccentIndex: tree.branchAccentIndex[child],
                 parent: parent,
                 childIndexInParent: childIdx,
                 isLastSibling: isLast,
-                ancestorContinuationMask: ancestorMask,
-                isFirstAfterRoot: isFirstAfterRoot
+                ancestorContinuationMask: ancestorMask
             ))
             if childCount > 0 && !isFolded {
                 let nextMask: UInt64 = depth < 64

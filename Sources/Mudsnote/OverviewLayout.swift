@@ -6,7 +6,6 @@ struct OverviewMapNode {
     let parentID: OverviewNodeID?
     let depth: Int
     let side: CGFloat
-    let branchAccentIndex: Int?
     let frame: CGRect
     let textRect: CGRect
     let detailRect: CGRect
@@ -24,14 +23,21 @@ struct OverviewMapNode {
     let descendantCount: Int
     let isCollapsed: Bool
     let allowsChild: Bool
+
+    var connectorY: CGFloat { Self.connectorY(frame: frame, depth: depth) }
+
+    static func connectorY(frame: CGRect, depth: Int) -> CGFloat {
+        frame.minY + connectorOffset(height: frame.height, depth: depth)
+    }
+
+    static func connectorOffset(height: CGFloat, depth: Int) -> CGFloat {
+        depth >= 2 ? height - 2 : height / 2
+    }
 }
 
 struct OverviewMapEdge {
     let parentID: OverviewNodeID
     let childID: OverviewNodeID
-    let depth: Int
-    let side: CGFloat
-    let branchAccentIndex: Int?
     let start: CGPoint
     let end: CGPoint
     let bounds: CGRect
@@ -286,7 +292,7 @@ struct OverviewMapLayout {
                 } else if isUnassigned {
                     iconLeading = 20
                 } else {
-                    iconLeading = 14 // Semantic branch color dot
+                    iconLeading = 0
                 }
             } else {
                 font = OverviewMetrics.mapLeafFont
@@ -298,14 +304,13 @@ struct OverviewMapLayout {
             }
 
             let availableTitleWidth = max(60, maxTextWidth - iconLeading - trailingBadgeReserve)
-            let detailIndent: CGFloat = (depth == 1 && !isCard && !isUnassigned) ? iconLeading : 0
             let titleSize = OverviewMetrics.measureText(title, maxWidth: availableTitleWidth, font: font, lineHeight: lineHeight)
             let detailSize = details.isEmpty
                 ? .zero
-                : OverviewMetrics.measureText(details, maxWidth: max(60, maxTextWidth - detailIndent), font: OverviewMetrics.mapDetailFont, lineHeight: 17)
+                : OverviewMetrics.measureText(details, maxWidth: maxTextWidth, font: OverviewMetrics.mapDetailFont, lineHeight: 17)
 
             let titleRowWidth = titleSize.width + iconLeading + trailingBadgeReserve
-            let contentWidth = max(titleRowWidth, detailSize.width + detailIndent)
+            let contentWidth = max(titleRowWidth, detailSize.width)
             let width = max(64, contentWidth + horizontalPadding * 2)
             let detailGap: CGFloat = detailSize.height > 0 ? 4 : 0
             let height = titleSize.height + detailGap + detailSize.height + verticalPadding * 2
@@ -341,7 +346,7 @@ struct OverviewMapLayout {
         func measureSubtree(_ node: OverviewNodeID, depth: Int) -> SubtreeMetrics {
             let measured = measureNode(node, depth: depth)
             let h = measured.size.height
-            let anchorOff = h / 2 // Universal midY alignment across all node types & depths
+            let anchorOff = OverviewMapNode.connectorOffset(height: h, depth: depth)
             let children = visibleChildren(of: node)
             guard !children.isEmpty else {
                 let m = SubtreeMetrics(span: h, anchor: anchorOff, children: [])
@@ -385,7 +390,7 @@ struct OverviewMapLayout {
 
         var rawNodes: [RawNode] = []
         rawNodes.reserveCapacity(estimatedNodes)
-        var rawLinks: [(parent: OverviewNodeID, child: OverviewNodeID, side: CGFloat, depth: Int)] = []
+        var rawLinks: [(parent: OverviewNodeID, child: OverviewNodeID, side: CGFloat)] = []
         rawLinks.reserveCapacity(estimatedNodes)
 
         // Generous horizontal gaps guarantee fold & add badges NEVER collide with child nodes.
@@ -400,13 +405,13 @@ struct OverviewMapLayout {
         func place(_ node: OverviewNodeID, parent: OverviewNodeID?, x: CGFloat, top: CGFloat, depth: Int, side: CGFloat) {
             let m = metricsByNode[node]!
             let measured = measuredByNode[node]!
-            let anchorOff = measured.size.height / 2
+            let anchorOff = OverviewMapNode.connectorOffset(height: measured.size.height, depth: depth)
             let rect = CGRect(x: x, y: top + m.anchor - anchorOff, width: measured.size.width, height: measured.size.height)
             rawNodes.append(RawNode(id: node, parentID: parent, depth: depth, side: side, frame: rect, measured: measured))
 
             let gap = horizontalGap(for: depth)
             for (child, childOffset) in m.children {
-                rawLinks.append((node, child, side, depth))
+                rawLinks.append((node, child, side))
                 let childSize = measuredByNode[child]!.size
                 let childX = side > 0 ? x + measured.size.width + gap : x - gap - childSize.width
                 place(child, parent: node, x: childX, top: top + childOffset, depth: depth + 1, side: side)
@@ -444,7 +449,7 @@ struct OverviewMapLayout {
             let last = offsets.last!
             let center = (first.1 + metricsByNode[first.0]!.anchor + last.1 + metricsByNode[last.0]!.anchor) / 2
             for (child, offset) in offsets {
-                rawLinks.append((root, child, side, 0))
+                rawLinks.append((root, child, side))
                 let childSize = measuredByNode[child]!.size
                 let childX = side > 0 ? rootMeasured.size.width + rootGap : -rootGap - childSize.width
                 place(child, parent: root, x: childX, top: offset - center, depth: 1, side: side)
@@ -475,7 +480,6 @@ struct OverviewMapLayout {
             let hasChildren = childCount > 0
             let isCollapsed = collapsed.contains(raw.id) && raw.id != root
             let allowsChild = !isUnassigned && !isCard
-            let branchAccent = raw.depth == 0 ? nil : tree.branchAccentIndex[raw.id]
 
             let textWidth = max(1, frame.width - measured.horizontalPadding * 2 - measured.iconLeading - measured.trailingBadgeReserve)
             let textRect = CGRect(
@@ -499,7 +503,7 @@ struct OverviewMapLayout {
 
             let detailRect: CGRect
             if measured.detailSize.height > 0 {
-                let detailX = frame.minX + measured.horizontalPadding + (raw.depth == 1 && !isCard && !isUnassigned ? measured.iconLeading : 0)
+                let detailX = frame.minX + measured.horizontalPadding
                 detailRect = CGRect(
                     x: detailX,
                     y: textRect.maxY + 4,
@@ -510,8 +514,7 @@ struct OverviewMapLayout {
                 detailRect = .zero
             }
 
-            // Universal midY anchor for fold & add badges.
-            let anchorY = frame.midY
+            let anchorY = OverviewMapNode.connectorY(frame: frame, depth: raw.depth)
             let foldBadgeRect: CGRect
             if raw.depth > 0 && hasChildren {
                 let displayCount = max(childCount, descendantCount)
@@ -551,7 +554,6 @@ struct OverviewMapLayout {
                 parentID: raw.parentID,
                 depth: raw.depth,
                 side: raw.side,
-                branchAccentIndex: branchAccent,
                 frame: frame,
                 textRect: textRect,
                 detailRect: detailRect,
@@ -574,7 +576,7 @@ struct OverviewMapLayout {
             order.append(raw.id)
         }
 
-        // Smooth organic cubic Bézier S-curves connecting midY -> midY.
+        // Deep branches connect at the underline, including when a title wraps.
         // Stored as flat endpoints (zero per-edge CGPath allocations or Bezier root-finding!).
         var edges: [OverviewMapEdge] = []
         edges.reserveCapacity(rawLinks.count)
@@ -582,8 +584,8 @@ struct OverviewMapLayout {
             guard let pIdx = nodeIndexByID[link.parent], let cIdx = nodeIndexByID[link.child] else { continue }
             let parent = nodes[pIdx]
             let child = nodes[cIdx]
-            let startY = parent.frame.midY
-            let endY = child.frame.midY
+            let startY = parent.connectorY
+            let endY = child.connectorY
             let startX = link.side > 0 ? parent.frame.maxX : parent.frame.minX
             let endX = link.side > 0 ? child.frame.minX : child.frame.maxX
 
@@ -598,9 +600,6 @@ struct OverviewMapLayout {
             edges.append(OverviewMapEdge(
                 parentID: link.parent,
                 childID: link.child,
-                depth: link.depth,
-                side: link.side,
-                branchAccentIndex: child.branchAccentIndex,
                 start: start,
                 end: end,
                 bounds: edgeBounds

@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-31 — v1.3.5 macOS outline and mind map
+
+- Problem — Branch colors, persistent counts and repeated node boxes competed with topic titles.
+- Fix — Use neutral outline dots with 28-point indentation and move folded counts into tooltips. Draw a high-contrast map root, lightly filled main branches and underlined descendants connected by rounded gray lines.
+- Lesson — Use the same anchor for subtree placement, edges and controls when the connection moves below the text.
+
 ## 2026-12-31 — v1.3.4 macOS overview outline
 
 - Problem — Repeated arrows and halos made nested topics hard to scan.

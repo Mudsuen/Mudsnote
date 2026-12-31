@@ -661,7 +661,7 @@ final class OverviewMindMapCanvas: NSView {
 
         // 1. Batched organic Bézier connector curves (O(visible) via spatial grid).
         mapLayout.spatialGrid.queryEdgeIndices(in: dirtyRect, into: &visibleEdgeIndices)
-        drawVisibleEdges(in: ctx, dirtyRect: dirtyRect, layout: mapLayout, isDark: isDark)
+        drawVisibleEdges(in: ctx, dirtyRect: dirtyRect, layout: mapLayout)
 
         let draggedID: OverviewNodeID?
         let dropPlacement: OverviewMindMapDropPlacement?
@@ -767,79 +767,34 @@ final class OverviewMindMapCanvas: NSView {
     private func drawVisibleEdges(
         in ctx: CGContext,
         dirtyRect: CGRect,
-        layout: OverviewMapLayout,
-        isDark: Bool
+        layout: OverviewMapLayout
     ) {
         guard !visibleEdgeIndices.isEmpty else { return }
-
-        struct EdgeBucketKey: Hashable {
-            let depthTier: UInt8 // 0 = root->L1, 1 = L1->L2, 2 = deep
-            let accentIndex: Int8 // -1 = neutral/unassigned, 0..<6 = branch accent
-            let isDashed: Bool
-        }
-
-        var buckets: [EdgeBucketKey: [OverviewMapEdge]] = [:]
-        buckets.reserveCapacity(12)
-
-        for idx in visibleEdgeIndices {
-            let edge = layout.edges[idx]
-            guard edge.bounds.intersects(dirtyRect) else { continue }
-            let tier: UInt8 = edge.depth == 0 ? 0 : (edge.depth == 1 ? 1 : 2)
-            let accent: Int8 = edge.branchAccentIndex.map { Int8($0) } ?? -1
-            let isDashed = edge.childID == .unassigned || edge.parentID == .unassigned
-            let key = EdgeBucketKey(depthTier: tier, accentIndex: accent, isDashed: isDashed)
-            buckets[key, default: []].append(edge)
-        }
-
         ctx.saveGState()
-        ctx.setLineCap(.round)
+        ctx.setLineCap(.butt)
         ctx.setLineJoin(.round)
-
-        for (key, groupEdges) in buckets {
-            let lineWidth: CGFloat
-            let alpha: CGFloat
-            switch key.depthTier {
-            case 0:
-                lineWidth = 2.0
-                alpha = isDark ? 0.50 : 0.44
-            case 1:
-                lineWidth = 1.5
-                alpha = isDark ? 0.36 : 0.32
-            default:
-                lineWidth = 1.25
-                alpha = isDark ? 0.28 : 0.24
-            }
-
-            let strokeColor: NSColor
-            if key.accentIndex >= 0 {
-                strokeColor = OverviewMetrics.branchAccent(for: Int(key.accentIndex)).withAlphaComponent(alpha)
-            } else {
-                strokeColor = OverviewMetrics.branchLine
-            }
-
-            ctx.setStrokeColor(strokeColor.cgColor)
-            ctx.setLineWidth(lineWidth)
-            if key.isDashed {
-                ctx.setLineDash(phase: 0, lengths: [4, 3])
-            } else {
-                ctx.setLineDash(phase: 0, lengths: [])
-            }
-            for edge in groupEdges {
-                ctx.move(to: edge.start)
-                if abs(edge.start.y - edge.end.y) < 0.5 {
-                    ctx.addLine(to: edge.end)
-                } else {
-                    let ctrlOffset = abs(edge.end.x - edge.start.x) * 0.48
-                    ctx.addCurve(
-                        to: edge.end,
-                        control1: CGPoint(x: edge.start.x + edge.side * ctrlOffset, y: edge.start.y),
-                        control2: CGPoint(x: edge.end.x - edge.side * ctrlOffset, y: edge.end.y)
-                    )
+        ctx.setLineWidth(1.5)
+        ctx.setStrokeColor(OverviewMetrics.branchLine.cgColor)
+        // Stroke shared trunks together so overlapping segments keep a uniform tint.
+        for dashed in [false, true] {
+            ctx.setLineDash(phase: 0, lengths: dashed ? [4, 3] : [])
+            for idx in visibleEdgeIndices {
+                let edge = layout.edges[idx]
+                guard edge.bounds.intersects(dirtyRect),
+                      dashed == (edge.childID == .unassigned || edge.parentID == .unassigned) else { continue }
+                let a = edge.start, b = edge.end
+                let midX = (a.x + b.x) / 2
+                let radius = min(10, abs(b.y - a.y) / 2, abs(midX - a.x))
+                ctx.move(to: a)
+                if radius > 0 {
+                    let bend = CGPoint(x: midX, y: b.y)
+                    ctx.addArc(tangent1End: CGPoint(x: midX, y: a.y), tangent2End: bend, radius: radius)
+                    ctx.addArc(tangent1End: bend, tangent2End: b, radius: radius)
                 }
+                ctx.addLine(to: b)
             }
             ctx.strokePath()
         }
-
         ctx.restoreGState()
     }
 
@@ -871,72 +826,23 @@ final class OverviewMindMapCanvas: NSView {
 
         let bgPath = CGPath(roundedRect: node.frame, cornerWidth: radius, cornerHeight: radius, transform: nil)
 
-        // 1. Node surface fill & hairline border (MudsUI Paper, Ink, and Hairlines).
         if node.depth == 0 {
-            ctx.saveGState()
-            ctx.setShadow(
-                offset: CGSize(width: 0, height: -3),
-                blur: 12,
-                color: NSColor.black.withAlphaComponent(isDark ? 0.38 : 0.12).cgColor
-            )
             ctx.addPath(bgPath)
             ctx.setFillColor(OverviewMetrics.rootFill.cgColor)
             ctx.fillPath()
-            ctx.restoreGState()
-        } else if node.isUnassigned {
-            ctx.addPath(bgPath)
-            ctx.setFillColor((isHovered ? OverviewMetrics.topicFill : OverviewMetrics.surface2).cgColor)
-            ctx.fillPath()
-            ctx.saveGState()
-            ctx.setLineDash(phase: 0, lengths: [4, 3])
-            ctx.addPath(bgPath)
-            ctx.setStrokeColor((isHovered ? OverviewMetrics.edgeStrong : OverviewMetrics.edge).cgColor)
-            ctx.setLineWidth(1)
-            ctx.strokePath()
-            ctx.restoreGState()
-        } else if node.isCard {
-            ctx.addPath(bgPath)
-            ctx.setFillColor(OverviewMetrics.topicFill.cgColor)
-            ctx.fillPath()
-            if isHovered {
-                ctx.addPath(bgPath)
-                ctx.setFillColor(OverviewMetrics.hoverFill.cgColor)
-                ctx.fillPath()
-            }
-            ctx.addPath(bgPath)
-            ctx.setStrokeColor((isHovered ? OverviewMetrics.edgeStrong : OverviewMetrics.edge).cgColor)
-            ctx.setLineWidth(1)
-            ctx.strokePath()
-        } else if node.depth == 1 {
-            ctx.addPath(bgPath)
-            ctx.setFillColor(OverviewMetrics.topicFill.cgColor)
-            ctx.fillPath()
-            if isHovered {
-                ctx.addPath(bgPath)
-                ctx.setFillColor(OverviewMetrics.hoverFill.cgColor)
-                ctx.fillPath()
-            }
-            ctx.addPath(bgPath)
-            ctx.setStrokeColor((isHovered ? OverviewMetrics.edgeStrong : OverviewMetrics.edge).cgColor)
-            ctx.setLineWidth(1)
-            ctx.strokePath()
-
-            // Subtle top specular hairline matching MudsUI paper cards.
-            let specY = node.frame.minY + 0.75
-            ctx.setStrokeColor(OverviewMetrics.edgeHighlight.cgColor)
-            ctx.setLineWidth(0.75)
-            ctx.move(to: CGPoint(x: node.frame.minX + radius, y: specY))
-            ctx.addLine(to: CGPoint(x: node.frame.maxX - radius, y: specY))
-            ctx.strokePath()
         } else {
-            // Depth >= 2 subtopic: airy, calm pill — crisp surface2 at rest, lifts cleanly on hover.
-            ctx.addPath(bgPath)
-            ctx.setFillColor((isHovered || isActive ? OverviewMetrics.topicFill : OverviewMetrics.surface2).cgColor)
-            ctx.fillPath()
-            ctx.addPath(bgPath)
-            ctx.setStrokeColor((isHovered || isActive ? OverviewMetrics.edgeStrong : OverviewMetrics.edge).cgColor)
-            ctx.setLineWidth(0.75)
-            ctx.strokePath()
+            if node.depth == 1 || isHovered {
+                ctx.addPath(bgPath)
+                ctx.setFillColor((isHovered ? OverviewMetrics.selectionFill : OverviewMetrics.hoverFill).cgColor)
+                ctx.fillPath()
+            }
+            if node.depth >= 2 {
+                ctx.setStrokeColor(OverviewMetrics.branchLine.cgColor)
+                ctx.setLineWidth(1.5)
+                ctx.move(to: CGPoint(x: node.frame.minX, y: node.connectorY))
+                ctx.addLine(to: CGPoint(x: node.frame.maxX, y: node.connectorY))
+                ctx.strokePath()
+            }
         }
 
         // 2. Search highlight / Drop target / Active focus ring.
@@ -967,7 +873,7 @@ final class OverviewMindMapCanvas: NSView {
             ctx.strokePath()
         }
 
-        // 3. Leading semantic visual cue (branch accent dot, note icon well, or unassigned tray icon).
+        // 3. Leading semantic visual cue (note icon well, or unassigned tray icon).
         do {
             if node.isCard {
                 let chipSize: CGFloat = 18
@@ -1032,16 +938,6 @@ final class OverviewMindMapCanvas: NSView {
                     )
                     drawCGImageFlipped(cgImg, in: iconRect, ctx: ctx)
                 }
-            } else if node.depth == 1 {
-                let dotSize: CGFloat = 6.5
-                let dotRect = CGRect(
-                    x: node.textRect.minX - 14,
-                    y: node.textRect.minY + (min(21, node.textRect.height) - dotSize) / 2,
-                    width: dotSize,
-                    height: dotSize
-                )
-                ctx.setFillColor(OverviewMetrics.branchAccent(for: node.branchAccentIndex).cgColor)
-                ctx.fillEllipse(in: dotRect)
             }
 
             // 4. Cached CoreText Title & Details.
@@ -1121,11 +1017,8 @@ final class OverviewMindMapCanvas: NSView {
             let pillPath = CGPath(roundedRect: bRect, cornerWidth: bRect.height / 2, cornerHeight: bRect.height / 2, transform: nil)
 
             if node.isCollapsed {
-                let accent = node.branchAccentIndex.map { OverviewMetrics.branchAccent(for: $0) }
-                let fillColor = isBadgeHovered
-                    ? (accent?.withAlphaComponent(0.24) ?? OverviewMetrics.selectionFill)
-                    : (accent?.withAlphaComponent(0.14) ?? OverviewMetrics.raisedSurface)
-                let strokeColor = accent?.withAlphaComponent(isBadgeHovered ? 0.7 : 0.45) ?? OverviewMetrics.edgeStrong
+                let fillColor = isBadgeHovered ? OverviewMetrics.selectionFill : OverviewMetrics.raisedSurface
+                let strokeColor = OverviewMetrics.edgeStrong
 
                 ctx.addPath(pillPath)
                 ctx.setFillColor(fillColor.cgColor)
@@ -1138,7 +1031,7 @@ final class OverviewMindMapCanvas: NSView {
                 let countLabel = "\(max(node.childCount, node.descendantCount))" as NSString
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: OverviewMetrics.mapBadgeFont,
-                    .foregroundColor: accent ?? OverviewMetrics.controlActiveText
+                    .foregroundColor: OverviewMetrics.controlActiveText
                 ]
                 let size = countLabel.size(withAttributes: attrs)
                 countLabel.draw(

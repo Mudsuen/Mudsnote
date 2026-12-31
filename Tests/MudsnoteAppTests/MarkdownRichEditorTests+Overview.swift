@@ -467,6 +467,15 @@ extension MarkdownRichEditorTests {
         let noteFrame = try #require(map.frames[.card(assigned)])
         #expect(parentFrame.maxX <= childFrame.minX && childFrame.maxX <= noteFrame.minX)
 
+        let incoming = try #require(map.edges.first { $0.childID == .area(child.id) })
+        let outgoing = try #require(map.edges.first { $0.childID == .card(assigned) })
+        let topic = try #require(map.nodes.first { $0.id == .area(child.id) })
+        #expect(incoming.start.y == parentFrame.midY)
+        #expect(incoming.end.y == childFrame.maxY - 2)
+        #expect(incoming.end.y == outgoing.start.y)
+        #expect(topic.foldBadgeRect.midY == outgoing.start.y)
+        #expect(outgoing.end.y == noteFrame.maxY - 2)
+
         let folded = OverviewMapLayout.make(index: index, collapsed: [.area(parent)], structure: .right)
         #expect(folded.frames[.area(parent)] != nil)
         #expect(folded.frames[.area(child.id)] == nil && folded.frames[.card(assigned)] == nil)
