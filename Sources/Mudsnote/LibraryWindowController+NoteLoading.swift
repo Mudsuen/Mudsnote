@@ -23,7 +23,7 @@ extension LibraryWindowController {
     }
 
     func load(note: NoteSearchResult) {
-        if isShowingOverview || selectedURL?.standardizedFileURL != note.url.standardizedFileURL {
+        if pendingGalleryEdit?.url != note.url.standardizedFileURL && (isShowingOverview || selectedURL?.standardizedFileURL != note.url.standardizedFileURL) {
             guard beginLibraryPageNavigation(), leaveOverview() else { return }
         }
         if selectedScope == .trash, !isTrashURL(note.url) {
@@ -152,6 +152,7 @@ extension LibraryWindowController {
             let cached = cacheLoadedNote(loaded, for: note, fileModifiedAt: fileModifiedAt)
             applyLoadedNote(cached, for: note)
         case .failure(let error):
+            pendingGalleryEdit = nil
             let fallbackURL = noteLoadFallbackURL
             noteLoadFallbackURL = nil
             setSelectedURLForLibrary(fallbackURL)
@@ -230,5 +231,6 @@ extension LibraryWindowController {
         updateToolbarActionState()
         refreshNoteLinks(for: note.url, body: cached.loaded.body)
         prefetchAdjacentNotes(around: note)
+        mountGalleryEditorIfReady(for: note.url)
     }
 }

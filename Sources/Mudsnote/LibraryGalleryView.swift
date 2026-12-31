@@ -67,6 +67,12 @@ final class LibraryWaterfallLayout: NSCollectionViewLayout {
     private let stripHeight: CGFloat = 256
     private var contentSize: CGSize = .zero
     private var lastPreparedWidth: CGFloat = 0
+    var editingPath: IndexPath? {
+        didSet {
+            resetPreparedGeometry()
+            invalidateLayout()
+        }
+    }
 
     func resetPreparedGeometry() {
         lastPreparedWidth = 0
@@ -130,7 +136,7 @@ final class LibraryWaterfallLayout: NSCollectionViewLayout {
 
             for item in 0..<itemCount {
                 let indexPath = IndexPath(item: item, section: section)
-                let cardH = heights.indices.contains(item) ? heights[item] : 96
+                let cardH = indexPath == editingPath ? GalleryInlineEditor.height : (heights.indices.contains(item) ? heights[item] : 96)
                 let attr = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
                 attr.frame = CGRect(x: cardX, y: cursorY, width: colWidth, height: cardH)
                 sectionAttrs.append(attr)
@@ -214,9 +220,28 @@ final class LibraryGalleryCollectionView: NSCollectionView {
     var onKeyCommand: ((LibraryNoteKeyCommand) -> Bool)?
     var onContextMenu: ((IndexPath) -> NSMenu?)?
     var onEscape: (() -> Bool)?
+    var onEdit: ((IndexPath, Bool) -> Void)?
+    weak var inlineEditor: GalleryInlineEditor?
+
+    override func layout() {
+        super.layout()
+        positionInlineEditor()
+    }
+
+    func positionInlineEditor() {
+        guard let inlineEditor, let clip = inlineEditor.superview,
+              let frame = collectionViewLayout?.layoutAttributesForItem(at: inlineEditor.path)?.frame else { return }
+        inlineEditor.frame = convert(frame, to: clip)
+    }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 2, let path = indexPathForItem(at: point) {
+            let label = (item(at: path) as? LibraryGalleryItem)?.previewTextLabel
+            let body = label.map { !$0.isHidden && $0.bounds.contains($0.convert(point, from: self)) } ?? false
+            onEdit?(path, body)
+            return
+        }
         let card = indexPathForItem(at: point).flatMap { item(at: $0) as? LibraryGalleryItem }
         card?.isPointerDown = true
         defer { card?.isPointerDown = false }

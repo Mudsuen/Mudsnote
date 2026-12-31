@@ -253,6 +253,84 @@ struct LibraryNavigationAndUXRegressionTests {
         #expect(isMonochrome(item.pinBadgeView.contentTintColor))
     }
 
+    @Test func galleryDoubleClickEditsInPlaceAndRestoresTheList() async throws {
+        let (root, suite, defaults, store) = try makeFixture(prefix: "gallery-inline")
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        for index in 0..<12 {
+            _ = try store.saveNewNote(title: "项目记录 \(index)", body: "本周进展与**后续计划**。", tags: ["工作"])
+        }
+        let controller = LibraryWindowController(noteStore: store, onOpenInSeparateWindow: { _ in }, onSave: { _ in }, onClose: {})
+        defer { controller.close() }
+        controller.showWindowAndFocus()
+        controller.showNotesStream()
+        await controller.waitForActiveNoteLoadForLibrary()
+        let window = try #require(controller.window)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let grid = controller.galleryCollectionView
+        let path = IndexPath(item: 1, section: 0)
+        let note = try #require(controller.galleryNote(at: path))
+        let frame = try #require(grid.collectionViewLayout?.layoutAttributesForItem(at: path)?.frame)
+        let preview = try #require((grid.item(at: path) as? LibraryGalleryItem)?.previewTextLabel)
+        let history = controller.pageBackStack.count
+        let event = try #require(NSEvent.mouseEvent(with: .leftMouseDown,
+            location: preview.convert(NSPoint(x: 4, y: preview.bounds.midY), to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
+        window.sendEvent(event)
+        await controller.waitForActiveNoteLoadForLibrary()
+        window.contentView?.layoutSubtreeIfNeeded()
+        let host = try #require(controller.galleryEditor)
+        #expect(controller.isShowingWaterfallCanvas && controller.pageBackStack.count == history)
+        #expect(controller.editorTextView.isDescendant(of: host))
+        #expect(window.firstResponder === controller.editorTextView)
+        #expect(host.frame.height > frame.height)
+        #expect(controller.editorTextView.string.contains(note.title))
+        #expect(controller.editorTextView.selectedRange().location == controller.editorTextView.string.utf16.count)
+        controller.editorTextView.insertText(" 已完成", replacementRange: controller.editorTextView.selectedRange())
+        #expect(controller.isDirty)
+        controller.autosaveCurrentNote()
+        controller.drainBackgroundAutosaves()
+        #expect(controller.galleryEditor === host)
+        host.doneButton.performClick(nil)
+        #expect(controller.galleryEditor == nil && controller.isShowingWaterfallCanvas)
+        #expect(controller.editorStackView?.superview === controller.regularEditorView)
+        #expect(controller.pageBackStack.count == history)
+        let saved = try store.loadNote(at: note.url)
+        #expect(saved.body.contains("已完成") && saved.body.contains("**后续计划**"))
+        #expect(saved.tags.contains("工作"))
+        #expect(controller.gallerySections.flatMap(\.notes).contains { $0.url == note.url && $0.snippet.contains("已完成") })
+        let anotherPath = IndexPath(item: 4, section: 0)
+        grid.scrollToItems(at: [anotherPath], scrollPosition: .centeredVertically)
+        let origin = grid.visibleRect.origin
+        controller.beginGalleryEdit(at: anotherPath)
+        await controller.waitForActiveNoteLoadForLibrary()
+        #expect(controller.galleryEditor != nil)
+        let oldTitle = try #require(controller.galleryNote(at: anotherPath)?.title)
+        #expect(controller.editorTextView.selectedRange().location == oldTitle.utf16.count)
+        controller.editorTextView.insertText(" 更新", replacementRange: controller.editorTextView.selectedRange())
+        let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        window.sendEvent(escape)
+        #expect(controller.galleryEditor == nil && controller.isShowingWaterfallCanvas)
+        #expect(abs(grid.visibleRect.origin.y - origin.y) <= 1)
+        let renamed = try #require(controller.selectedURL)
+        #expect(try store.loadNote(at: renamed).title == oldTitle + " 更新")
+        grid.scroll(.zero)
+        controller.beginGalleryEdit(at: IndexPath(item: 0, section: 0))
+        await controller.waitForActiveNoteLoadForLibrary()
+        #expect(controller.galleryEditor != nil)
+        let next = try #require(grid.collectionViewLayout?.layoutAttributesForItem(at: path)?.frame)
+        let outside = try #require(NSEvent.mouseEvent(with: .leftMouseDown,
+            location: grid.convert(NSPoint(x: next.midX, y: next.midY), to: nil), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        window.sendEvent(outside)
+        #expect(controller.galleryEditor == nil && grid.selectionIndexPaths == [path])
+        controller.openWaterfallNoteInEditor(at: note.url)
+        #expect(!controller.isShowingWaterfallCanvas && controller.editorStackView?.isHidden == false)
+    }
+
     @Test func galleryHeightCacheTracksWidthContentAndImageSlotAcrossFilters() throws {
         let root = URL(fileURLWithPath: "/fixture")
         let date = Date()

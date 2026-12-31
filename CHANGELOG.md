@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-31 — v1.3.8 macOS inline card editing
+
+- Problem — Double-clicking a note card left the stream and opened a separate reading view.
+- Fix — Expand the card in place with the existing rich editor. Save on Done, Escape or an outside click. Keep the open button and Return for full-page editing.
+- Lesson — Keep the editor independent of recycled collection items and defer reordering while autosave is active.
+
 ## 2026-12-31 — v1.3.7 macOS note stream responsiveness
 
 - Problem — Selecting a card scanned the whole list and loaded a hidden editor. Filtering rebuilt classifications and repeated text layout.

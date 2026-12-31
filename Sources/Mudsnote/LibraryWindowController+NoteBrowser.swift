@@ -466,7 +466,7 @@ extension LibraryWindowController {
     }
 
     func selectSmartCategory(_ category: LibrarySmartCategoryID) {
-        guard selectedSmartCategory != category else { return }
+        guard selectedSmartCategory != category, finishGalleryEdit() else { return }
         selectedSmartCategory = category
         reloadGalleryData()
     }
@@ -543,6 +543,8 @@ extension LibraryWindowController {
     }
 
     func reloadGalleryData(force: Bool = false) {
+        // Autosaves can rename or reorder a note. Keep the live editing slot stable until Done.
+        if galleryEditor != nil { lastGalleryReloadSignature = nil; return }
         guard noteListViewMode == .gallery || isShowingWaterfallCanvas else { return }
         guard !isShowingOverview else {
             lastGalleryReloadSignature = nil
@@ -667,6 +669,7 @@ extension LibraryWindowController {
     }
 
     func synchronizeGallerySelectionFromTable() {
+        guard galleryEditor == nil else { return }
         guard (noteListViewMode == .gallery || isShowingWaterfallCanvas), hasRequestedWindowPresentation else { return }
         let selectedPaths = Set(tableView.selectedRowIndexes.compactMap { row in
             note(at: row)?.url.standardizedFileURL.path
@@ -705,15 +708,6 @@ extension LibraryWindowController {
             return nil
         }
         return noteContextMenuForLibrary(row: row)
-    }
-
-    @objc
-    func galleryDoubleClicked(_ sender: NSClickGestureRecognizer) {
-        let location = sender.location(in: galleryCollectionView)
-        guard let indexPath = galleryCollectionView.indexPathForItem(at: location) else { return }
-        galleryCollectionView.selectionIndexPaths = [indexPath]
-        synchronizeTableSelectionFromGallery()
-        openSelectedGalleryNoteInList()
     }
 
     func handleGalleryKeyCommand(_ command: LibraryNoteKeyCommand) -> Bool {

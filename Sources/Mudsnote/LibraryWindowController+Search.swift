@@ -17,6 +17,7 @@ extension LibraryWindowController {
     }
 
     func focusSearchForLibrary(searchesAllNotes: Bool = false, prefersSidebarField: Bool = false) {
+        guard finishGalleryEdit() else { return }
         if isShowingOverview {
             showLibraryNavigationPage(.list, scope: .all)
             guard !isShowingOverview else { return }

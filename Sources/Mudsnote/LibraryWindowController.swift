@@ -492,6 +492,9 @@ final class LibraryWindowController: NSWindowController,
     weak var sidebarNoteListView: NSView?
 
     weak var editorStackView: NSStackView?
+    var editorHomeConstraints: [NSLayoutConstraint] = []
+    var pendingGalleryEdit: (url: URL, body: Bool)?
+    var galleryEditor: GalleryInlineEditor?
     var editorFooterInsetConstraint: NSLayoutConstraint?
 
     var pinnedRelationsWidthConstraint: NSLayoutConstraint?

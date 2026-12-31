@@ -149,6 +149,7 @@ extension LibraryWindowController {
     }
 
     func setNoteListViewModeForLibrary(_ mode: LibraryNoteViewMode) {
+        guard finishGalleryEdit() else { return }
         let openingSelection = mode == .list && isShowingWaterfallCanvas && !galleryCollectionView.selectionIndexPaths.isEmpty
         defer {
             if openingSelection, !isShowingWaterfallCanvas,
@@ -218,7 +219,7 @@ extension LibraryWindowController {
             waterfallContainerView?.alphaValue = 1
             galleryScrollView.isHidden = false
             galleryScrollView.alphaValue = 1
-            editorStackView.isHidden = true
+            editorStackView.isHidden = galleryEditor == nil
         } else {
             editorStackView.isHidden = false
             editorStackView.alphaValue = 1

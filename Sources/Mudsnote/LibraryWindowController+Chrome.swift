@@ -462,10 +462,9 @@ extension LibraryWindowController {
             }
             return false
         }
-        let doubleClick = NSClickGestureRecognizer(target: self, action: #selector(galleryDoubleClicked(_:)))
-        doubleClick.numberOfClicksRequired = 2
-        doubleClick.delaysPrimaryMouseButtonEvents = false
-        galleryCollectionView.addGestureRecognizer(doubleClick)
+        galleryCollectionView.onEdit = { [weak self] path, body in
+            self?.beginGalleryEdit(at: path, body: body)
+        }
     }
 
     func buildEditor() -> NSView {
@@ -641,11 +640,14 @@ extension LibraryWindowController {
         editor.addSubview(stack)
         editor.addSubview(waterfallContainer)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
+        editorHomeConstraints = [
             stack.leadingAnchor.constraint(equalTo: editor.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: editor.trailingAnchor),
             stack.topAnchor.constraint(equalTo: editor.safeAreaLayoutGuide.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: editor.bottomAnchor),
+            stack.bottomAnchor.constraint(equalTo: editor.bottomAnchor)
+        ]
+        NSLayoutConstraint.activate(editorHomeConstraints)
+        NSLayoutConstraint.activate([
             waterfallContainer.leadingAnchor.constraint(equalTo: editor.leadingAnchor),
             waterfallContainer.trailingAnchor.constraint(equalTo: editor.trailingAnchor),
             waterfallContainer.topAnchor.constraint(equalTo: editor.safeAreaLayoutGuide.topAnchor),
@@ -801,6 +803,7 @@ extension LibraryWindowController {
     }
 
     func activateDocumentTab(_ id: UUID, capturesCurrentDocument: Bool = true) {
+        if galleryEditor != nil, !finishGalleryEdit() { return }
         guard let tab = documentTabs.first(where: { $0.id == id }) else { return }
         if isShowingOverview {
             guard leaveOverview() else { return }
@@ -812,7 +815,7 @@ extension LibraryWindowController {
                 return
             }
         }
-        if isShowingWaterfallCanvas {
+        if isShowingWaterfallCanvas && pendingGalleryEdit == nil {
             isViewingNoteFromWaterfall = true
             applyNoteListViewModeChrome(animated: false)
         }

@@ -30,6 +30,7 @@ extension LibraryWindowController {
 
     @discardableResult
     func beginLibraryPageNavigation() -> Bool {
+        guard finishGalleryEdit() else { return false }
         if isShowingOverview, !commitOverviewEditor() { return false }
         guard !isRestoringLibraryPage, hasRequestedWindowPresentation else { return true }
         let page = currentLibraryPage
@@ -46,7 +47,7 @@ extension LibraryWindowController {
     @objc func navigateLibraryForward() { restoreLibraryPage(back: false) }
 
     private func restoreLibraryPage(back: Bool) {
-        guard let target = back ? pageBackStack.last : pageForwardStack.last,
+        guard let target = back ? pageBackStack.last : pageForwardStack.last, finishGalleryEdit(),
               commitOverviewEditor() else { return }
 
         let current = currentLibraryPage

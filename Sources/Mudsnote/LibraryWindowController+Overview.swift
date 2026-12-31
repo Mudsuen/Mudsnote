@@ -3,6 +3,32 @@ import MudsnoteCore
 
 @MainActor
 final class LibraryWindow: NSWindow {
+    override func sendEvent(_ event: NSEvent) {
+        if let owner = windowController as? LibraryWindowController,
+           let editor = owner.galleryEditor {
+            if event.type == .keyDown, event.keyCode == 53,
+               firstResponder === owner.editorTextView, !owner.editorTextView.hasMarkedText() {
+                _ = owner.finishGalleryEdit()
+                return
+            }
+            if event.type == .leftMouseDown, !editor.bounds.contains(editor.convert(event.locationInWindow, from: nil)) {
+                // Collapsing a tall card moves the rows below it. Keep the originally hit note selected.
+                let grid = owner.galleryCollectionView
+                let point = grid.convert(event.locationInWindow, from: nil)
+                let target = grid.visibleRect.contains(point) ? grid.indexPathForItem(at: point) : nil
+                let url = target.flatMap { owner.galleryNote(at: $0)?.url }
+                guard owner.finishGalleryEdit() else { return }
+                if let url, let path = owner.galleryIndexPath(for: url.standardizedFileURL.path),
+                   grid.indexPathForItem(at: grid.convert(event.locationInWindow, from: nil)) != path {
+                    grid.selectionIndexPaths = [path]
+                    owner.handleGallerySelectionChange()
+                    return
+                }
+            }
+        }
+        super.sendEvent(event)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let owner = windowController as? LibraryWindowController,
            owner.isShowingOverview,
