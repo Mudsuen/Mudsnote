@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-31 — v1.3.4 macOS overview outline
+
+- Problem — Repeated arrows and halos made nested topics hard to scan.
+- Fix — Show arrows on hover or with VoiceOver, reserve halos for folded topics and tighten indentation.
+- Lesson — Keep the arrow and topic dot as separate targets so folding and focusing stay independent.
+
 ## 2026-12-31 — v1.3.3 macOS inline editing and shared overview
 
 - Problem — Editing drew a second box beyond the topic. Overview links and topics stayed local even when both Macs shared the same notes.

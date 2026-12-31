@@ -318,16 +318,14 @@ private final class OverviewOutlineEmptyCellView: NSTableCellView {
 @MainActor
 private final class OverviewOutlineRowCellView: NSTableCellView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("OverviewOutlineRowCell")
-    // Mathematically collision-free gutter:
-    // Parent guide line sits at `parentX + 25`. Child starts at `parentX + 28`,
-    // child highlight pill starts at `childX + 1` (4pt clear of parent guide),
-    // and child chevron sits at `childX + 0..16` (glyph at +4..+12, 7pt clear of parent guide).
-    static let indentStep: CGFloat = 28
+    // Keep the parent guide outside the child highlight and reserve the hover arrow's hit area.
+    static let indentStep: CGFloat = 24
     static let chevronWidth: CGFloat = 16
-    static let iconX: CGFloat = 16
+    static let iconX: CGFloat = chevronWidth
     static let iconSize: CGFloat = 18
-    static let textLeading: CGFloat = 40
-    static let guideCenterX: CGFloat = 25
+    static let highlightInset: CGFloat = 5
+    static let textLeading: CGFloat = 38
+    static let guideCenterX: CGFloat = iconX + iconSize / 2
     static let trailingActionReserve: CGFloat = 58
     static let missingBadgeWidth: CGFloat = 34
     static let primaryTopExtraPadding: CGFloat = 6
@@ -523,7 +521,7 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
     }
 
     private func syncVisibility() {
-        foldButton.isHidden = !hasChildren || (!isCollapsed && !isRowHovered && !isRowSelected)
+        foldButton.isHidden = !hasChildren || (!isRowHovered && !NSWorkspace.shared.isVoiceOverEnabled)
         let showActions = (isRowHovered || isRowSelected) && !isEditingTitle && !isEditingDetail
         moreButton.isHidden = !showActions
         primaryActionButton.isHidden = !showActions || !allowsPrimaryAction
@@ -598,9 +596,9 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
         // 1. Highlight pill (strictly clear of parent vertical guide line!).
         let pillTop = max(1, topPadding - 4)
         let pillRect = NSRect(
-            x: rowStartX + 1,
+            x: rowStartX + Self.highlightInset,
             y: pillTop,
-            width: max(40, rowEndX - rowStartX - 1),
+            width: max(40, rowEndX - rowStartX - Self.highlightInset),
             height: max(20, bounds.height - pillTop - 1)
         )
         if isRowSelected {
@@ -632,10 +630,10 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
             let dotRect = iconButton.frame
             let cx = dotRect.midX
             let cy = dotRect.midY
-            if isRowHovered || isCollapsed {
+            if isCollapsed {
                 let haloColor: NSColor = (depth == 0)
-                    ? OverviewMetrics.branchAccent(for: branchAccentIndex).withAlphaComponent(isCollapsed ? 0.18 : 0.12)
-                    : OverviewMetrics.primaryText.withAlphaComponent(isCollapsed ? 0.12 : 0.08)
+                    ? OverviewMetrics.branchAccent(for: branchAccentIndex).withAlphaComponent(0.18)
+                    : OverviewMetrics.primaryText.withAlphaComponent(0.12)
                 haloColor.setFill()
                 NSBezierPath(ovalIn: NSRect(x: cx - 6.5, y: cy - 6.5, width: 13, height: 13)).fill()
             }

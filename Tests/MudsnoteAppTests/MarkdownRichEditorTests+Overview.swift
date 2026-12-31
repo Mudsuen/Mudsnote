@@ -519,6 +519,18 @@ extension MarkdownRichEditorTests {
         #expect(store.libraryOverviewCollapsedNodes.contains(OverviewNodeID.area(area).dragString))
         #expect(!overview.outlineView.visibleNodeOrder().contains(.card(id)))
 
+        let table = overview.outlineView.outlineView
+        table.layoutSubtreeIfNeeded()
+        let row = try #require(overview.outlineView.visibleNodeOrder().firstIndex(of: .area(area)))
+        let cell = try #require(table.view(atColumn: 0, row: row, makeIfNecessary: true))
+        let arrow = try #require(cell.subviews.first { $0.toolTip == "展开主题" })
+        table.updateHoveredRow(-1)
+        #expect(arrow.isHidden == !NSWorkspace.shared.isVoiceOverEnabled)
+        table.updateHoveredRow(row)
+        #expect(!arrow.isHidden)
+        table.updateHoveredRow(-1)
+        #expect(arrow.isHidden == !NSWorkspace.shared.isVoiceOverEnabled)
+
         overview.setPresentation(.mindMap)
         #expect(overview.presentation == .mindMap)
         #expect(store.libraryOverviewModeRawValue == OverviewPresentation.mindMap.rawValue)
