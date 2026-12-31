@@ -452,11 +452,13 @@ extension MarkdownRichEditorTests {
     @Test func overviewMapAndOutlineShareHierarchyAndCollapseWholeBranches() throws {
         var state = NoteOverview()
         let parent = state.areas[0].id
-        let child = NoteOverview.Area(title: "项目", parentID: parent)
+        var child = NoteOverview.Area(title: "项目", parentID: parent)
+        child.details = "描述"
         state.areas.append(child)
         let assigned = state.add(URL(fileURLWithPath: "/fixture/Assigned.md"), areaID: child.id)
         let unassigned = state.add(URL(fileURLWithPath: "/fixture/Unassigned.md"))
         let index = OverviewContentIndex(state)
+        #expect(index.outlineMarkdown(for: .area(child.id)) == "- 项目\n  描述\n  - Assigned")
         let tree = index.tree
         #expect(tree.ancestors(of: .card(assigned)) == [.area(child.id), .area(parent), .root])
         #expect(tree.ancestors(of: .card(unassigned)) == [.unassigned, .root])
@@ -535,9 +537,20 @@ extension MarkdownRichEditorTests {
         let arrow = try #require(cell.subviews.first { $0.toolTip == "展开主题" })
         table.updateHoveredRow(-1)
         #expect(arrow.isHidden == !NSWorkspace.shared.isVoiceOverEnabled)
+        let more = try #require(cell.subviews.first { $0.toolTip == "更多操作" })
+        let marker = try #require(cell.subviews.first { $0.toolTip?.hasPrefix("进入「") == true })
+        let before = overview.outlineView.editorFrame(for: .area(area), details: false)
         table.updateHoveredRow(row)
-        #expect(!arrow.isHidden)
+        cell.layoutSubtreeIfNeeded()
+        #expect(!arrow.isHidden && !more.isHidden)
+        #expect(more.frame.minX >= 0 && more.frame.maxX <= arrow.frame.minX)
+        #expect(arrow.frame.maxX <= marker.frame.minX)
+        #expect(overview.outlineView.editorFrame(for: .area(area), details: false) == before)
+        let menu = overview.makeContextMenu(for: .area(area))
+        #expect(menu.item(withTitle: "添加子主题") != nil)
+        #expect(menu.item(withTitle: "复制主题大纲") != nil)
         table.updateHoveredRow(-1)
+        #expect(more.isHidden == !NSWorkspace.shared.isVoiceOverEnabled)
         #expect(arrow.isHidden == !NSWorkspace.shared.isVoiceOverEnabled)
 
         overview.setPresentation(.mindMap)

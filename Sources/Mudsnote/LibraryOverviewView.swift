@@ -1798,6 +1798,13 @@ final class LibraryOverviewView: NSView,
             owner?.pickOverviewNote(area: node.areaID)
         })
 
+        menu.addItem(OverviewMenuItem("复制主题大纲") { [weak self] in
+            guard let self, self.commitTopicEditing() else { return }
+            let text = self.contentIndex.outlineMarkdown(for: node)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        })
+
         if node != focusedRoot {
             menu.addItem(.separator())
             menu.addItem(OverviewMenuItem("进入主题") { [weak self] in self?.focus(node) })

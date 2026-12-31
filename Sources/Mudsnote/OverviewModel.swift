@@ -280,6 +280,24 @@ struct OverviewContentIndex {
         }
     }
 
+    /// Copy the complete branch, including folded descendants, without exporting file paths or note bodies.
+    func outlineMarkdown(for root: OverviewNodeID) -> String {
+        var lines: [String] = []
+        var stack = [(root, 0)]
+        while let (node, depth) = stack.popLast() {
+            let indent = String(repeating: "  ", count: depth)
+            let title = displayTitle(for: node).split(whereSeparator: \.isNewline).joined(separator: " ")
+            lines.append(indent + "- " + title)
+            for line in details(for: node).split(whereSeparator: \.isNewline) {
+                lines.append(indent + "  " + line)
+            }
+            for child in (tree.children[node] ?? []).reversed() {
+                stack.append((child, depth + 1))
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
     func withMissingCardIDs(_ updatedMissing: Set<UUID>) -> OverviewContentIndex {
         OverviewContentIndex(
             state: state,

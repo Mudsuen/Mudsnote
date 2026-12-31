@@ -27,8 +27,6 @@ struct OverviewFlatRow {
     let descendantCount: Int
     let parent: OverviewNodeID?
     let childIndexInParent: Int
-    let isLastSibling: Bool
-    let ancestorContinuationMask: UInt64
 }
 
 @MainActor
@@ -318,22 +316,20 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("OverviewOutlineRowCell")
     // Keep the parent guide outside the child highlight and reserve the hover arrow's hit area.
     static let indentStep: CGFloat = 28
-    static let chevronWidth: CGFloat = 16
-    static let iconX: CGFloat = chevronWidth
+    static let iconX: CGFloat = 16
     static let iconSize: CGFloat = 18
     static let highlightInset: CGFloat = 1
     static let textLeading: CGFloat = 42
     static let guideCenterX: CGFloat = iconX + iconSize / 2
-    static let trailingActionReserve: CGFloat = 58
+    static let trailingInset: CGFloat = 8
     static let missingBadgeWidth: CGFloat = 34
 
     override var isFlipped: Bool { true }
 
-    let foldButton = OverviewMicroIconButton(symbol: "chevron.down", pointSize: 9, weight: .semibold, label: "折叠主题")
+    let foldButton = OverviewMicroIconButton(symbol: "arrowtriangle.down.fill", pointSize: 8, weight: .regular, label: "折叠主题")
     let iconButton = OverviewMicroIconButton(symbol: "doc.text", pointSize: 12.5, weight: .regular, label: "进入")
     let titleLabel = NSTextField(wrappingLabelWithString: "")
     let detailLabel = NSTextField(wrappingLabelWithString: "")
-    let primaryActionButton = OverviewMicroIconButton(symbol: "plus", pointSize: 11, weight: .medium, label: "添加子主题")
     let moreButton = OverviewMicroIconButton(symbol: "ellipsis", pointSize: 11.5, weight: .medium, label: "更多操作")
 
     private(set) var node: OverviewNodeID = .root
@@ -343,10 +339,10 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
     private(set) var isMissingFile: Bool = false
     private(set) var hasChildren: Bool = false
     private(set) var isCollapsed: Bool = false
-    private(set) var isLastSibling: Bool = false
-    private(set) var ancestorContinuationMask: UInt64 = 0
     private let topPadding: CGFloat = 5
-    private(set) var allowsPrimaryAction: Bool = false
+    var emphasizedGuide: Int? {
+        didSet { if oldValue != emphasizedGuide { needsDisplay = true } }
+    }
     private(set) var isRowHovered: Bool = false
     private(set) var isRowSelected: Bool = false
     private(set) var isSearchMatch: Bool = false
@@ -356,27 +352,25 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
     private(set) var titleRect: NSRect = .zero
     private(set) var detailRect: NSRect = .zero
     private var lastIconToolTip: String = ""
-    private var lastPrimaryModeIsCard: Bool?
 
     var onFold: (() -> Void)?
     var onIconClick: (() -> Void)?
     var onTitleClick: (() -> Void)?
     var onTitleDoubleClick: (() -> Void)?
     var onDetailClick: (() -> Void)?
-    var onPrimaryAction: (() -> Void)?
     var onMore: (() -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
 
         foldButton.cornerRadius = 5
-        iconButton.cornerRadius = 5
-        primaryActionButton.cornerRadius = 6
+        iconButton.cornerRadius = 9
         moreButton.cornerRadius = 6
+        moreButton.normalTint = OverviewMetrics.subtleText
+        moreButton.updateTint()
 
         foldButton.invoke = { [weak self] in self?.onFold?() }
         iconButton.invoke = { [weak self] in self?.onIconClick?() }
-        primaryActionButton.invoke = { [weak self] in self?.onPrimaryAction?() }
         moreButton.invoke = { [weak self] in self?.onMore?() }
 
         titleLabel.font = OverviewMetrics.outlineTopicFont
@@ -388,7 +382,7 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
         detailLabel.maximumNumberOfLines = 0
         detailLabel.lineBreakMode = .byWordWrapping
 
-        [foldButton, iconButton, titleLabel, detailLabel, primaryActionButton, moreButton].forEach(addSubview)
+        [foldButton, iconButton, titleLabel, detailLabel, moreButton].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -411,9 +405,6 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
         self.isMissingFile = isMissingFile
         self.hasChildren = row.hasChildren
         self.isCollapsed = row.isCollapsed
-        self.isLastSibling = row.isLastSibling
-        self.ancestorContinuationMask = row.ancestorContinuationMask
-        self.allowsPrimaryAction = !isUnassigned
         self.isRowHovered = hovered
         self.isRowSelected = selected
         self.isSearchMatch = searchMatch
@@ -435,25 +426,12 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
         detailLabel.isHidden = details.isEmpty || isEditingDetail
 
         if hasChildren {
-            let symbolName = isCollapsed ? "chevron.right" : "chevron.down"
-            foldButton.image = OverviewMetrics.symbol(symbolName, pointSize: 9, weight: .semibold)
-            foldButton.normalTint = isCollapsed ? OverviewMetrics.secondaryText : OverviewMetrics.tertiaryText
+            let symbolName = isCollapsed ? "arrowtriangle.right.fill" : "arrowtriangle.down.fill"
+            foldButton.image = OverviewMetrics.symbol(symbolName, pointSize: 8, weight: .regular)
+            foldButton.normalTint = OverviewMetrics.subtleText
             foldButton.updateTint()
             foldButton.setAccessibilityLabel(isCollapsed ? "展开主题" : "折叠主题")
             foldButton.toolTip = isCollapsed ? "展开主题" : "折叠主题"
-        }
-
-        if lastPrimaryModeIsCard != isCard {
-            lastPrimaryModeIsCard = isCard
-            if isCard {
-                primaryActionButton.image = OverviewMetrics.symbol("arrow.up.right", pointSize: 11, weight: .medium)
-                primaryActionButton.toolTip = "打开笔记"
-                primaryActionButton.setAccessibilityLabel("打开笔记")
-            } else {
-                primaryActionButton.image = OverviewMetrics.symbol("plus", pointSize: 11, weight: .medium)
-                primaryActionButton.toolTip = "添加子主题"
-                primaryActionButton.setAccessibilityLabel("添加子主题")
-            }
         }
 
         let nextTip: String
@@ -489,7 +467,7 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
         needsDisplay = true
     }
 
-    /// Zero-relayout hover state update: toggles trailing actions & highlights without touching text width.
+    /// Hover changes only the gutter, leaving text and editor frames stable.
     func setHoverState(_ hovered: Bool) {
         guard isRowHovered != hovered else { return }
         isRowHovered = hovered
@@ -513,10 +491,9 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
     }
 
     private func syncVisibility() {
-        foldButton.isHidden = !hasChildren || (!isRowHovered && !NSWorkspace.shared.isVoiceOverEnabled)
-        let showActions = (isRowHovered || NSWorkspace.shared.isVoiceOverEnabled) && !isEditingTitle && !isEditingDetail
+        let showActions = isRowHovered || NSWorkspace.shared.isVoiceOverEnabled
+        foldButton.isHidden = !hasChildren || !showActions
         moreButton.isHidden = !showActions
-        primaryActionButton.isHidden = !showActions || !allowsPrimaryAction
     }
 
     override func layout() {
@@ -530,22 +507,16 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
         let lineHeight: CGFloat = (depth == 0 && !isCard) ? 23 : 21
         let firstLineMidY = topPadding + lineHeight / 2
 
-        foldButton.frame = NSRect(x: rowStartX, y: firstLineMidY - 8, width: Self.chevronWidth, height: 16)
-        iconButton.frame = NSRect(x: rowStartX + Self.iconX, y: firstLineMidY - 9, width: Self.iconSize, height: Self.iconSize)
-
-        // Trailing action cluster sits strictly inside the reserved gutter -> ZERO text re-wrap on hover!
-        var trailingX = rowEndX - 4
-        moreButton.frame = NSRect(x: trailingX - 22, y: firstLineMidY - 11, width: 22, height: 22)
-        trailingX -= 24
-        if allowsPrimaryAction {
-            primaryActionButton.frame = NSRect(x: trailingX - 22, y: firstLineMidY - 11, width: 22, height: 22)
-        } else {
-            primaryActionButton.frame = .zero
-        }
+        let markerX = rowStartX + Self.guideCenterX
+        iconButton.frame = NSRect(x: markerX - 9, y: firstLineMidY - 9, width: Self.iconSize, height: Self.iconSize)
+        let foldX = markerX - Self.indentStep
+        foldButton.frame = NSRect(x: foldX - 9, y: firstLineMidY - 10, width: 18, height: 20)
+        let menuX = hasChildren ? max(10, foldX - Self.indentStep) : foldX
+        moreButton.frame = NSRect(x: menuX - 10, y: firstLineMidY - 10, width: 20, height: 20)
 
         let textX = rowStartX + Self.textLeading
         let missingReserve: CGFloat = isMissingFile ? (Self.missingBadgeWidth + 8) : 0
-        let textWidth = max(80, rowEndX - textX - Self.trailingActionReserve - missingReserve)
+        let textWidth = max(80, rowEndX - textX - Self.trailingInset - missingReserve)
         let titleFont = titleLabel.font ?? OverviewMetrics.outlineTopicFont
 
         let titleHeight: CGFloat
@@ -559,7 +530,7 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
         titleLabel.frame = titleRect
 
         if !detailLabel.stringValue.isEmpty {
-            let detailWidth = max(80, rowEndX - textX - Self.trailingActionReserve)
+            let detailWidth = max(80, rowEndX - textX - Self.trailingInset)
             let detailHeight: CGFloat
             if OverviewMetrics.definitelyFitsSingleLine(detailLabel.stringValue, maxWidth: detailWidth, font: OverviewMetrics.outlineDetailFont) {
                 detailHeight = 18
@@ -570,7 +541,7 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
             detailRect = NSRect(x: textX, y: titleRect.maxY + 2, width: detailWidth, height: detailHeight)
             detailLabel.frame = detailRect
         } else {
-            detailRect = NSRect(x: textX, y: titleRect.maxY + 2, width: max(80, rowEndX - textX - Self.trailingActionReserve), height: 18)
+            detailRect = NSRect(x: textX, y: titleRect.maxY + 2, width: max(80, rowEndX - textX - Self.trailingInset), height: 18)
             detailLabel.frame = .zero
         }
     }
@@ -593,27 +564,24 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
             width: max(40, rowEndX - rowStartX - Self.highlightInset),
             height: max(20, bounds.height - pillTop - 1)
         )
-        if isRowSelected {
+        if isRowSelected && !isEditingTitle && !isEditingDetail {
             OverviewMetrics.selectionFill.setFill()
             NSBezierPath(roundedRect: pillRect, xRadius: 7, yRadius: 7).fill()
         } else if isSearchMatch {
             OverviewMetrics.warningWash.setFill()
             NSBezierPath(roundedRect: pillRect, xRadius: 7, yRadius: 7).fill()
-        } else if isRowHovered {
-            OverviewMetrics.hoverFill.setFill()
-            NSBezierPath(roundedRect: pillRect, xRadius: 7, yRadius: 7).fill()
         }
 
-        // 2. Crisp continuous hairline vertical guide lines (intercellSpacing == 0, zero broken gaps!).
-        if depth > 0 {
-            OverviewMetrics.guideLine.setFill()
-            for level in 0..<depth {
-                let isImmediateParent = (level == depth - 1)
-                let ancestorContinues = level < 64 ? ((ancestorContinuationMask & (1 << UInt64(level))) != 0) : true
-                guard isImmediateParent || ancestorContinues else { continue }
-                let guideX = colX + CGFloat(level) * Self.indentStep + Self.guideCenterX - 0.5
-                let lineEndY: CGFloat = (isImmediateParent && isLastSibling) ? (firstLineMidY + 5) : bounds.height
-                NSRect(x: guideX, y: 0, width: 1, height: max(0, lineEndY)).fill()
+        // The menu and triangle temporarily interrupt the guides they sit on.
+        for level in 0..<depth {
+            let x = colX + CGFloat(level) * Self.indentStep + Self.guideCenterX
+            let control = [foldButton, moreButton].first { !$0.isHidden && $0.frame.minX <= x && x <= $0.frame.maxX }
+            (level == emphasizedGuide ? OverviewMetrics.subtleText : OverviewMetrics.guideLine).setFill()
+            if let control {
+                NSRect(x: x - 0.5, y: 0, width: 1, height: control.frame.minY).fill()
+                NSRect(x: x - 0.5, y: control.frame.maxY, width: 1, height: bounds.height - control.frame.maxY).fill()
+            } else {
+                NSRect(x: x - 0.5, y: 0, width: 1, height: bounds.height).fill()
             }
         }
 
@@ -624,7 +592,7 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
                 OverviewMetrics.selectionFill.setFill()
                 NSBezierPath(ovalIn: marker).fill()
             }
-            (isRowHovered ? OverviewMetrics.primaryText : OverviewMetrics.bulletDot).setFill()
+            OverviewMetrics.bulletDot.setFill()
             NSBezierPath(ovalIn: marker.insetBy(dx: 6, dy: 6)).fill()
         }
 
@@ -632,7 +600,7 @@ private final class OverviewOutlineRowCellView: NSTableCellView {
         if isMissingFile && !isEditingTitle {
             let badgeW = Self.missingBadgeWidth
             let badgeH: CGFloat = 17
-            let badgeX = rowEndX - Self.trailingActionReserve - badgeW - 2
+            let badgeX = rowEndX - Self.trailingInset - badgeW - 2
             let badgeRect = NSRect(x: badgeX, y: firstLineMidY - badgeH / 2, width: badgeW, height: badgeH)
             OverviewMetrics.warningWash.setFill()
             NSBezierPath(roundedRect: badgeRect, xRadius: badgeH / 2, yRadius: badgeH / 2).fill()
@@ -711,11 +679,11 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
     private var lastColumnWidth: CGFloat = 0
 
     static func columnWidth(for viewWidth: CGFloat) -> CGFloat {
-        min(820, max(260, viewWidth - 72))
+        min(820, max(240, viewWidth - 72))
     }
 
     static func columnOriginX(for viewWidth: CGFloat, columnWidth: CGFloat) -> CGFloat {
-        max(20, floor((viewWidth - columnWidth) / 2))
+        max(32, floor((viewWidth - columnWidth) / 2))
     }
 
     override init(frame frameRect: NSRect) {
@@ -861,9 +829,7 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
             isCollapsed: isNowCollapsed,
             descendantCount: toggledRow.descendantCount,
             parent: toggledRow.parent,
-            childIndexInParent: toggledRow.childIndexInParent,
-            isLastSibling: toggledRow.isLastSibling,
-            ancestorContinuationMask: toggledRow.ancestorContinuationMask
+            childIndexInParent: toggledRow.childIndexInParent
         )
         flatRows[toggledRowIndex] = updatedToggled
 
@@ -894,13 +860,9 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
             refreshVisibleRow(for: toggledNode)
         } else {
             var inserted: [OverviewFlatRow] = []
-            let nextMask: UInt64 = toggledRow.depth < 64
-                ? (toggledRow.isLastSibling ? toggledRow.ancestorContinuationMask : (toggledRow.ancestorContinuationMask | (1 << UInt64(toggledRow.depth))))
-                : toggledRow.ancestorContinuationMask
             appendVisibleChildren(
                 of: toggledNode,
                 depth: toggledRow.depth + 1,
-                ancestorMask: nextMask,
                 into: &inserted
             )
             if !inserted.isEmpty {
@@ -1027,7 +989,7 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
             colWidth
                 - CGFloat(rowModel.depth) * OverviewOutlineRowCellView.indentStep
                 - OverviewOutlineRowCellView.textLeading
-                - OverviewOutlineRowCellView.trailingActionReserve
+                - OverviewOutlineRowCellView.trailingInset
                 - missingReserve
         )
         let title = index.displayTitle(for: rowModel.node)
@@ -1055,7 +1017,7 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
                 colWidth
                     - CGFloat(rowModel.depth) * OverviewOutlineRowCellView.indentStep
                     - OverviewOutlineRowCellView.textLeading
-                    - OverviewOutlineRowCellView.trailingActionReserve
+                    - OverviewOutlineRowCellView.trailingInset
             )
             if OverviewMetrics.definitelyFitsSingleLine(details, maxWidth: detailWidth, font: OverviewMetrics.outlineDetailFont) {
                 detailH = 2 + 18
@@ -1080,9 +1042,7 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
             isCollapsed: false,
             descendantCount: index.tree.descendantCounts[focusedRoot] ?? 0,
             parent: nil,
-            childIndexInParent: 0,
-            isLastSibling: true,
-            ancestorContinuationMask: 0
+            childIndexInParent: 0
         ))
 
         if rootChildCount == 0 {
@@ -1095,12 +1055,10 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
                 isCollapsed: false,
                 descendantCount: 0,
                 parent: focusedRoot,
-                childIndexInParent: 0,
-                isLastSibling: true,
-                ancestorContinuationMask: 0
+                childIndexInParent: 0
             ))
         } else {
-            appendVisibleChildren(of: focusedRoot, depth: 0, ancestorMask: 0, into: &rows)
+            appendVisibleChildren(of: focusedRoot, depth: 0, into: &rows)
         }
 
         flatRows = rows
@@ -1110,16 +1068,13 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
     private func appendVisibleChildren(
         of parent: OverviewNodeID,
         depth: Int,
-        ancestorMask: UInt64,
         into rows: inout [OverviewFlatRow]
     ) {
         let tree = index.tree
         let children = tree.children[parent, default: []]
-        let lastIndex = children.count - 1
         for (childIdx, child) in children.enumerated() {
             let childCount = tree.directChildCounts[child] ?? 0
             let isFolded = collapsed.contains(child)
-            let isLast = (childIdx == lastIndex)
             rows.append(OverviewFlatRow(
                 node: child,
                 isRootHeader: false,
@@ -1129,15 +1084,10 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
                 isCollapsed: isFolded,
                 descendantCount: tree.descendantCounts[child] ?? childCount,
                 parent: parent,
-                childIndexInParent: childIdx,
-                isLastSibling: isLast,
-                ancestorContinuationMask: ancestorMask
+                childIndexInParent: childIdx
             ))
             if childCount > 0 && !isFolded {
-                let nextMask: UInt64 = depth < 64
-                    ? (isLast ? ancestorMask : (ancestorMask | (1 << UInt64(depth))))
-                    : ancestorMask
-                appendVisibleChildren(of: child, depth: depth + 1, ancestorMask: nextMask, into: &rows)
+                appendVisibleChildren(of: child, depth: depth + 1, into: &rows)
             }
         }
     }
@@ -1197,7 +1147,26 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
         }
     }
 
+    private func guideDepth(for row: Int) -> Int? {
+        let hovered = outlineView.hoveredRow
+        guard flatRows.indices.contains(hovered), row > hovered,
+              !flatRows[hovered].isRootHeader, flatRows[hovered].hasChildren,
+              !flatRows[hovered].isCollapsed, flatRows[row].depth > flatRows[hovered].depth else { return nil }
+        let parent = flatRows[hovered]
+        var ancestor = flatRows[row].parent
+        for _ in 1..<(flatRows[row].depth - parent.depth) {
+            guard let node = ancestor else { return nil }
+            ancestor = index.tree.parents[node]
+        }
+        return ancestor == parent.node ? parent.depth : nil
+    }
+
     private func updateHoverRow(previous: Int, next: Int) {
+        let visible = outlineView.rows(in: outlineView.visibleRect)
+        for row in visible.location..<NSMaxRange(visible) where flatRows.indices.contains(row) {
+            let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? OverviewOutlineRowCellView
+            cell?.emphasizedGuide = guideDepth(for: row)
+        }
         if previous >= 0 {
             if let cell = outlineView.view(atColumn: 0, row: previous, makeIfNecessary: false) as? OverviewOutlineRowCellView {
                 cell.setHoverState(false)
@@ -1360,6 +1329,7 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
             isEditingTitle: editingState?.node == node && editingState?.details == false,
             isEditingDetail: editingState?.node == node && editingState?.details == true
         )
+        cell.emphasizedGuide = guideDepth(for: row)
         cell.onFold = { [weak self] in self?.delegate?.outlineToggleBranch(node) }
         cell.onIconClick = { [weak self] in
             if case .card(let cardID) = node {
@@ -1375,13 +1345,6 @@ final class OverviewOutlineView: NSView, NSTableViewDataSource, NSTableViewDeleg
             }
         }
         cell.onDetailClick = { [weak self] in self?.delegate?.outlineBeginTopicEdit(node, details: true) }
-        cell.onPrimaryAction = { [weak self] in
-            if case .card(let cardID) = node {
-                self?.delegate?.outlineOpenCard(cardID)
-            } else {
-                self?.delegate?.outlineCreateChild(of: node)
-            }
-        }
         cell.onMore = { [weak self, weak cell] in
             guard let self, let cell, let menu = self.delegate?.outlineContextMenu(for: node) else { return }
             let anchor = NSPoint(x: cell.moreButton.frame.minX, y: cell.moreButton.frame.maxY)

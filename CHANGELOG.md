@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2026-12-31 — v1.3.6 macOS outline hover and branch copy
+
+- Problem — Row-wide hover fills and distant action buttons competed with the outline text.
+- Fix — Show a left menu and a disclosure triangle for branches, emphasize the hovered subtree guide and reclaim the right margin. Copy a full topic outline as Markdown from the menu.
+- Lesson — Keep hover controls in the indentation gutter and verify that they never shift the editor.
+
 ## 2026-12-31 — v1.3.5 macOS outline and mind map
 
 - Problem — Branch colors, persistent counts and repeated node boxes competed with topic titles.
