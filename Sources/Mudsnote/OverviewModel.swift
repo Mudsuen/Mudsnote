@@ -517,7 +517,7 @@ enum OverviewMetrics {
     /// O(1) mathematical guarantee for Outline row height: if a single-line string's worst-case
     /// UTF-16 glyph upper bound fits strictly inside `maxWidth`, skip CoreText/AppKit measurement entirely.
     @inline(__always)
-    static func definitelyFitsSingleLine(_ text: String, maxWidth: CGFloat, font: NSFont) -> Bool {
+    nonisolated static func definitelyFitsSingleLine(_ text: String, maxWidth: CGFloat, font: NSFont) -> Bool {
         guard !text.isEmpty else { return true }
         let conservativeMaxAdvance = font.pointSize * 1.15
         let upperBound = CGFloat(text.utf16.count) * conservativeMaxAdvance

@@ -37,7 +37,9 @@ final class LibraryWindowController: NSWindowController,
     var pageForwardStack: [LibraryPageState] = []
     var isRestoringLibraryPage = false
     var overviewSyncTask: Task<Void, Never>?
-    var overviewState: NoteOverview?
+    var overviewState: NoteOverview? {
+        didSet { if oldValue != overviewState { invalidateGalleryInputs() } }
+    }
     var overviewView: LibraryOverviewView?
     var overviewHost: OverviewContentHost?
     var regularEditorView: NSView?
@@ -131,16 +133,31 @@ final class LibraryWindowController: NSWindowController,
 
     let prefersExternalScreen: Bool
 
-    var notes: [NoteSearchResult] = []
+    var notes: [NoteSearchResult] = [] {
+        didSet { if oldValue != notes { invalidateGalleryInputs() } }
+    }
+
+    private func invalidateGalleryInputs() {
+        lastGalleryReloadSignature = nil
+        galleryClassificationIsCurrent = false
+    }
+
+    var galleryClassificationIsCurrent = false
+    var galleryPinnedPaths: Set<String> = []
+    var galleryHeights = LibraryGalleryHeightCache()
 
     var listRows: [LibraryNoteListRow] = [] {
         didSet { rebuildThumbnailRowIndex() }
     }
 
     var gallerySections: [LibraryGallerySection] = [] {
-        didSet { rebuildGalleryIndexes() }
+        didSet {
+            waterfallLayout?.resetPreparedGeometry()
+            rebuildGalleryIndexes()
+        }
     }
 
+    var listRowByNotePath: [String: Int] = [:]
     var galleryIndexPathsByNotePath: [String: IndexPath] = [:]
 
     var visualQASelectedURL: URL?

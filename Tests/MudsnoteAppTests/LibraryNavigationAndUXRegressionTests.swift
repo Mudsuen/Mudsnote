@@ -212,10 +212,15 @@ struct LibraryNavigationAndUXRegressionTests {
 
         let gallery = controller.galleryCollectionView
         let workIndexPath = try #require(controller.galleryIndexPath(for: workURL.standardizedFileURL.path))
+        let previousEditor = controller.selectedURL
+        let previousHistoryCount = controller.pageBackStack.count
         gallery.selectionIndexPaths = [workIndexPath]
         controller.collectionView(gallery, didSelectItemsAt: [workIndexPath])
         controller.window?.contentView?.layoutSubtreeIfNeeded()
 
+        #expect(controller.selectedURL == previousEditor)
+        #expect(controller.pageBackStack.count == previousHistoryCount)
+        #expect(controller.currentLibraryPage.url?.standardizedFileURL == workURL.standardizedFileURL)
         let item = try #require(gallery.item(at: workIndexPath) as? LibraryGalleryItem)
         // Zero 6x6 colored dot subviews inside card.
         let dotCandidates = item.previewSurface.allSubviews.filter { subview in
@@ -226,9 +231,46 @@ struct LibraryNavigationAndUXRegressionTests {
         }
         #expect(dotCandidates.isEmpty)
         #expect(item.isSelected)
-        #expect(item.previewSurface.layer?.borderWidth == 1.5)
-        #expect(isMonochrome(item.previewSurface.layer?.borderColor))
+        #expect(item.previewSurface.layer?.borderWidth == 0)
+        let titlePoint = item.titleLabel.convert(NSPoint(x: 2, y: 2), to: item.view.superview)
+        let titleHit = try #require(item.view.hitTest(titlePoint))
+        #expect(titleHit.acceptsFirstMouse(for: nil))
+        item.openHoverButton.isHidden = false
+        let buttonPoint = item.openHoverButton.convert(NSPoint(x: 8, y: 8), to: item.view.superview)
+        #expect(item.view.hitTest(buttonPoint) === item.openHoverButton)
+        item.openHoverButton.isHidden = true
+        let selectedFill = try #require(item.previewSurface.layer?.backgroundColor)
+        #expect(isMonochrome(selectedFill))
+        item.isSelected = false
+        let idleFill = item.previewSurface.layer?.backgroundColor
+        #expect(idleFill != selectedFill)
+        item.isPointerDown = true
+        #expect(item.previewSurface.layer?.backgroundColor == selectedFill)
+        #expect(item.previewSurface.layer?.animation(forKey: "backgroundColor") == nil)
+        item.isPointerDown = false
+        #expect(item.previewSurface.layer?.backgroundColor == idleFill)
+        item.isSelected = true
         #expect(isMonochrome(item.pinBadgeView.contentTintColor))
+    }
+
+    @Test func galleryHeightCacheTracksWidthContentAndImageSlotAcrossFilters() throws {
+        let root = URL(fileURLWithPath: "/fixture")
+        let date = Date()
+        var cache = LibraryGalleryHeightCache()
+        var notes = (0..<150).map { i in
+            NoteSearchResult(url: root.appendingPathComponent("\(i).md"), title: "标题 \(i)",
+                snippet: String(repeating: "中文正文内容", count: i % 12), modifiedAt: date)
+        }
+        let initial = cache.heights(for: notes, width: 680)
+        #expect(cache.heights(for: [notes[10], notes[0]], width: 680) == [initial[10], initial[0]])
+        let narrow = cache.heights(for: notes, width: 240)
+        #expect(narrow[10] > initial[10])
+        notes[0] = NoteSearchResult(url: notes[0].url, title: notes[0].title, snippet: "新增摘要", modifiedAt: date)
+        notes[1] = NoteSearchResult(url: notes[1].url, title: notes[1].title, snippet: notes[1].snippet,
+            modifiedAt: date, thumbnailURL: root.appendingPathComponent("image.png"))
+        let edited = cache.heights(for: notes, width: 240)
+        #expect(edited[0] > narrow[0] && edited[1] > narrow[1])
+        #expect(edited.dropFirst(2) == narrow.dropFirst(2))
     }
 
     // MARK: - Req #3: Distinct Workspace Transitions Across Left Rail

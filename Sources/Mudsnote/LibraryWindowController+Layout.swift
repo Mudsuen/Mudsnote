@@ -149,6 +149,13 @@ extension LibraryWindowController {
     }
 
     func setNoteListViewModeForLibrary(_ mode: LibraryNoteViewMode) {
+        let openingSelection = mode == .list && isShowingWaterfallCanvas && !galleryCollectionView.selectionIndexPaths.isEmpty
+        defer {
+            if openingSelection, !isShowingWaterfallCanvas,
+               let selected = note(at: tableView.selectedRow), selectedURL?.standardizedFileURL != selected.url.standardizedFileURL {
+                handleNoteBrowserSelectionChange()
+            }
+        }
         toolbarViewModeSwitcher.selection = mode
         if noteListViewMode == mode {
             if mode == .gallery {

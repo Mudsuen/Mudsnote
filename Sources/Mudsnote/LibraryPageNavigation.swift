@@ -17,7 +17,7 @@ extension LibraryWindowController {
     var currentLibraryPage: LibraryPageState {
         LibraryPageState(
             overview: isShowingOverview,
-            url: isShowingOverview ? nil : selectedURL,
+            url: isShowingOverview ? nil : (isShowingWaterfallCanvas ? note(at: tableView.selectedRow)?.url : selectedURL),
             scope: selectedScope,
             query: searchField.stringValue,
             sidebar: sidebarPresentation,

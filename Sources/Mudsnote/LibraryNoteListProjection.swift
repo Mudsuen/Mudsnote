@@ -334,7 +334,7 @@ enum LibraryNoteListProjection {
 
         init(_ note: NoteSearchResult) {
             self.note = note
-            standardizedPath = note.url.standardizedFileURL.path
+            standardizedPath = LibrarySmartClassifier.fastPath(note.url)
         }
     }
 

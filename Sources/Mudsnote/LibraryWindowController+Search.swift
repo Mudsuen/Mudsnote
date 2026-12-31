@@ -217,7 +217,7 @@ extension LibraryWindowController {
 
     func applySearchResults(_ results: [NoteSearchResult], query: String, selecting preferredURL: URL?) {
         isSearchResultReloading = false
-        notes = results.filter {
+        notes = pendingDeletionPaths.isEmpty ? results : results.filter {
             !pendingDeletionPaths.contains($0.url.standardizedFileURL.path)
         }
         listRows = buildGroupedRows(for: notes, preservesInputOrder: true)

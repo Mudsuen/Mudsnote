@@ -2853,7 +2853,10 @@ struct MarkdownRichEditorTests {
         #expect(gallery.item(at: secondIndex) === secondItem)
         for item in [firstItem, secondItem] {
             #expect(item.isSelected)
-            #expect(item.previewSurface.layer?.borderWidth == 1.5)
+            #expect(item.previewSurface.layer?.borderWidth == 0)
+            item.previewSurface.effectiveAppearance.performAsCurrentDrawingAppearance {
+                #expect(item.previewSurface.layer?.backgroundColor == OverviewMetrics.selectionFill.cgColor)
+            }
             #expect(item.previewImageView.image != nil)
         }
         #expect(Set(controller.selectedMarkdownFileURLsForLibrary().map(\.standardizedFileURL)) == Set([firstURL, secondURL].map(\.standardizedFileURL)))

@@ -464,6 +464,7 @@ extension LibraryWindowController {
         }
         let doubleClick = NSClickGestureRecognizer(target: self, action: #selector(galleryDoubleClicked(_:)))
         doubleClick.numberOfClicksRequired = 2
+        doubleClick.delaysPrimaryMouseButtonEvents = false
         galleryCollectionView.addGestureRecognizer(doubleClick)
     }
 

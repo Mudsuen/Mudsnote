@@ -537,12 +537,14 @@ extension LibraryWindowController {
         now: Date = Date(),
         preservesInputOrder: Bool = false
     ) -> [LibraryNoteListRow] {
-        LibraryNoteListProjection.rows(
+        let pinned = noteStore.libraryPinnedNotePathSet
+        if pinned != galleryPinnedPaths { lastGalleryReloadSignature = nil }
+        return LibraryNoteListProjection.rows(
             for: notes,
             sortOrder: noteListSortOrder,
             groupsByDate: groupsNoteListByDate,
             includesPinnedGroup: selectedScope != .trash,
-            pinnedPaths: noteStore.libraryPinnedNotePathSet,
+            pinnedPaths: pinned,
             floatingPaths: floatingNotePaths,
             now: now,
             preservesInputOrder: preservesInputOrder
@@ -608,6 +610,7 @@ extension LibraryWindowController {
     func updateFloatingNotePaths(_ paths: Set<String>) {
         guard floatingNotePaths != paths else { return }
         floatingNotePaths = paths
+        lastGalleryReloadSignature = nil
         rebuildNoteListRowsForDisplayOptions()
         let indexedPaths = Set(sourceCountSnapshot.map { $0.url.standardizedFileURL.path })
         if !paths.isSubset(of: indexedPaths) {
@@ -616,9 +619,7 @@ extension LibraryWindowController {
     }
 
     func rowIndex(for standardizedPath: String) -> Int? {
-        listRows.firstIndex { row in
-            row.note?.url.standardizedFileURL.path == standardizedPath
-        }
+        listRowByNotePath[standardizedPath]
     }
 
     func note(at row: Int) -> NoteSearchResult? {

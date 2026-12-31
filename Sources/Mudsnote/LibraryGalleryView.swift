@@ -1,5 +1,6 @@
 import AppKit
 import MudsnoteCore
+import Synchronization
 
 struct LibraryGallerySection {
     let title: String?
@@ -7,6 +8,14 @@ struct LibraryGallerySection {
 }
 
 enum LibraryGalleryProjection {
+    static func displayTitle(for note: NoteSearchResult) -> String {
+        let title = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard title.isEmpty else { return title }
+        let fallback = note.url.deletingPathExtension().lastPathComponent
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return fallback.isEmpty ? LibraryCopy.newNote : fallback
+    }
+
     static func sections(from rows: [LibraryNoteListRow]) -> [LibraryGallerySection] {
         var sections: [LibraryGallerySection] = []
         var pendingTitle: String?
@@ -36,7 +45,7 @@ enum LibraryGalleryProjection {
 
 @MainActor
 protocol LibraryWaterfallLayoutDelegate: AnyObject {
-    func waterfallLayout(_ layout: LibraryWaterfallLayout, heightForItemAt indexPath: IndexPath, columnWidth: CGFloat) -> CGFloat
+    func waterfallLayout(_ layout: LibraryWaterfallLayout, heightsForSection section: Int, columnWidth: CGFloat) -> [CGFloat]
     func waterfallLayout(_ layout: LibraryWaterfallLayout, headerHeightForSection section: Int) -> CGFloat
 }
 
@@ -44,13 +53,13 @@ protocol LibraryWaterfallLayoutDelegate: AnyObject {
 final class LibraryWaterfallLayout: NSCollectionViewLayout {
     static let maxCardWidth: CGFloat = 680
 
-    weak var delegate: LibraryWaterfallLayoutDelegate?
+    weak var delegate: LibraryWaterfallLayoutDelegate? { didSet { resetPreparedGeometry() } }
 
-    var horizontalInset: CGFloat = 22
-    var verticalInset: CGFloat = 14
+    var horizontalInset: CGFloat = 22 { didSet { resetPreparedGeometry() } }
+    var verticalInset: CGFloat = 14 { didSet { resetPreparedGeometry() } }
     var columnSpacing: CGFloat = 14
-    var itemSpacing: CGFloat = 12
-    var sectionSpacing: CGFloat = 18
+    var itemSpacing: CGFloat = 12 { didSet { resetPreparedGeometry() } }
+    var sectionSpacing: CGFloat = 18 { didSet { resetPreparedGeometry() } }
 
     private var itemAttributes: [[NSCollectionViewLayoutAttributes]] = []
     private var headerAttributes: [Int: NSCollectionViewLayoutAttributes] = [:]
@@ -58,6 +67,10 @@ final class LibraryWaterfallLayout: NSCollectionViewLayout {
     private let stripHeight: CGFloat = 256
     private var contentSize: CGSize = .zero
     private var lastPreparedWidth: CGFloat = 0
+
+    func resetPreparedGeometry() {
+        lastPreparedWidth = 0
+    }
 
     static func columnCount(for availableWidth: CGFloat) -> Int {
         1
@@ -75,6 +88,8 @@ final class LibraryWaterfallLayout: NSCollectionViewLayout {
         guard let collectionView else { return }
         let viewportWidth = collectionView.enclosingScrollView?.contentView.bounds.width ?? 0
         let width = max(240, viewportWidth > 1 ? viewportWidth : collectionView.bounds.width)
+        // AppKit can prepare again while scrolling or changing selection.
+        guard width != lastPreparedWidth else { return }
         lastPreparedWidth = width
 
         itemAttributes.removeAll(keepingCapacity: true)
@@ -109,12 +124,13 @@ final class LibraryWaterfallLayout: NSCollectionViewLayout {
             }
 
             let itemCount = collectionView.numberOfItems(inSection: section)
+            let heights = delegate?.waterfallLayout(self, heightsForSection: section, columnWidth: colWidth) ?? []
             var sectionAttrs: [NSCollectionViewLayoutAttributes] = []
             sectionAttrs.reserveCapacity(itemCount)
 
             for item in 0..<itemCount {
                 let indexPath = IndexPath(item: item, section: section)
-                let cardH = ceil(delegate?.waterfallLayout(self, heightForItemAt: indexPath, columnWidth: colWidth) ?? 96)
+                let cardH = heights.indices.contains(item) ? heights[item] : 96
                 let attr = NSCollectionViewLayoutAttributes(forItemWith: indexPath)
                 attr.frame = CGRect(x: cardX, y: cursorY, width: colWidth, height: cardH)
                 sectionAttrs.append(attr)
@@ -199,6 +215,14 @@ final class LibraryGalleryCollectionView: NSCollectionView {
     var onContextMenu: ((IndexPath) -> NSMenu?)?
     var onEscape: (() -> Bool)?
 
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let card = indexPathForItem(at: point).flatMap { item(at: $0) as? LibraryGalleryItem }
+        card?.isPointerDown = true
+        defer { card?.isPointerDown = false }
+        super.mouseDown(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             .subtracting([.numericPad, .function])
@@ -242,21 +266,75 @@ final class LibraryGalleryCollectionView: NSCollectionView {
     }
 }
 
+/// One measurement per note, shared across category filters and search results.
+@MainActor
+struct LibraryGalleryHeightCache {
+    private struct Entry {
+        let title: String
+        let snippet: String
+        let hasImage: Bool
+        let width: CGFloat
+        let height: CGFloat
+    }
+    private var entries: [URL: Entry] = [:]
+
+    mutating func heights(for notes: [NoteSearchResult], width: CGFloat) -> [CGFloat] {
+        var values = Array(repeating: CGFloat.zero, count: notes.count)
+        var missing: [Int] = []
+        for (i, note) in notes.enumerated() {
+            if let entry = entries[note.url], entry.width == width, entry.hasImage == (note.thumbnailURL != nil),
+               entry.title == note.title, entry.snippet == note.snippet {
+                values[i] = entry.height
+            } else {
+                missing.append(i)
+            }
+        }
+        guard !missing.isEmpty else { return values }
+
+        // Use independent Core Text objects per batch. Only the main actor publishes the final geometry.
+        let indices = missing
+        let batchSize = 64
+        let batches = (indices.count + batchSize - 1) / batchSize
+        let measured = Mutex(Array(repeating: [CGFloat](), count: batches))
+        DispatchQueue.concurrentPerform(iterations: batches) { batch in
+            let start = batch * batchSize
+            let heights = indices[start..<min(start + batchSize, indices.count)].map { i in
+                let note = notes[i]
+                return LibraryGalleryItem.preferredHeight(
+                    title: LibraryGalleryProjection.displayTitle(for: note), snippet: note.snippet,
+                    hasImage: note.thumbnailURL != nil, columnWidth: width
+                )
+            }
+            measured.withLock { $0[batch] = heights }
+        }
+        if entries.count + indices.count > 8192 { entries.removeAll(keepingCapacity: true) }
+        for (i, height) in zip(indices, measured.withLock({ $0 }).joined()) {
+            let note = notes[i]
+            values[i] = height
+            if entries.count < 8192 {
+                entries[note.url] = Entry(title: note.title, snippet: note.snippet,
+                    hasImage: note.thumbnailURL != nil, width: width, height: height)
+            }
+        }
+        return values
+    }
+}
+
 // MARK: - MudsUI Single-Column Flomo Paper Card Item
 
 @MainActor
 final class LibraryGalleryItem: NSCollectionViewItem {
     static let identifier = NSUserInterfaceItemIdentifier("LibraryGalleryItem")
-    private static let cardTitleFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
-    private static let cardBodyFont = NSFont.systemFont(ofSize: 13.5, weight: .regular)
+    nonisolated private static var cardTitleFont: NSFont { .systemFont(ofSize: 15, weight: .semibold) }
+    nonisolated private static var cardBodyFont: NSFont { .systemFont(ofSize: 13.5, weight: .regular) }
     private static let cardDateFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
-    private static let cardHorizontalPadding: CGFloat = 16
-    private static let cardVerticalPadding: CGFloat = 14
-    private static let headerRowHeight: CGFloat = 16
-    private static let headerToBodyGap: CGFloat = 6
-    private static let bodyLineSpacing: CGFloat = 2.5
-    private static let imagePreviewHeight: CGFloat = 168
-    private static let bodyToImageGap: CGFloat = 10
+    nonisolated private static let cardHorizontalPadding: CGFloat = 16
+    nonisolated private static let cardVerticalPadding: CGFloat = 14
+    nonisolated private static let headerRowHeight: CGFloat = 16
+    nonisolated private static let headerToBodyGap: CGFloat = 6
+    nonisolated private static let bodyLineSpacing: CGFloat = 2.5
+    nonisolated private static let imagePreviewHeight: CGFloat = 168
+    nonisolated private static let bodyToImageGap: CGFloat = 10
 
     let previewSurface = LibraryAdaptiveSurfaceView(color: OverviewMetrics.topicFill)
     let previewImageView = NSImageView()
@@ -272,6 +350,9 @@ final class LibraryGalleryItem: NSCollectionViewItem {
 
     private var imageHeightConstraint: NSLayoutConstraint?
     private var imageTopConstraint: NSLayoutConstraint?
+    var isPointerDown = false {
+        didSet { if oldValue != isPointerDown { updateCardHighlight() } }
+    }
     private var isCardHovered = false
     private var isPinnedNote = false
     private var hasThumbnailImage = false
@@ -293,7 +374,6 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         previewSurface.layer?.cornerRadius = 12
         previewSurface.layer?.cornerCurve = .continuous
         previewSurface.layer?.masksToBounds = true
-        previewSurface.layer?.borderWidth = 1
         previewSurface.onAppearanceChanged = { [weak self] in
             self?.updateCardAppearance()
         }
@@ -304,7 +384,6 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         previewImageView.layer?.contentsGravity = .resizeAspectFill
         previewImageView.layer?.cornerRadius = 8
         previewImageView.layer?.cornerCurve = .continuous
-        previewImageView.layer?.borderWidth = 1
         previewImageView.layer?.masksToBounds = true
         previewImageView.isHidden = true
 
@@ -421,18 +500,19 @@ final class LibraryGalleryItem: NSCollectionViewItem {
     }
 
     override var isSelected: Bool {
-        didSet { updateCardAppearance() }
+        didSet { if oldValue != isSelected { updateCardHighlight() } }
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         isCardHovered = false
+        isPointerDown = false
         isPinnedNote = false
         openHoverButton.isHidden = true
         pinBadgeView.isHidden = true
         pinBadgeView.alphaValue = 1
         onQuickOpen = nil
-        updateCardAppearance()
+        updateCardHighlight()
     }
 
     func configure(
@@ -456,7 +536,7 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         pinBadgeView.isHidden = !isPinned
         hasThumbnailImage = hasImageSlot || thumbnail != nil
         updateThumbnail(thumbnail, hasImageSlot: hasImageSlot)
-        updateCardAppearance()
+        updateCardHighlight()
         view.setAccessibilityLabel(metadata.isEmpty ? "\(title), \(date)" : "\(title), \(metadata), \(date)")
     }
 
@@ -474,7 +554,7 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         guard isCardHovered != hovered else { return }
         isCardHovered = hovered
         openHoverButton.isHidden = !hovered
-        updateCardAppearance()
+        updateCardHighlight()
     }
 
     private func applyPreviewText(_ text: String) {
@@ -505,28 +585,47 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         metadataLabel.textColor = OverviewMetrics.tertiaryText
         dateLabel.textColor = OverviewMetrics.tertiaryText
         pinBadgeView.contentTintColor = OverviewMetrics.controlActiveText
-        let isDark = OverviewMetrics.isDarkAppearance(previewSurface.effectiveAppearance)
+        updateCardHighlight()
         previewSurface.effectiveAppearance.performAsCurrentDrawingAppearance {
-            if isSelected {
-                previewSurface.layer?.borderWidth = 1.5
-                previewSurface.layer?.borderColor = OverviewMetrics.primaryText
-                    .withAlphaComponent(isDark ? 0.56 : 0.42).cgColor
-            } else {
-                previewSurface.layer?.borderWidth = 1
-                previewSurface.layer?.borderColor = (isCardHovered ? OverviewMetrics.edgeStrong : OverviewMetrics.edge).cgColor
-            }
             previewImageView.layer?.backgroundColor = OverviewMetrics.surface2.cgColor
-            previewImageView.layer?.borderColor = OverviewMetrics.edge.cgColor
             openHoverButton.layer?.backgroundColor = OverviewMetrics.raisedSurface.cgColor
-            openHoverButton.layer?.borderWidth = 1
-            openHoverButton.layer?.borderColor = OverviewMetrics.edge.cgColor
             openHoverButton.layer?.cornerRadius = 6
             openHoverButton.layer?.cornerCurve = .continuous
         }
     }
 
-    /// Computes exact variable flomo card height matching the single-column Auto Layout stack above (O(1) fast path).
-    static func preferredHeight(
+    private func updateCardHighlight() {
+        guard isViewLoaded else { return }
+        let color: NSColor
+        if isSelected || isPointerDown {
+            color = OverviewMetrics.selectionFill
+        } else {
+            color = isCardHovered ? OverviewMetrics.hoverFill : OverviewMetrics.topicFill
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewSurface.effectiveAppearance.performAsCurrentDrawingAppearance {
+            previewSurface.layer?.backgroundColor = color.cgColor
+        }
+        CATransaction.commit()
+    }
+
+    // Only count the lines the card can display. Avoid building a full Core Text frame for each note.
+    nonisolated private static func lineCount(_ text: String, width: CGFloat, font: NSFont, limit: Int) -> CGFloat {
+        if OverviewMetrics.definitelyFitsSingleLine(text, maxWidth: width, font: font) { return 1 }
+        let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        let length = text.utf16.count
+        var offset = 0
+        for line in 1..<limit {
+            let count = CTTypesetterSuggestLineBreak(typesetter, offset, floor(width))
+            guard count > 0 else { break }
+            offset += count
+            if offset >= length { return CGFloat(line) }
+        }
+        return CGFloat(limit)
+    }
+
+    nonisolated static func preferredHeight(
         title: String,
         snippet: String,
         hasImage: Bool,
@@ -537,35 +636,16 @@ final class LibraryGalleryItem: NSCollectionViewItem {
         let bodyFont = cardBodyFont
 
         let titleLineH: CGFloat = 19.5
-        let titleLines: CGFloat
-        if OverviewMetrics.definitelyFitsSingleLine(title, maxWidth: textW, font: titleFont) {
-            titleLines = 1
-        } else {
-            let measured = OverviewMetrics.measureText(title, maxWidth: textW, font: titleFont, lineHeight: titleLineH)
-            titleLines = min(2, max(1, (measured.height / titleLineH).rounded()))
-        }
+        let titleLines = lineCount(title, width: textW, font: titleFont, limit: 2)
         let titleH = titleLines * titleLineH
 
         let trimmed = MarkdownEditorDocument.nonRedundantPreview(title: title, snippet: snippet)
         let bodyLineH: CGFloat = 17
-        let measureStep: CGFloat = bodyLineH + bodyLineSpacing
         let bodyH: CGFloat
         if trimmed.isEmpty {
             bodyH = 0
         } else {
-            let maxLines: CGFloat = hasImage ? 3 : 4
-            let bodyLines: CGFloat
-            if OverviewMetrics.definitelyFitsSingleLine(trimmed, maxWidth: textW, font: bodyFont) {
-                bodyLines = 1
-            } else {
-                let approxLines = ceil(CGFloat(trimmed.utf16.count) * 11.0 / textW)
-                if approxLines >= maxLines + 2 {
-                    bodyLines = maxLines
-                } else {
-                    let measured = OverviewMetrics.measureText(trimmed, maxWidth: textW, font: bodyFont, lineHeight: measureStep)
-                    bodyLines = min(maxLines, max(1, (measured.height / measureStep).rounded()))
-                }
-            }
+            let bodyLines = lineCount(trimmed, width: textW, font: bodyFont, limit: hasImage ? 3 : 4)
             bodyH = 5 + bodyLines * bodyLineH + max(0, bodyLines - 1) * bodyLineSpacing
         }
 
@@ -578,6 +658,14 @@ final class LibraryGalleryItem: NSCollectionViewItem {
 
 @MainActor
 private final class HoverForwardingCardView: NSView {
+    // Static labels and stacks share the card's first click. Keep the quick-open button independent.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit is NSButton ? hit : self
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     var onHoverChanged: ((Bool) -> Void)?
     var onWidthChanged: ((CGFloat) -> Void)?
     private var tracking: NSTrackingArea?
@@ -677,7 +765,6 @@ final class LibraryViewModeSwitcher: NSView {
 
         trackLayer.cornerRadius = 8
         trackLayer.cornerCurve = .continuous
-        trackLayer.borderWidth = 1
         layer?.addSublayer(trackLayer)
 
         thumbLayer.cornerRadius = 6
@@ -761,7 +848,6 @@ final class LibraryViewModeSwitcher: NSView {
         let isDark = OverviewMetrics.isDarkAppearance(effectiveAppearance)
         effectiveAppearance.performAsCurrentDrawingAppearance {
             trackLayer.backgroundColor = OverviewMetrics.hoverFill.cgColor
-            trackLayer.borderColor = OverviewMetrics.edge.cgColor
             thumbLayer.backgroundColor = OverviewMetrics.raisedSurface.cgColor
             thumbLayer.shadowColor = NSColor.black.cgColor
             thumbLayer.shadowOpacity = isDark ? 0.32 : 0.08
@@ -833,7 +919,6 @@ final class LibrarySmartCategoryChip: NSButton {
         focusRingType = .none
         layer?.cornerRadius = 13
         layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1
         target = self
         self.action = #selector(pressed)
         setAccessibilityLabel("\(category.title) \(category.count)")
@@ -891,23 +976,19 @@ final class LibrarySmartCategoryChip: NSButton {
         let textColor: NSColor
         let countColor: NSColor
         let bgColor: NSColor
-        let borderColor: NSColor
 
         if isSelectedChip {
             textColor = OverviewMetrics.rootText
             countColor = OverviewMetrics.rootText.withAlphaComponent(0.68)
             bgColor = OverviewMetrics.rootFill
-            borderColor = OverviewMetrics.rootFill
         } else if isHovered {
             textColor = OverviewMetrics.primaryText
             countColor = OverviewMetrics.tertiaryText
             bgColor = OverviewMetrics.selectionFill
-            borderColor = OverviewMetrics.edgeStrong
         } else {
             textColor = OverviewMetrics.controlActiveText
             countColor = OverviewMetrics.tertiaryText
             bgColor = OverviewMetrics.surface2
-            borderColor = OverviewMetrics.edge
         }
 
         let attr = NSMutableAttributedString()
@@ -923,7 +1004,6 @@ final class LibrarySmartCategoryChip: NSButton {
 
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = bgColor.cgColor
-            layer?.borderColor = borderColor.cgColor
         }
         setAccessibilityValue(isSelectedChip ? "已选中" : "")
     }
@@ -1078,7 +1158,6 @@ final class LibraryWaterfallContainerView: NSView, NSTextFieldDelegate {
         searchContainer.wantsLayer = true
         searchContainer.layer?.cornerRadius = 8
         searchContainer.layer?.cornerCurve = .continuous
-        searchContainer.layer?.borderWidth = 1
 
         searchIconView.image = OverviewMetrics.symbol("magnifyingglass", pointSize: 13, weight: .medium)
         searchIconView.imageScaling = .scaleProportionallyDown
@@ -1206,7 +1285,8 @@ final class LibraryWaterfallContainerView: NSView, NSTextFieldDelegate {
             layer?.backgroundColor = OverviewMetrics.background.cgColor
             searchContainer.layer?.backgroundColor = OverviewMetrics.surface2.cgColor
             let focusBorder = OverviewMetrics.primaryText.withAlphaComponent(0.38)
-            searchContainer.layer?.borderColor = (isSearchFocused ? focusBorder : OverviewMetrics.edge).cgColor
+            searchContainer.layer?.borderWidth = isSearchFocused ? 1 : 0
+            searchContainer.layer?.borderColor = focusBorder.cgColor
         }
     }
 
