@@ -400,7 +400,7 @@ extension LibraryWindowController {
                 editorSuggestionController.updateItems(tags.isEmpty
                     ? [SuggestionItem(title: "输入标签名称", subtitle: nil, symbolName: "number", isSelectable: false)]
                     : tags.map { tag in
-                        SuggestionItem(title: "#\(tag)", subtitle: sourceTagNames.contains(tag) ? "标签" : "新建标签", symbolName: "number")
+                        SuggestionItem(title: "#\(tag)", subtitle: sourceTagNames.contains(tag) ? nil : "新建标签", symbolName: "number")
                     })
                 let size = editorSuggestionController.preferredContentSize
                 let anchor = editorTextView.convert(caretRectInWindow(for: editorTextView, at: replacementRange.location), to: host)

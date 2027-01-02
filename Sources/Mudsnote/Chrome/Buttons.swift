@@ -249,27 +249,29 @@ class ModernPillButton: NSButton {
     }
 
     func updateAppearance() {
-        let palette = currentPalette()
+        var resolvedPalette: PillButtonPalette!
         layer?.cornerRadius = 11
         layer?.cornerCurve = .continuous
         effectiveAppearance.performAsCurrentDrawingAppearance {
+            let palette = currentPalette()
+            resolvedPalette = palette
             layer?.backgroundColor = palette.background.cgColor
-            layer?.borderWidth = 1
+            layer?.borderWidth = palette.border == .clear ? 0 : 1
             layer?.borderColor = palette.border.cgColor
-            layer?.shadowColor = palette.shadowColor.cgColor
+            layer?.shadowColor = nil
         }
-        layer?.shadowOpacity = palette.shadowOpacity
-        layer?.shadowRadius = palette.shadowRadius
-        layer?.shadowOffset = palette.shadowOffset
+        layer?.shadowOpacity = 0
+        layer?.shadowRadius = 0
+        layer?.shadowOffset = .zero
 
         alphaValue = isWindowFocused ? 1.0 : 0.94
-        contentTintColor = palette.foreground
+        contentTintColor = resolvedPalette.foreground
         image?.isTemplate = true
         attributedTitle = NSAttributedString(
             string: title,
             attributes: [
                 .font: font ?? NSFont.systemFont(ofSize: 13, weight: .semibold),
-                .foregroundColor: palette.foreground
+                .foregroundColor: resolvedPalette.foreground
             ]
         )
     }
@@ -278,30 +280,31 @@ class ModernPillButton: NSButton {
 @MainActor
 final class FocusAwareAccentButton: ModernPillButton {
     override func currentPalette() -> PillButtonPalette {
-        let accent = panelAccentColor()
-        let foreground = NSColor.white.withAlphaComponent(isEnabled ? 0.98 : 0.72)
+        let base = OverviewMetrics.rootFill.usingColorSpace(.sRGB) ?? OverviewMetrics.rootFill
+        let ink = OverviewMetrics.rootText.usingColorSpace(.sRGB) ?? OverviewMetrics.rootText
+        let foreground = isEnabled
+            ? OverviewMetrics.rootText
+            : OverviewMetrics.rootText.withAlphaComponent(0.65)
         let background: NSColor
-        let border: NSColor
 
         if !isEnabled {
-            background = accent.withAlphaComponent(0.34)
-            border = .clear
+            background = base.withAlphaComponent(0.32)
         } else if isHovered || isHighlighted {
-            background = accent.withAlphaComponent(isWindowFocused ? 0.96 : 0.72)
-            border = .clear
+            background = isWindowFocused
+                ? (base.blended(withFraction: 0.08, of: ink) ?? base)
+                : base.withAlphaComponent(0.76)
         } else {
-            background = accent.withAlphaComponent(isWindowFocused ? 0.88 : 0.68)
-            border = .clear
+            background = isWindowFocused ? base : base.withAlphaComponent(0.70)
         }
 
         return PillButtonPalette(
             foreground: foreground,
             background: background,
-            border: border,
-            shadowColor: NSColor.black.withAlphaComponent(isWindowFocused ? 0.18 : 0.10),
-            shadowOpacity: isWindowFocused ? 1 : 0.82,
-            shadowRadius: isHovered ? 8 : 6,
-            shadowOffset: CGSize(width: 0, height: -1)
+            border: .clear,
+            shadowColor: .clear,
+            shadowOpacity: 0,
+            shadowRadius: 0,
+            shadowOffset: .zero
         )
     }
 }

@@ -1515,7 +1515,7 @@ struct MarkdownRichEditorTests {
         #expect(listView.items == [
             SuggestionItem(
                 title: "输入标签名称",
-                subtitle: "继续输入，空格或回车确认",
+                subtitle: nil,
                 symbolName: "number",
                 isSelectable: false
             )
@@ -1540,7 +1540,7 @@ struct MarkdownRichEditorTests {
         #expect(listView.items == [
             SuggestionItem(
                 title: "输入笔记标题",
-                subtitle: "相关笔记会随输入更新",
+                subtitle: nil,
                 symbolName: "note.text",
                 isSelectable: false
             )

@@ -504,50 +504,64 @@ extension LibraryWindowController {
         let snippet = noteListSnippetText(for: firstNote)
         let badgeTitle = noteDragPreviewBadgeTitleForLibrary(rowIndexes: rowIndexes)
         let imageSize = NSSize(width: 248, height: 64)
+        let appearance = window?.effectiveAppearance
         let image = NSImage(size: imageSize, flipped: false) { _ in
-            if count > 1 {
-                let shadowRect = NSRect(x: 8, y: 2, width: 232, height: 52)
-                let shadowPath = NSBezierPath(roundedRect: shadowRect, xRadius: 8, yRadius: 8)
-                NSColor(calibratedWhite: 0.08, alpha: 0.78).setFill()
-                shadowPath.fill()
-            }
+            let drawPreview = {
+                if count > 1 {
+                    let shadowRect = NSRect(x: 8, y: 2, width: 232, height: 52).insetBy(dx: 0.5, dy: 0.5)
+                    let shadowPath = NSBezierPath(roundedRect: shadowRect, xRadius: 8, yRadius: 8)
+                    OverviewMetrics.surface2.withAlphaComponent(0.94).setFill()
+                    shadowPath.fill()
+                    OverviewMetrics.edge.setStroke()
+                    shadowPath.lineWidth = 1
+                    shadowPath.stroke()
+                }
 
-            let cardRect = NSRect(x: 0, y: 8, width: 232, height: 52)
-            let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: 8, yRadius: 8)
-            NSColor(calibratedRed: 0.55, green: 0.43, blue: 0.08, alpha: 0.96).setFill()
-            cardPath.fill()
+                let cardRect = NSRect(x: 0, y: 8, width: 232, height: 52).insetBy(dx: 0.5, dy: 0.5)
+                let cardPath = NSBezierPath(roundedRect: cardRect, xRadius: 8, yRadius: 8)
+                OverviewMetrics.raisedSurface.withAlphaComponent(0.98).setFill()
+                cardPath.fill()
+                OverviewMetrics.edgeStrong.setStroke()
+                cardPath.lineWidth = 1
+                cardPath.stroke()
 
-            (title as NSString).draw(
-                in: NSRect(x: 16, y: 31, width: 176, height: 18),
-                withAttributes: [
-                    .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
-                    .foregroundColor: NSColor.white
-                ]
-            )
-            (snippet as NSString).draw(
-                in: NSRect(x: 16, y: 15, width: 176, height: 14),
-                withAttributes: [
-                    .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-                    .foregroundColor: NSColor.white.withAlphaComponent(0.72)
-                ]
-            )
-
-            if let badgeTitle {
-                let badgeRect = NSRect(x: 206, y: 38, width: 28, height: 22)
-                let badgePath = NSBezierPath(roundedRect: badgeRect, xRadius: 11, yRadius: 11)
-                NSColor.white.withAlphaComponent(0.96).setFill()
-                badgePath.fill()
-
-                let paragraph = NSMutableParagraphStyle()
-                paragraph.alignment = .center
-                (badgeTitle as NSString).draw(
-                    in: NSRect(x: badgeRect.minX, y: badgeRect.minY + 3, width: badgeRect.width, height: 16),
+                (title as NSString).draw(
+                    in: NSRect(x: 16, y: 31, width: 176, height: 18),
                     withAttributes: [
-                        .font: NSFont.systemFont(ofSize: 12, weight: .bold),
-                        .foregroundColor: NSColor(calibratedRed: 0.38, green: 0.28, blue: 0.04, alpha: 1),
-                        .paragraphStyle: paragraph
+                        .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+                        .foregroundColor: OverviewMetrics.primaryText
                     ]
                 )
+                (snippet as NSString).draw(
+                    in: NSRect(x: 16, y: 15, width: 176, height: 14),
+                    withAttributes: [
+                        .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+                        .foregroundColor: OverviewMetrics.secondaryText
+                    ]
+                )
+
+                if let badgeTitle {
+                    let badgeRect = NSRect(x: 206, y: 38, width: 28, height: 22)
+                    let badgePath = NSBezierPath(roundedRect: badgeRect, xRadius: 11, yRadius: 11)
+                    OverviewMetrics.rootFill.setFill()
+                    badgePath.fill()
+
+                    let paragraph = NSMutableParagraphStyle()
+                    paragraph.alignment = .center
+                    (badgeTitle as NSString).draw(
+                        in: NSRect(x: badgeRect.minX, y: badgeRect.minY + 3, width: badgeRect.width, height: 16),
+                        withAttributes: [
+                            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
+                            .foregroundColor: OverviewMetrics.rootText,
+                            .paragraphStyle: paragraph
+                        ]
+                    )
+                }
+            }
+            if let appearance {
+                appearance.performAsCurrentDrawingAppearance(drawPreview)
+            } else {
+                drawPreview()
             }
             return true
         }

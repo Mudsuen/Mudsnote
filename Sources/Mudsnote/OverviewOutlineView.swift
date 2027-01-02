@@ -267,7 +267,7 @@ private final class OverviewOutlineEmptyCellView: NSTableCellView {
             button.wantsLayer = true
             button.layer?.cornerRadius = 8
             button.layer?.cornerCurve = .continuous
-            button.layer?.borderWidth = 1
+            button.layer?.borderWidth = 0
         }
         addTopicButton.invoke = { [weak self] in self?.onAddTopic?() }
         newNoteButton.invoke = { [weak self] in self?.onNewNote?() }
@@ -289,8 +289,8 @@ private final class OverviewOutlineEmptyCellView: NSTableCellView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             for button in [addTopicButton, newNoteButton] {
                 button.contentTintColor = OverviewMetrics.controlActiveText
-                button.layer?.backgroundColor = OverviewMetrics.topicFill.cgColor
-                button.layer?.borderColor = OverviewMetrics.edge.cgColor
+                button.layer?.backgroundColor = OverviewMetrics.hoverFill.cgColor
+                button.layer?.borderColor = nil
             }
         }
     }

@@ -136,7 +136,7 @@ extension EditorWindowController {
                 statusLabel.stringValue = "已恢复"
             } else {
                 isDirty = noteMigration.occurrenceCount > 0
-                statusLabel.stringValue = "编辑中"
+                statusLabel.stringValue = ""
             }
 
             suppressAutosave = false

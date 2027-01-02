@@ -158,7 +158,7 @@ final class FloatingNoteBrowserController: NSWindowController, NSWindowDelegate,
     private let onCreate: () -> Void
     let searchField = NSSearchField(string: "")
     let newWindowButton = NSButton()
-    private let emptyLabel = NSTextField(labelWithString: "搜索笔记并添加悬浮窗口")
+    private let emptyLabel = NSTextField(labelWithString: "")
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
     private var items: [Item] = []
@@ -497,6 +497,7 @@ final class FloatingNoteBrowserController: NSWindowController, NSWindowDelegate,
         emptyLabel.font = .systemFont(ofSize: 12)
         emptyLabel.textColor = panelSecondaryTextColor()
         emptyLabel.alignment = .center
+        emptyLabel.isHidden = true
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         surface.addSubview(emptyLabel)
 
@@ -602,8 +603,9 @@ final class FloatingNoteBrowserController: NSWindowController, NSWindowDelegate,
             scrollView.contentView.scroll(to: .zero)
             scrollView.reflectScrolledClipView(scrollView.contentView)
         }
-        emptyLabel.stringValue = query.isEmpty ? "搜索笔记并添加悬浮窗口" : "没有匹配的笔记"
-        emptyLabel.isHidden = !items.isEmpty
+        let showsNoSearchMatch = items.isEmpty && !trimmedQuery.isEmpty
+        emptyLabel.stringValue = showsNoSearchMatch ? "无匹配笔记" : ""
+        emptyLabel.isHidden = !showsNoSearchMatch
         resizeForContent()
     }
 

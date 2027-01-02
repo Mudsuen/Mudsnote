@@ -795,8 +795,9 @@ final class LibraryViewModeSwitcher: NSView {
         thumbLayer.cornerRadius = 6
         thumbLayer.cornerCurve = .continuous
         thumbLayer.borderWidth = 0
-        thumbLayer.shadowRadius = 3
-        thumbLayer.shadowOffset = CGSize(width: 0, height: -1)
+        thumbLayer.shadowOpacity = 0
+        thumbLayer.shadowRadius = 0
+        thumbLayer.shadowOffset = .zero
         layer?.addSublayer(thumbLayer)
 
         waterfallButton.identifier = NSUserInterfaceItemIdentifier("LibraryViewModeWaterfallButton")
@@ -870,12 +871,11 @@ final class LibraryViewModeSwitcher: NSView {
     }
 
     func updateColors() {
-        let isDark = OverviewMetrics.isDarkAppearance(effectiveAppearance)
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            trackLayer.backgroundColor = OverviewMetrics.hoverFill.cgColor
+            trackLayer.backgroundColor = OverviewMetrics.surface2.cgColor
             thumbLayer.backgroundColor = OverviewMetrics.raisedSurface.cgColor
-            thumbLayer.shadowColor = NSColor.black.cgColor
-            thumbLayer.shadowOpacity = isDark ? 0.32 : 0.08
+            thumbLayer.shadowColor = nil
+            thumbLayer.shadowOpacity = 0
         }
         updateSegmentVisuals()
     }

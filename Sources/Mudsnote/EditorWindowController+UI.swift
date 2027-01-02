@@ -644,7 +644,7 @@ extension EditorWindowController {
             isDirty = true
             statusLabel.stringValue = "已恢复"
         } else {
-            statusLabel.stringValue = fileURL == nil ? "Markdown" : "编辑中"
+            statusLabel.stringValue = ""
         }
 
         refreshChrome()

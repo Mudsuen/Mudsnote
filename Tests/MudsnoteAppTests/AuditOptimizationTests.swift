@@ -268,6 +268,12 @@ struct AuditOptimizationTests {
         #expect(lightCard == (0xFF, 0xFF, 0xFF))
         #expect(darkCard == (0x16, 0x16, 0x16))
 
+        // Single-source 4-level surface alignment between OverviewMetrics and LibraryNotesPalette
+        #expect(srgb(OverviewMetrics.surface2, under: light) == lightSidebar)
+        #expect(srgb(OverviewMetrics.surface2, under: dark) == darkSidebar)
+        #expect(srgb(OverviewMetrics.raisedSurface, under: light) == (0xFF, 0xFF, 0xFF))
+        #expect(srgb(OverviewMetrics.raisedSurface, under: dark) == (0x26, 0x26, 0x26))
+
         let ghostButton = FocusAwareGhostButton(frame: NSRect(x: 0, y: 0, width: 64, height: 28))
         ghostButton.usesSubtlePressFeedback = true
         ghostButton.highlight(true)
@@ -292,5 +298,125 @@ struct AuditOptimizationTests {
         let effectiveColumnWidth = controller.editorTextView.bounds.width
             - (controller.editorTextView.textContainerInset.width * 2)
         #expect(abs(effectiveColumnWidth - LibraryNotesLayout.editorMaxReadingWidth) <= 8)
+    }
+
+    @Test
+    func minimalistMacOSChromeUsesFlatSwitchersInkSlabPrimaryAndBorderlessRestingInputs() async throws {
+        let light = try #require(NSAppearance(named: .aqua))
+        let dark = try #require(NSAppearance(named: .darkAqua))
+
+        // A5 & A6: OverviewModeSwitcher and LibraryViewModeSwitcher omit borders & non-floating thumb shadows
+        let overviewSwitcher = OverviewModeSwitcher(frame: NSRect(x: 0, y: 0, width: 120, height: 28))
+        let overviewSublayers = overviewSwitcher.layer?.sublayers ?? []
+        #expect(overviewSublayers.count >= 2)
+        for sublayer in overviewSublayers.prefix(2) {
+            #expect(sublayer.borderWidth == 0)
+            #expect(sublayer.shadowOpacity == 0)
+        }
+
+        let viewSwitcher = LibraryViewModeSwitcher(frame: NSRect(x: 0, y: 0, width: 64, height: 28))
+        let viewSublayers = viewSwitcher.layer?.sublayers ?? []
+        #expect(viewSublayers.count >= 2)
+        for sublayer in viewSublayers.prefix(2) {
+            #expect(sublayer.borderWidth == 0)
+            #expect(sublayer.shadowOpacity == 0)
+        }
+
+        // A7 & B2: FocusAwareAccentButton uses inverted ink slab without drop shadow
+        let accentButton = FocusAwareAccentButton(frame: NSRect(x: 0, y: 0, width: 72, height: 28))
+        accentButton.title = "保存"
+        accentButton.appearance = light
+        accentButton.updateAppearance()
+        #expect(accentButton.layer?.shadowOpacity == 0)
+        #expect(accentButton.layer?.borderWidth == 0)
+        let lightFill = try #require(accentButton.layer?.backgroundColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) })
+        #expect(Int((lightFill.redComponent * 255).rounded()) == 0x17)
+
+        accentButton.appearance = dark
+        accentButton.updateAppearance()
+        #expect(accentButton.layer?.shadowOpacity == 0)
+        let darkFill = try #require(accentButton.layer?.backgroundColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) })
+        #expect(Int((darkFill.redComponent * 255).rounded()) == 0xEA)
+
+        // A8: LinkEditorSheetController inner inputs are borderless at rest with surface2 fill
+        let linkSheet = LinkEditorSheetController(
+            title: "添加链接",
+            destination: "",
+            name: "",
+            onSubmit: { _, _ in },
+            onDismiss: {}
+        )
+        #expect(linkSheet.destinationField.layer?.borderWidth == 0)
+        #expect(linkSheet.nameField.layer?.borderWidth == 0)
+        #expect(linkSheet.destinationField.focusRingType == .none)
+        #expect(linkSheet.nameField.focusRingType == .none)
+
+        // A4: FloatingNoteBrowserController keeps default empty state blank and shows "无匹配笔记" only on unmatched search
+        let (store, root, suiteName, defaults) = try makeStore()
+        defer { cleanup(root: root, suiteName: suiteName, defaults: defaults) }
+        let browser = FloatingNoteBrowserController(
+            noteStore: store,
+            openWindows: { [] },
+            onOpen: { _ in },
+            onActivate: { _ in },
+            onClose: { _ in },
+            onCreate: {}
+        )
+        defer { browser.close() }
+        browser.show(relativeTo: nil, parentWindow: nil)
+        let labels = browser.window?.contentView?.allSubviews.compactMap { $0 as? NSTextField } ?? []
+        #expect(!labels.contains { !$0.isHidden && $0.stringValue == "搜索笔记并添加悬浮窗口" })
+
+        browser.searchField.stringValue = "nonexistent-minimalist-query-xyz"
+        browser.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: browser.searchField))
+        await browser.waitForSearchForTesting()
+        let labelsAfterSearch = browser.window?.contentView?.allSubviews.compactMap { $0 as? NSTextField } ?? []
+        #expect(labelsAfterSearch.contains { !$0.isHidden && $0.stringValue == "无匹配笔记" })
+
+        // B4: EditorWindowController stays quiet instead of static "Markdown" / "编辑中"
+        let savedURL = try store.saveNewNote(title: "Quiet Status", body: "Body")
+        let editor = EditorWindowController(
+            noteStore: store,
+            panelOpacity: NoteStore.defaultPanelOpacity,
+            fileURL: nil,
+            draftIDOverride: "minimalist-quiet-status",
+            showsSaveButton: false,
+            onSave: { _ in },
+            onClose: {},
+            onRequestSearch: {},
+            onRequestPreferences: {}
+        )
+        defer { editor.close() }
+        #expect(editor.statusLabel.stringValue.isEmpty)
+        editor.loadFloatingNote(at: savedURL)
+        #expect(editor.statusLabel.stringValue.isEmpty)
+
+        // A2, A3, B1: PreferencesWindowController omits removed help lines and keeps concise help + tooltips
+        let prefs = PreferencesWindowController(
+            currentDirectory: store.notesDirectory,
+            availableDirectories: [store.notesDirectory],
+            currentOpacity: NoteStore.defaultPanelOpacity,
+            currentQuickCaptureHotKey: "option+shift+n",
+            currentFloatingHotKey: "option+r",
+            currentSaveShortcut: "command+return",
+            floatingNoteStaysOnTop: true,
+            spellCheckingEnabled: true,
+            aiEnabled: false,
+            aiCodexExecutablePath: "",
+            onPreviewOpacity: { _ in },
+            onResetWindowFrames: {},
+            onSave: { _ in }
+        )
+        defer { prefs.close() }
+        let tabView = try #require(prefs.window?.contentView?.allSubviews.compactMap { $0 as? NSTabView }.first)
+        let allPrefTexts = tabView.tabViewItems
+            .compactMap(\.view)
+            .flatMap(\.allSubviews)
+            .compactMap { $0 as? NSTextField }
+            .map(\.stringValue)
+        #expect(!allPrefTexts.contains("用于侧边栏选中项与笔记列表高亮。"))
+        #expect(!allPrefTexts.contains("也可按住 ⌘ 将图标拖出菜单栏隐藏。"))
+        #expect(allPrefTexts.contains("仅索引，不移动文件"))
+        #expect(allPrefTexts.contains("仅显式调用时只读处理"))
     }
 }

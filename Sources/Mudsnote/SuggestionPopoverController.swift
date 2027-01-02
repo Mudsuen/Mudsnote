@@ -158,18 +158,8 @@ final class SuggestionListView: NSView {
         if selected {
             let selectedRect = rowRect.insetBy(dx: selectionInset, dy: 1)
             let path = NSBezierPath(roundedRect: selectedRect, xRadius: 5, yRadius: 5)
-            let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let fill = isDark
-                ? NSColor(calibratedWhite: 0.18, alpha: 1)
-                : NSColor.labelColor.withAlphaComponent(0.08)
-            let stroke = isDark
-                ? NSColor(calibratedWhite: 0.28, alpha: 1)
-                : NSColor.labelColor.withAlphaComponent(0.14)
-            fill.setFill()
+            OverviewMetrics.selectionFill.setFill()
             path.fill()
-            stroke.setStroke()
-            path.lineWidth = 1
-            path.stroke()
         }
 
         let hasIcon = item.symbolName != nil
@@ -260,14 +250,12 @@ final class SuggestionPopoverController: NSViewController {
 
         func applyBackground() {
             effectiveAppearance.performAsCurrentDrawingAppearance {
-                let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                layer?.backgroundColor = (isDark
-                    ? NSColor(calibratedWhite: 0.08, alpha: 1)
-                    : NSColor.windowBackgroundColor).cgColor
+                let isDark = OverviewMetrics.isDarkAppearance(effectiveAppearance)
+                layer?.backgroundColor = OverviewMetrics.raisedSurface.cgColor
                 layer?.borderWidth = isDark ? 0 : 0.5
                 layer?.borderColor = isDark
                     ? NSColor.clear.cgColor
-                    : NSColor.separatorColor.cgColor
+                    : OverviewMetrics.edge.cgColor
             }
         }
     }

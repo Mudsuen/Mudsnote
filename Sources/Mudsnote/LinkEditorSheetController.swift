@@ -11,8 +11,91 @@ private final class AdaptiveBorderSurfaceView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        layer?.borderColor = panelSeparatorColor(alpha: 0.22).cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor = panelSeparatorColor(alpha: 0.22).cgColor
+        }
         onAppearanceChanged?()
+    }
+}
+
+@MainActor
+private final class LinkEditorField: NSTextField {
+    var onFocusStateChanged: (() -> Void)?
+    nonisolated(unsafe) private var windowObservers: [NSObjectProtocol] = []
+
+    deinit {
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window {
+            removeWindowObservers()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        installWindowObservers()
+        updateFieldAppearance()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            updateFieldAppearance()
+            onFocusStateChanged?()
+        }
+        return accepted
+    }
+
+    override func textDidBeginEditing(_ notification: Notification) {
+        super.textDidBeginEditing(notification)
+        updateFieldAppearance()
+        onFocusStateChanged?()
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        updateFieldAppearance()
+        onFocusStateChanged?()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateFieldAppearance()
+    }
+
+    func updateFieldAppearance() {
+        let isFocused = currentEditor() != nil && (window?.isKeyWindow ?? false)
+        backgroundColor = OverviewMetrics.surface2
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = OverviewMetrics.surface2.cgColor
+            layer?.borderWidth = isFocused ? 1 : 0
+            layer?.borderColor = isFocused ? OverviewMetrics.edgeStrong.cgColor : nil
+        }
+    }
+
+    private func installWindowObservers() {
+        removeWindowObservers()
+        guard let window else { return }
+        let nc = NotificationCenter.default
+        let became = nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateFieldAppearance() }
+        }
+        let resigned = nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateFieldAppearance() }
+        }
+        windowObservers = [became, resigned]
+    }
+
+    private func removeWindowObservers() {
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll()
     }
 }
 
@@ -20,8 +103,8 @@ private final class AdaptiveBorderSurfaceView: NSView {
 final class LinkEditorSheetController: NSWindowController, NSTextFieldDelegate {
     static let compactContentSize = NSSize(width: 332, height: 156)
 
-    let destinationField = NSTextField(string: "")
-    let nameField = NSTextField(string: "")
+    let destinationField: NSTextField = LinkEditorField(string: "")
+    let nameField: NSTextField = LinkEditorField(string: "")
     let confirmButton = NSButton(title: "确定", target: nil, action: nil)
     let cancelButton = NSButton(title: "取消", target: nil, action: nil)
 
@@ -195,10 +278,7 @@ final class LinkEditorSheetController: NSWindowController, NSTextFieldDelegate {
         surface.layer?.borderWidth = 1
         surface.layer?.borderColor = panelSeparatorColor(alpha: 0.22).cgColor
         surface.onAppearanceChanged = { [weak self] in
-            guard let self else { return }
-            let borderColor = panelSeparatorColor(alpha: 0.30).cgColor
-            self.destinationField.layer?.borderColor = borderColor
-            self.nameField.layer?.borderColor = borderColor
+            self?.updateFieldAppearances()
         }
 
         let material = NSVisualEffectView()
@@ -215,14 +295,27 @@ final class LinkEditorSheetController: NSWindowController, NSTextFieldDelegate {
     private func configureCompactField(_ field: NSTextField) {
         field.isBezeled = false
         field.drawsBackground = true
-        field.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.42)
+        field.backgroundColor = OverviewMetrics.surface2
         field.wantsLayer = true
         field.layer?.cornerRadius = 6
-        field.layer?.borderWidth = 1
-        field.layer?.borderColor = panelSeparatorColor(alpha: 0.30).cgColor
+        field.layer?.cornerCurve = .continuous
+        field.layer?.masksToBounds = true
+        field.layer?.borderWidth = 0
+        field.layer?.borderColor = nil
         field.focusRingType = .none
         field.cell?.wraps = false
         field.cell?.isScrollable = true
+        if let linkField = field as? LinkEditorField {
+            linkField.onFocusStateChanged = { [weak self] in
+                self?.updateFieldAppearances()
+            }
+            linkField.updateFieldAppearance()
+        }
+    }
+
+    private func updateFieldAppearances() {
+        (destinationField as? LinkEditorField)?.updateFieldAppearance()
+        (nameField as? LinkEditorField)?.updateFieldAppearance()
     }
 
     private func updateConfirmState() {

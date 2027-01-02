@@ -35,15 +35,15 @@ final class OverviewModeSwitcher: NSView {
 
         trackLayer.cornerRadius = 9
         trackLayer.cornerCurve = .continuous
-        trackLayer.borderWidth = 1
+        trackLayer.borderWidth = 0
         layer?.addSublayer(trackLayer)
 
         thumbLayer.cornerRadius = 7
         thumbLayer.cornerCurve = .continuous
-        thumbLayer.borderWidth = 1
-        thumbLayer.shadowRadius = 4
-        thumbLayer.shadowOffset = CGSize(width: 0, height: -1)
-        thumbLayer.shadowOpacity = 1
+        thumbLayer.borderWidth = 0
+        thumbLayer.shadowOpacity = 0
+        thumbLayer.shadowRadius = 0
+        thumbLayer.shadowOffset = .zero
         layer?.addSublayer(thumbLayer)
 
         configureButton(mapButton, title: "导图", symbol: "point.3.connected.trianglepath.dotted", action: #selector(selectMap))
@@ -120,13 +120,12 @@ final class OverviewModeSwitcher: NSView {
 
     func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            trackLayer.backgroundColor = OverviewMetrics.hoverFill.cgColor
-            trackLayer.borderColor = OverviewMetrics.edge.cgColor
-            thumbLayer.backgroundColor = OverviewMetrics.topicFill.cgColor
-            thumbLayer.borderColor = OverviewMetrics.edgeStrong.cgColor
-            thumbLayer.shadowColor = NSColor.black.withAlphaComponent(
-                OverviewMetrics.isDarkAppearance(effectiveAppearance) ? 0.35 : 0.08
-            ).cgColor
+            trackLayer.backgroundColor = OverviewMetrics.surface2.cgColor
+            trackLayer.borderColor = nil
+            thumbLayer.backgroundColor = OverviewMetrics.raisedSurface.cgColor
+            thumbLayer.borderColor = nil
+            thumbLayer.shadowColor = nil
+            thumbLayer.shadowOpacity = 0
         }
         updateSegmentVisuals()
     }

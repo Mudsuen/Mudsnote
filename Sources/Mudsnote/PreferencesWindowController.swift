@@ -375,17 +375,22 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         actions.alignment = .centerY
         actions.spacing = 8
 
+        changeDefaultDirectoryButton.toolTip = "新笔记默认保存位置；更改后原文件夹保留在资料库中。"
+        actions.toolTip = "仅索引这些文件夹，不移动或复制文件；移除只会停止显示。"
+
         return contentPane(views: [
             sectionTitle("笔记"),
             preferenceRow(
                 label: "默认文件夹:",
                 control: defaultControls,
-                help: "新笔记默认保存位置；更改后原文件夹保留在资料库中。"
+                help: "更改后原文件夹仍保留",
+                helpToolTip: "新笔记默认保存位置；更改后原文件夹保留在资料库中。"
             ),
             preferenceRow(
                 label: "资料库文件夹:",
                 control: actions,
-                help: "仅索引这些文件夹，不移动或复制文件；移除只会停止显示。"
+                help: "仅索引，不移动文件",
+                helpToolTip: "仅索引这些文件夹，不移动或复制文件；移除只会停止显示。"
             ),
             preferenceRow(
                 label: "文件夹显示:",
@@ -426,8 +431,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             sectionTitle("主题"),
             preferenceRow(
                 label: "主题色:",
-                control: themeColorPopUp,
-                help: "用于侧边栏选中项与笔记列表高亮。"
+                control: themeColorPopUp
             )
         ])
     }
@@ -488,12 +492,16 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         runtimeStack.alignment = .centerY
         runtimeStack.spacing = 8
 
+        aiEnabledButton.toolTip = "默认关闭；仅在显式调用时将选中文本交给本机 Codex 只读处理。"
+        aiMemoryDailySyncButton.toolTip = "每日最多一次，仅导入本机 Codex 记忆中 Mnote 相关章节至 AI-memory。"
+
         return contentPane(views: [
             sectionTitle("AI"),
             preferenceRow(
                 label: "",
                 control: aiEnabledButton,
-                help: "默认关闭；仅在显式调用时将选中文本交给本机 Codex 只读处理。"
+                help: "仅显式调用时只读处理",
+                helpToolTip: "默认关闭；仅在显式调用时将选中文本交给本机 Codex 只读处理。"
             ),
             preferenceRow(
                 label: "提供方:",
@@ -506,7 +514,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             preferenceRow(
                 label: "",
                 control: aiMemoryDailySyncButton,
-                help: "每日最多一次，仅导入本机 Codex 记忆中 Mnote 相关章节至 AI-memory。"
+                help: "每日最多同步一次至 AI-memory",
+                helpToolTip: "每日最多一次，仅导入本机 Codex 记忆中 Mnote 相关章节至 AI-memory。"
             )
         ])
     }
@@ -537,6 +546,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         opacityControl.spacing = 10
         opacitySlider.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
 
+        showMenuBarIconButton.toolTip = "也可按住 ⌘ 将图标拖出菜单栏隐藏。"
+
         return contentPane(views: [
             sectionTitle("窗口"),
             preferenceRow(
@@ -550,8 +561,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             ),
             preferenceRow(
                 label: "",
-                control: showMenuBarIconButton,
-                help: "也可按住 ⌘ 将图标拖出菜单栏隐藏。"
+                control: showMenuBarIconButton
             ),
             preferenceRow(
                 label: "窗口位置:",
@@ -607,7 +617,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
         return divider
     }
 
-    private func preferenceRow(label title: String, control: NSView, help: String? = nil) -> NSView {
+    private func preferenceRow(label title: String, control: NSView, help: String? = nil, helpToolTip: String? = nil) -> NSView {
         let container = NSStackView()
         container.orientation = .vertical
         container.alignment = .leading
@@ -633,6 +643,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate, N
             let spacer = NSView()
             spacer.widthAnchor.constraint(equalToConstant: 150).isActive = true
             let helpLabel = bodyText(help)
+            helpLabel.toolTip = helpToolTip
             helpLabel.widthAnchor.constraint(equalToConstant: 450).isActive = true
 
             let helpRow = NSStackView(views: [spacer, helpLabel])

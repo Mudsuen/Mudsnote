@@ -222,14 +222,16 @@ enum LibrarySourceSection: Int {
 }
 
 enum LibraryNotesPalette {
-    // Adaptive Light/Dark surfaces calibrated to MudsUI v0.3.0 APCA tokens:
-    // Light: bg #F7F7F6, sidebar #F1F1F0, card #FFFFFF, ink #17181A washes/hairlines.
-    // Dark:  bg #0A0A0A, sidebar #111111, card #161616, ink #EAECEF washes/hairlines.
-    static let shellBackground = adaptive(light: 0xF1F1F0, dark: 0x111111)
+    // Adaptive Light/Dark 4-level surfaces calibrated to MudsUI v0.3.0 APCA tokens:
+    // Light: bg #F7F7F6, surface2/sidebar #F1F1F0, card #FFFFFF, raised #FFFFFF.
+    // Dark:  bg #0A0A0A, surface2/sidebar #111111, card #161616, raised #262626.
     static let windowBackground = adaptive(light: 0xF7F7F6, dark: 0x0A0A0A)
-    static let sidebarBackground = adaptive(light: 0xF1F1F0, dark: 0x111111)
-    static let editorBackground = adaptive(light: 0xF7F7F6, dark: 0x0A0A0A)
+    static let editorBackground = windowBackground
+    static let surface2 = adaptive(light: 0xF1F1F0, dark: 0x111111)
+    static let shellBackground = surface2
+    static let sidebarBackground = surface2
     static let cardBackground = adaptive(light: 0xFFFFFF, dark: 0x161616)
+    static let raisedSurface = adaptive(light: 0xFFFFFF, dark: 0x262626)
     static let hoverBackground = adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.05, darkAlpha: 0.07)
     static let selectionBackground = adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.09, darkAlpha: 0.12)
     static let separator = adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.08, darkAlpha: 0.09)

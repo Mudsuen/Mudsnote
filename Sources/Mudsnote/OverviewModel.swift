@@ -627,11 +627,11 @@ enum OverviewMetrics {
         }
     }
 
-    // Surfaces (bg -> surface2 -> card -> raised)
+    // Surfaces (bg -> surface2 -> card -> raised) — single-sourced from LibraryNotesPalette
     static let background: NSColor = LibraryNotesPalette.editorBackground
-    static let surface2: NSColor = adaptive(light: 0xF1F1F0, dark: 0x181818)
+    static let surface2: NSColor = LibraryNotesPalette.surface2
     static let topicFill: NSColor = LibraryNotesPalette.cardBackground
-    static let raisedSurface: NSColor = adaptive(light: 0xFFFFFF, dark: 0x262626)
+    static let raisedSurface: NSColor = LibraryNotesPalette.raisedSurface
 
     // APCA Ink Ramp (Anti-halation dark #EAECEF; Lc>=60 reading floor #AEB3BC)
     static let primaryText: NSColor = adaptive(light: 0x17181A, dark: 0xEAECEF)
@@ -645,11 +645,11 @@ enum OverviewMetrics {
     static let rootText: NSColor = adaptive(light: 0xFFFFFF, dark: 0x0A0A0A)
 
     // Hairlines & Washes
-    static let edge: NSColor = adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.08, darkAlpha: 0.09)
+    static let edge: NSColor = LibraryNotesPalette.separator
     static let edgeStrong: NSColor = adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.14, darkAlpha: 0.16)
     static let edgeHighlight: NSColor = adaptive(light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.72, darkAlpha: 0.08)
-    static let hoverFill: NSColor = adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.05, darkAlpha: 0.07)
-    static let selectionFill: NSColor = adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.09, darkAlpha: 0.12)
+    static let hoverFill: NSColor = LibraryNotesPalette.hoverBackground
+    static let selectionFill: NSColor = LibraryNotesPalette.selectionBackground
 
     // Tree Guides, Connectors, & Dots
     static let guideLine: NSColor = adaptive(light: 0x17181A, dark: 0xEAECEF, lightAlpha: 0.10, darkAlpha: 0.12)
