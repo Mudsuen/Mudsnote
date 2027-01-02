@@ -1164,6 +1164,27 @@ final class LibraryWaterfallContainerView: NSView, NSTextFieldDelegate {
     private var currentCategories: [LibrarySmartCategory] = []
     private var selectedCategoryID: LibrarySmartCategoryID = .all
     private var isSearchFocused = false
+    nonisolated(unsafe) private var searchOutsideClickMonitor: Any?
+    nonisolated(unsafe) private var searchWindowObservers: [NSObjectProtocol] = []
+
+    deinit {
+        if let searchOutsideClickMonitor { NSEvent.removeMonitor(searchOutsideClickMonitor) }
+        for observer in searchWindowObservers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window {
+            removeSearchWindowObservers()
+            removeSearchOutsideClickMonitor()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        installSearchWindowObservers()
+        updateColors()
+    }
 
     init(galleryScrollView: NSScrollView, emptyLabel: NSTextField) {
         self.galleryScrollView = galleryScrollView
@@ -1310,7 +1331,8 @@ final class LibraryWaterfallContainerView: NSView, NSTextFieldDelegate {
             layer?.backgroundColor = OverviewMetrics.background.cgColor
             searchContainer.layer?.backgroundColor = OverviewMetrics.surface2.cgColor
             let focusBorder = OverviewMetrics.primaryText.withAlphaComponent(0.38)
-            searchContainer.layer?.borderWidth = isSearchFocused ? 1 : 0
+            let showFocusBorder = isSearchFocused && (window?.isKeyWindow ?? false)
+            searchContainer.layer?.borderWidth = showFocusBorder ? 1 : 0
             searchContainer.layer?.borderColor = focusBorder.cgColor
         }
     }
@@ -1376,11 +1398,82 @@ final class LibraryWaterfallContainerView: NSView, NSTextFieldDelegate {
 
     func controlTextDidBeginEditing(_ obj: Notification) {
         isSearchFocused = true
+        installSearchOutsideClickMonitor()
         updateColors()
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
         isSearchFocused = false
+        removeSearchOutsideClickMonitor()
+        updateColors()
+    }
+
+    private func installSearchWindowObservers() {
+        removeSearchWindowObservers()
+        guard let window else { return }
+        let nc = NotificationCenter.default
+        let became = nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateColors() }
+        }
+        let resigned = nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clearInlineSearchFocusPreservingIME() }
+        }
+        let appResigned = nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clearInlineSearchFocusPreservingIME() }
+        }
+        searchWindowObservers = [became, resigned, appResigned]
+    }
+
+    private func removeSearchWindowObservers() {
+        for observer in searchWindowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        searchWindowObservers.removeAll()
+    }
+
+    private func installSearchOutsideClickMonitor() {
+        guard searchOutsideClickMonitor == nil else { return }
+        searchOutsideClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.handleInlineSearchMouseDown(event)
+            }
+            return event
+        }
+    }
+
+    private func removeSearchOutsideClickMonitor() {
+        if let searchOutsideClickMonitor {
+            NSEvent.removeMonitor(searchOutsideClickMonitor)
+            self.searchOutsideClickMonitor = nil
+        }
+    }
+
+    private func handleInlineSearchMouseDown(_ event: NSEvent) {
+        guard let window, event.window === window,
+              let editor = inlineSearchField.currentEditor() as? NSTextView else {
+            return
+        }
+        let rootView = window.contentView?.superview ?? window.contentView
+        if let hitView = rootView?.hitTest(event.locationInWindow) {
+            if hitView === searchContainer || hitView.isDescendant(of: searchContainer) || hitView === editor || hitView.isDescendant(of: editor) {
+                return
+            }
+        }
+        guard !editor.hasMarkedText() else { return }
+        window.makeFirstResponder(nil)
+    }
+
+    private func clearInlineSearchFocusPreservingIME() {
+        if let editor = inlineSearchField.currentEditor() as? NSTextView, editor.hasMarkedText() {
+            updateColors()
+            return
+        }
+        if let window, let editor = inlineSearchField.currentEditor(),
+           window.firstResponder === editor || window.firstResponder === inlineSearchField {
+            window.makeFirstResponder(nil)
+        }
+        isSearchFocused = false
+        removeSearchOutsideClickMonitor()
         updateColors()
     }
 

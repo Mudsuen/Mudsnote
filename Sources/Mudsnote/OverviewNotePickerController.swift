@@ -16,7 +16,8 @@ final class OverviewNotePickerController: NSViewController, NSSearchFieldDelegat
     private var filteredEntries: [IndexedNote]
     private let onSelect: (NoteSearchResult) -> Void
 
-    private let searchField = NSSearchField()
+    private let searchField = LibrarySearchField()
+    private let outsideDismissMonitor = SheetOutsideClickDismissMonitor()
     private let listCard = NSView()
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
@@ -163,7 +164,17 @@ final class OverviewNotePickerController: NSViewController, NSSearchFieldDelegat
     override func viewDidAppear() {
         super.viewDidAppear()
         updateSurfaceColors()
+        if let sheetWindow = view.window {
+            outsideDismissMonitor.install(for: sheetWindow) { [weak self] in
+                self?.cancelSelection()
+            }
+        }
         view.window?.makeFirstResponder(searchField)
+    }
+
+    override func viewWillDisappear() {
+        outsideDismissMonitor.stop()
+        super.viewWillDisappear()
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -218,6 +229,7 @@ final class OverviewNotePickerController: NSViewController, NSSearchFieldDelegat
     }
 
     private func dismissSheet() {
+        outsideDismissMonitor.stop()
         if let sheetWindow = view.window, let parent = sheetWindow.sheetParent {
             parent.endSheet(sheetWindow)
         } else {

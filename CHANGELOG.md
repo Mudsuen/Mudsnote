@@ -11,6 +11,12 @@ Known open issue:
 
 - Window live-resize still shows a dark trailing shadow/transition on some systems even after switching away from the default window shadow path. This is likely tied to macOS compositing for transparent borderless resizable panels and may require a more drastic rendering fallback during resize.
 
+## 2027-01-02 — v1.3.9 macOS search focus & sheet dismissal alignment
+
+- Problem — Toolbar, Quick Search, waterfall inline search, and link-editor fields retained exterior blue focus rings or active borders when windows lost focus, and clicking outside macOS sheets (`LinkEditorSheetController`, `OverviewNotePickerController`) did not dismiss them.
+- Fix — Switched `LibrarySearchField` and `LinkEditorSheetController` inputs to `focusRingType = .none`, gated neutral focus borders on `window?.isKeyWindow == true`, added IME-safe outside-click and deactivation blur scoped to search fields (leaving rich-editor formatting toolbars untouched), reused `LibrarySearchField` in `OverviewNotePickerController`, and installed `SheetOutsideClickDismissMonitor` on both native macOS sheets (top-most sheet only, swallowing the click with no beep or click-through).
+- Lesson — Scope outside-click blur away from main document editors whose formatting toolbars depend on keeping `editorTextView` active.
+
 ## 2026-12-31 — v1.3.8 macOS inline card editing
 
 - Problem — Double-clicking a note card left the stream and opened a separate reading view.

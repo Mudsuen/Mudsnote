@@ -149,7 +149,7 @@ final class SearchWindowController: NSWindowController, NSWindowDelegate, NSTabl
         searchField.isBezeled = true
         searchField.drawsBackground = false
         searchField.bezelStyle = .roundedBezel
-        searchField.focusRingType = .exterior
+        searchField.focusRingType = .none
         searchField.target = self
         searchField.action = #selector(openSelectedResult)
         searchField.sendsWholeSearchString = true

@@ -16,7 +16,7 @@ extension LibraryWindowController {
         searchField.isBezeled = true
         searchField.drawsBackground = false
         searchField.bezelStyle = .roundedBezel
-        searchField.focusRingType = .exterior
+        searchField.focusRingType = .none
         searchField.translatesAutoresizingMaskIntoConstraints = false
         searchField.frame = NSRect(
             x: 0,

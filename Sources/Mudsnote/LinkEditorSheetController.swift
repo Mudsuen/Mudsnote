@@ -27,6 +27,7 @@ final class LinkEditorSheetController: NSWindowController, NSTextFieldDelegate {
 
     private let onSubmit: (String, String) -> Void
     private let onDismiss: () -> Void
+    private let outsideDismissMonitor = SheetOutsideClickDismissMonitor()
     private var hasFinished = false
 
     init(
@@ -66,6 +67,9 @@ final class LinkEditorSheetController: NSWindowController, NSTextFieldDelegate {
     func beginSheet(for parentWindow: NSWindow) {
         guard let window else { return }
         parentWindow.beginSheet(window)
+        outsideDismissMonitor.install(for: window) { [weak self] in
+            self?.cancel()
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             window.makeFirstResponder(destinationField)
@@ -216,7 +220,7 @@ final class LinkEditorSheetController: NSWindowController, NSTextFieldDelegate {
         field.layer?.cornerRadius = 6
         field.layer?.borderWidth = 1
         field.layer?.borderColor = panelSeparatorColor(alpha: 0.30).cgColor
-        field.focusRingType = .exterior
+        field.focusRingType = .none
         field.cell?.wraps = false
         field.cell?.isScrollable = true
     }
@@ -255,6 +259,7 @@ final class LinkEditorSheetController: NSWindowController, NSTextFieldDelegate {
 
     private func finish() {
         hasFinished = true
+        outsideDismissMonitor.stop()
         if let window, let parent = window.sheetParent {
             parent.endSheet(window)
         }
